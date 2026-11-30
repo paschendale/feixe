@@ -845,7 +845,8 @@ def _inspecoes(cur, inspecoes, rel):
             rel.avisos.append(f"ocorrência {i['id_cq_inspecao']} sem geometria: ignorada")
             continue
         cur.execute(
-            "SELECT c.id, le.id_lote FROM mapcartacomp.carga_trabalho c "
+            "SELECT c.id, le.id_lote, CASE WHEN c.id_cq_plano IS NOT NULL THEN c.id_lote_etapa END "
+            "FROM mapcartacomp.carga_trabalho c "
             "JOIN mapcartacomp.lote_etapa le ON le.id = c.id_lote_etapa "
             "WHERE c.uf = %s AND c.geom && %s::geometry AND ST_Intersects(c.geom, %s::geometry) "
             "ORDER BY (c.responsavel = %s) DESC NULLS LAST, (c.id_cq_plano IS NOT NULL) DESC, c.criado_em DESC "
@@ -857,16 +858,27 @@ def _inspecoes(cur, inspecoes, rel):
             rel.avisos.append(f"ocorrência {i['id_cq_inspecao']} fora de qualquer carga convertida: ignorada")
             continue
         elemento = ELEMENTOS.get((i["elemento"] or "").strip())
+        # Passagem e carga avaliada vão explícitas, também no ON CONFLICT: numa segunda rodada a ocorrência pode
+        # cair noutra carga (de outro lote), e o gatilho só deriva a passagem quando ela vem nula; mantida a da
+        # rodada anterior, ela não seria do lote novo e o gatilho recusaria a linha.
         cur.execute(
-            "INSERT INTO mapcartacomp.cq_inspecao (uuid, id_lote, id_carga_trabalho, uf, elemento, geom, anotacao, "
-            "responsavel, criado_em) VALUES (%s, %s, %s, %s, %s, %s::geometry, %s, %s, coalesce(%s, now())) "
+            "INSERT INTO mapcartacomp.cq_inspecao (uuid, id_lote, id_carga_trabalho, id_lote_etapa, "
+            "id_carga_avaliada, uf, elemento, geom, anotacao, responsavel, criado_em) "
+            "VALUES (%s, %s, %s, %s, CASE WHEN %s::integer IS NOT NULL "
+            "THEN mapcartacomp.f_carga_avaliada(%s, %s::geometry) END, "
+            "%s, %s, %s::geometry, %s, %s, coalesce(%s, now())) "
             "ON CONFLICT (uuid) DO UPDATE SET id_lote = EXCLUDED.id_lote, "
-            "id_carga_trabalho = EXCLUDED.id_carga_trabalho, elemento = EXCLUDED.elemento, "
+            "id_carga_trabalho = EXCLUDED.id_carga_trabalho, id_lote_etapa = EXCLUDED.id_lote_etapa, "
+            "id_carga_avaliada = EXCLUDED.id_carga_avaliada, elemento = EXCLUDED.elemento, "
             "anotacao = EXCLUDED.anotacao",
             (
                 uid("cq_inspecao", i["id_cq_inspecao"]),
                 achou[1],
                 achou[0],
+                achou[2],
+                achou[2],
+                achou[2],
+                i["geom"],
                 UF,
                 elemento,
                 i["geom"],
