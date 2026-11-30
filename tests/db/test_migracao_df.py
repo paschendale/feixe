@@ -199,7 +199,7 @@ def test_cq_tem_uma_atividade_e_um_plano_por_medida(convertido):
             "JOIN mapcartacomp.fluxo_etapa_atividade fa ON fa.id_fluxo_etapa = fe.id "
             "JOIN mapcartacomp.atividade a ON a.id = fa.id_atividade "
             "JOIN mapcartctrl.t_qua_medidadequalidade m ON m.id = a.id_medidadequalidade "
-            "WHERE f.uf = 'DF' AND fe.fase = 'cq'"
+            "WHERE f.uf = 'DF' AND f.criado_por = current_user AND fe.fase = 'cq'"
         )
         assert set(cur.fetchall()) == {
             ("Hidrografia", "Nome Geográfico"),
@@ -227,7 +227,8 @@ def test_cq_do_df_tem_o_padrao_dos_planos(convertido):
     with convertido["ccar"].cursor() as cur:
         cur.execute(
             "SELECT fe.fase = 'cq', fe.nivel_inspecao, fe.lqa::float8, fe.fracao_critica::float8 "
-            "FROM mapcartacomp.fluxo f JOIN mapcartacomp.fluxo_etapa fe ON fe.id_fluxo = f.id WHERE f.uf = 'DF'"
+            "FROM mapcartacomp.fluxo f JOIN mapcartacomp.fluxo_etapa fe ON fe.id_fluxo = f.id "
+            "WHERE f.uf = 'DF' AND f.criado_por = current_user"
         )
         linhas = cur.fetchall()
     assert {(n, lqa, fc) for cq, n, lqa, fc in linhas if cq} == {("II", 2.5, 2.5)}
