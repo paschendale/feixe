@@ -109,14 +109,20 @@ def _erro_pg(e: Exception) -> Optional[Tuple[int, str]]:
     return _PG_RECUSA[codigo], mensagem
 
 
+LIVRES_NO_BLOQUEIO = {("GET", "/api/status"), ("POST", "/api/atualizar")}
+
+
 class Roteador:
     def __init__(
         self,
         papeis_atuais: Callable[[], Iterable[str]] = None,
         depois: Callable[[str, int], None] = None,
+        bloqueio: Callable[[], Optional[str]] = None,
     ):
         self._rotas: List[Rota] = []
         self._papeis_atuais = papeis_atuais
+        # Versão obrigatória (D-163): com a versão instalada abaixo da mínima, só o status e o atualizar respondem.
+        self._bloqueio = bloqueio
         self._depois = depois  # (método, status) depois de cada requisição: o contexto acorda a sincronização
 
     def rota(self, metodo: str, padrao: str, exige: Optional[Iterable[str]] = None):
@@ -149,6 +155,9 @@ class Roteador:
         return status, obj
 
     def _despachar(self, metodo: str, caminho: str, query: Dict[str, str], corpo: Any) -> Tuple[int, Any]:
+        motivo = self._bloqueio() if self._bloqueio is not None else None
+        if motivo and (metodo.upper(), caminho) not in LIVRES_NO_BLOQUEIO:
+            return 426, {"erro": motivo, "atualizar": True}
         permitido = False
         for m, regex, fn in self._rotas:
             casou = regex.match(caminho)
@@ -190,6 +199,8 @@ class Contexto:
       offline (os papéis vêm do SGBC, que fica na CCAR).
     - `publicar(evento, dados)`: evento SSE para o front.
     - `qgis(nome, *args)`: ações que tocam o QGIS, já despachadas para a thread principal pelo plugin.
+    - `bloqueio()`: o motivo do bloqueio quando a versão instalada está abaixo da mínima (D-163), ou None.
+    - `atualizar()`: instala a versão nova pelo instalador de complementos do QGIS (na thread principal).
     """
 
     def __init__(
@@ -206,8 +217,12 @@ class Contexto:
         online: Callable[[], Optional[bool]] = None,
         eu_guardado: Callable[[], Optional[Dict]] = None,
         guardar_eu: Callable[[Dict], None] = None,
+        bloqueio: Callable[[], Optional[str]] = None,
+        atualizar: Callable[[], None] = None,
     ):
         self.status = status or (lambda: {"online": False})
+        self.bloqueio = bloqueio
+        self._atualizar = atualizar
         self.consultar = consultar
         self.zoom_para = zoom_para
         self.sincronizar = sincronizar
@@ -322,7 +337,7 @@ class Contexto:
 
 
 def criar_roteador(ctx: Contexto) -> Roteador:
-    r = Roteador(papeis_atuais=ctx.papeis_atuais, depois=ctx.depois)
+    r = Roteador(papeis_atuais=ctx.papeis_atuais, depois=ctx.depois, bloqueio=ctx.bloqueio)
 
     @r.rota("GET", "/api/status")
     def _status(req):
@@ -336,6 +351,14 @@ def criar_roteador(ctx: Contexto) -> Roteador:
     @r.rota("POST", "/api/sincronizar")
     def _sync(req):
         return 200, ctx.sincronizar()
+
+    @r.rota("POST", "/api/atualizar")
+    def _atualizar(req):
+        # Instala a versão nova pelo instalador de complementos do QGIS (D-163), na thread principal.
+        if ctx._atualizar is None:
+            raise ErroApi(503, "atualização indisponível")
+        ctx._atualizar()
+        return 202, {"ok": True}
 
     from . import rotas
 

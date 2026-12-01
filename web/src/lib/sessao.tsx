@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
-import { api, type EstadoSincronizacao, type Eu, type Papel, type Status } from '@/lib/api'
+import { api, type Atualizacao, type EstadoSincronizacao, type Eu, type Papel, type Status } from '@/lib/api'
 import { useEvento, useEventos } from '@/lib/sse'
 
 type Sessao = {
@@ -16,7 +16,7 @@ type Sessao = {
 const Ctx = createContext<Sessao | null>(null)
 
 // Eventos que o plugin publica. Cada item da fase B acrescenta os seus aqui.
-const EVENTOS = ['estado', 'carga', 'lote', 'fluxo', 'atividade', 'fila', 'qgis', 'sincronizacao', 'rede', 'cq']
+const EVENTOS = ['estado', 'carga', 'lote', 'fluxo', 'atividade', 'fila', 'qgis', 'sincronizacao', 'rede', 'cq', 'atualizacao']
 
 export function SessaoProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status | null>(null)
@@ -37,6 +37,12 @@ export function SessaoProvider({ children }: { children: ReactNode }) {
     if (e.evento === 'sincronizacao') {
       const sinc = e.dados as unknown as EstadoSincronizacao
       setStatus((s) => (s ? { ...s, sincronizacao: sinc, online: sinc.online ?? s.online } : s))
+    }
+    // Versão nova ou obrigatória (D-163): o aviso e o bloqueio aparecem sem recarregar.
+    if (e.evento === 'atualizacao') {
+      const atualizacao = e.dados as unknown as Atualizacao
+      setStatus((s) => (s ? { ...s, atualizacao } : s))
+      if (atualizacao.estado !== 'obrigatoria') recarregar()
     }
   })
   useEffect(() => recarregar(), [recarregar])
