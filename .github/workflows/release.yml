@@ -3,15 +3,14 @@ name: Release
 # Tag vX.Y.Z publica no canal estável (plugins.xml) com o banco de PRODUÇÃO chumbado; vX.Y.Z-rc.N publica só em
 # homologação (plugins-hml.xml, experimental) com o banco de HOMOLOGAÇÃO chumbado. O banco de cada ambiente vem dos
 # segredos FEIXE_AMBIENTE_PROD e FEIXE_AMBIENTE_HML (JSON com nome, rotulo, cor, host, porta, banco, sslmode).
-# Os dois XMLs vão para o GitHub Pages do repositório, junto com o manual (o pages.yml publica o mesmo site).
+# Os dois XMLs e os manifestos de atualização vão para o GitHub Pages pelo pages.yml, disparado no main ao fim do release.
 on:
   push:
     tags: ["v*"]
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
+  actions: write
 
 jobs:
   release:
@@ -62,26 +61,10 @@ jobs:
           files: dist/feixe-${{ steps.versao.outputs.versao }}.zip
           prerelease: ${{ contains(steps.versao.outputs.versao, '-rc.') }}
           generate_release_notes: true
-      - name: Manual e repositórios de plugins
+      # O Pages só serve deploys feitos a partir do main: um deploy da tag termina com sucesso e não entra no ar.
+      # Por isso o site (manual, plugins.xml, plugins-hml.xml e os manifestos de atualização) é refeito pelo pages.yml
+      # no main, que lê os releases, este incluído.
+      - name: Publicar o site pelo pages.yml no main
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          pip install markdown==3.7
-          python scripts/ci/gerar_manual.py site
-          python scripts/ci/gerar_plugins_xml.py "${{ github.repository }}" site
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-
-  pages:
-    needs: release
-    runs-on: ubuntu-24.04
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "${{ github.repository }}" --ref main
