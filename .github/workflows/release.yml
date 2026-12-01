@@ -34,7 +34,13 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME#v}"
           sed -i "s/^version=.*/version=$TAG/" feixe/metadata.txt
-          if [[ "$TAG" == *-rc.* ]]; then sed -i "s/^experimental=.*/experimental=True/" feixe/metadata.txt; else sed -i "s/^experimental=.*/experimental=False/" feixe/metadata.txt; fi
+          # As rc são da homologação: experimentais e com o nome "Feixe - Homologação" no gerenciador de complementos.
+          if [[ "$TAG" == *-rc.* ]]; then
+            sed -i "s/^experimental=.*/experimental=True/" feixe/metadata.txt
+            sed -i "s/^name=.*/name=Feixe - Homologação/" feixe/metadata.txt
+          else
+            sed -i "s/^experimental=.*/experimental=False/" feixe/metadata.txt
+          fi
           echo "versao=$TAG" >> "$GITHUB_OUTPUT"
       - name: Ambiente chumbado no build
         env:
@@ -42,7 +48,8 @@ jobs:
           AMBIENTE_HML: ${{ secrets.FEIXE_AMBIENTE_HML }}
         run: |
           if [[ "${{ steps.versao.outputs.versao }}" == *-rc.* ]]; then printf '%s' "$AMBIENTE_HML" > feixe/ambiente.json; else printf '%s' "$AMBIENTE_PROD" > feixe/ambiente.json; fi
-          python3 -c "import json,sys; sys.path.insert(0,'.'); from feixe.core.ambiente import carregar; a=carregar('feixe/ambiente.json'); print('ambiente:', a.nome, a.descricao_banco)"
+          # Valida o ambiente sem imprimir host nem banco: o log de Actions de um repositório público é público.
+          python3 -c "import sys; sys.path.insert(0,'.'); from feixe.core.ambiente import carregar; a=carregar('feixe/ambiente.json'); print('ambiente:', a.nome)"
       - run: pnpm install --frozen-lockfile && pnpm build
         working-directory: web
       - name: Empacotar

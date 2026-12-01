@@ -72,3 +72,11 @@ def test_id_do_plugin_no_repositorio_e_a_pasta():
     xml = entrada(meta, "0.1.0-rc.1", "https://x/feixe-0.1.0-rc.1.zip", "2026-12-01", True)
     nome = re.search(r"<file_name>(.*)</file_name>", xml).group(1)
     assert nome.partition(".")[0] == "feixe"
+
+
+def test_nome_da_homologacao_no_repositorio():
+    from scripts.ci.gerar_plugins_xml import entrada
+
+    meta = {"name": "Feixe", "description": "d", "qgisminimumversion": "3.22", "author": "a"}
+    assert 'name="Feixe - Homologação"' in entrada(meta, "0.1.0-rc.2", "u", "2026-12-01", True)
+    assert 'name="Feixe"' in entrada(meta, "0.1.0", "u", "2026-12-01", False)

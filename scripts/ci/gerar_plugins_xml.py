@@ -29,6 +29,7 @@ def metadata() -> dict:
     return dict(cfg["general"])
 
 
+NOME_HOMOLOGACAO = "Feixe - Homologação"
 OBRIGATORIA = re.compile(r"^\s*obrigat[óo]ria\s*:\s*sim\s*$", re.IGNORECASE | re.MULTILINE)
 
 
@@ -80,7 +81,9 @@ def manifesto(versoes: list) -> dict:
 def entrada(meta: dict, versao: str, url: str, data: str, experimental: bool) -> str:
     # file_name no padrão nome.versão.zip: o instalador do QGIS tira o id do plugin com partition(".")[0], que tem de
     # dar "feixe", a pasta do plugin (com "feixe-0.1.0.zip" o id viraria "feixe-0"). O zip baixado vem de download_url.
-    return f"""  <pyqgis_plugin name="{escape(meta["name"])}" version="{versao}">
+    # As rc são da homologação: o mesmo nome que o release.yml grava no metadata.txt delas.
+    nome = NOME_HOMOLOGACAO if experimental else meta["name"]
+    return f"""  <pyqgis_plugin name="{escape(nome)}" version="{versao}">
     <description>{escape(meta["description"])}</description>
     <about>{escape(meta.get("about", ""))}</about>
     <version>{versao}</version>
