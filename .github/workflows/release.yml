@@ -42,7 +42,8 @@ jobs:
           AMBIENTE_HML: ${{ secrets.FEIXE_AMBIENTE_HML }}
         run: |
           if [[ "${{ steps.versao.outputs.versao }}" == *-rc.* ]]; then printf '%s' "$AMBIENTE_HML" > feixe/ambiente.json; else printf '%s' "$AMBIENTE_PROD" > feixe/ambiente.json; fi
-          python3 -c "import json,sys; sys.path.insert(0,'.'); from feixe.core.ambiente import carregar; a=carregar('feixe/ambiente.json'); print('ambiente:', a.nome, a.descricao_banco)"
+          # Valida o ambiente sem imprimir host nem banco: o log de Actions de um repositório público é público.
+          python3 -c "import sys; sys.path.insert(0,'.'); from feixe.core.ambiente import carregar; a=carregar('feixe/ambiente.json'); print('ambiente:', a.nome)"
       - run: pnpm install --frozen-lockfile && pnpm build
         working-directory: web
       - name: Empacotar
