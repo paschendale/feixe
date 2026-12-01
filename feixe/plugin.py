@@ -3,22 +3,32 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import threading
+import time
 
-from qgis.core import Qgis, QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsProject, QgsRectangle
+from qgis.core import (
+    Qgis,
+    QgsCoordinateReferenceSystem,
+    QgsCoordinateTransform,
+    QgsProject,
+    QgsRectangle,
+    QgsSettings,
+)
 from qgis.PyQt.QtCore import QObject, QTimer, QUrl, pyqtSignal
 from qgis.PyQt.QtGui import QDesktopServices
-from qgis.PyQt.QtWidgets import QLabel, QMessageBox
+from qgis.PyQt.QtWidgets import QLabel, QMessageBox, QPushButton
 
 from .core import ambiente as ambmod
+from .core import atualizacao as at
 from .core import camadas, config, db, dispatch, edicao, log
 from .core.dados import ErroDados
 from .core.dados.local import cargas as lc
 from .core.dados.local import cq as lq
 from .core.dados.local import grupos as lgrupos
-from .core.versao import raiz_plugin, versao_plugin
+from .core.versao import homepage, raiz_plugin, versao_plugin
 from .server.api import Contexto, ErroApi, criar_roteador
 from .server.http import ServidorLocal
 from .server.rotas import camadas as rotas_camadas
@@ -28,6 +38,7 @@ from .server.sse import Broker
 from .sync import workspace as wsmod
 from .sync.sincronizar import Sincronizacao, aviso_de_rede, hora_local
 from .sync.trabalhador import Trabalhador
+from .ui import atualizar as atualizar_ui
 from .ui import regras
 from .ui.barra import BarraFeixe, DialogoCredenciais, pedir_anotacao, pedir_observacao
 from .ui.ferramentas import FerramentaFolha, FerramentaPonto, SemSelecao, selecao_wkt
@@ -36,6 +47,11 @@ from .ui.ferramentas import FerramentaFolha, FerramentaPonto, SemSelecao, seleca
 class _Sinais(QObject):
     estado_mudou = pyqtSignal(dict)
     sincronizacao_mudou = pyqtSignal(dict)
+    atualizacao_mudou = pyqtSignal(str)
+
+
+# Releitura do manifesto de atualização junto com a sincronização, no máximo a cada tanto (D-163).
+INTERVALO_ATUALIZACAO = 15 * 60
 
 
 class FeixePlugin:
@@ -100,6 +116,14 @@ class FeixePlugin:
         self._timer = QTimer()
         self._timer.setInterval(60_000)
         self._timer.timeout.connect(self.verificar_rede)
+        # Aviso de atualização e versão obrigatória (D-163): vale o último manifesto lido (guardado no QgsSettings),
+        # inclusive offline; sem nenhum lido, nada bloqueia.
+        self.atualizacao = at.situacao(
+            versao_plugin(), at.ler_manifesto(QgsSettings().value(self._chave_manifesto(), "") or "")
+        )
+        self._atualizacao_lida_em = None
+        self._aviso_atualizacao = None  # (estado, versão) já avisado na barra de mensagens
+        self._leitura_atualizacao = None
 
     # --- ciclo de vida -------------------------------------------------------------------------
     def initGui(self):  # noqa: N802
@@ -124,6 +148,7 @@ class FeixePlugin:
         self.barra.ciente.connect(lambda: self.ciente(None))
         self.barra.proxima_ocorrencia.connect(self.proxima_ocorrencia)
         self.barra.tratada.connect(lambda: self.tratar(None, True))
+        self.barra.atualizar.connect(self.atualizar_plugin)
         self.iface.addToolBar(self.barra)
         self.barra.show()  # se a pessoa escondeu a barra, abrir o QGIS de novo a traz de volta
         # Atalhos configuráveis em Configurações > Atalhos de teclado (o QGIS aplica o que a pessoa salvou).
@@ -135,6 +160,7 @@ class FeixePlugin:
         self.iface.statusBarIface().addPermanentWidget(self.rotulo_status, 0)
         self.sinais.estado_mudou.connect(self._aplicar_estado)
         self.sinais.sincronizacao_mudou.connect(self._aplicar_sincronizacao)
+        self.sinais.atualizacao_mudou.connect(self._aplicar_atualizacao)
         # Edição pela tabela de atributos e pelo formulário (C4): toda camada Minhas cargas do workspace que entra no
         # projeto (ao montar, ou ao abrir um projeto salvo com o grupo Feixe) passa a gravar pela outbox.
         QgsProject.instance().layersAdded.connect(self._ligar_edicao)
@@ -146,14 +172,18 @@ class FeixePlugin:
         self._abrir_workspace_gravado()
         self.iniciar_servidor()
         self._atualizar_cq()  # as ações do CQ na barra, pelo workspace gravado (offline também)
+        self._mostrar_atualizacao()  # o manifesto guardado: bloqueia já, antes de qualquer rede
         self.trabalhador.iniciar()
         self.verificar_rede()
+        self.verificar_atualizacao()
         self._timer.start()
         if config.credenciais(self.amb) is None:
             QTimer.singleShot(500, self.pedir_credenciais)  # primeiro uso: pede usuário e senha
 
     def unload(self):
         self._timer.stop()
+        if self._leitura_atualizacao is not None:
+            self._leitura_atualizacao.wait(3000)  # termina antes de o módulo sair (tempo-limite da rede: 15 s)
         with contextlib.suppress(TypeError):  # o initGui parou antes de ligar (ambiente inválido)
             QgsProject.instance().layersAdded.disconnect(self._ligar_edicao)
         for sinal in self._sinais_da_barra():
@@ -205,6 +235,8 @@ class FeixePlugin:
             online=lambda: self.sinc.online,
             eu_guardado=self._eu_guardado,
             guardar_eu=self._guardar_eu,
+            bloqueio=self.motivo_bloqueio,
+            atualizar=lambda: dispatch.na_thread_principal(self.atualizar_plugin),
         )
         self.ctx = ctx
         pasta = os.path.join(raiz_plugin(), "web", "dist")
@@ -271,6 +303,7 @@ class FeixePlugin:
             "clientes_sse": self.broker.conectados,
             **self.estado,
             "sincronizacao": self.sinc.estado(),
+            "atualizacao": self.atualizacao,
         }
 
     # --- workspace e sincronização (C2) ----------------------------------------------------------
@@ -362,6 +395,8 @@ class FeixePlugin:
         """Na thread do `Trabalhador`: sem conta configurada, nada a fazer."""
         if config.credenciais(self.amb) is None:
             return {"estado": "sem_conta"}
+        if self.motivo_bloqueio():
+            return {"estado": "bloqueado"}  # a outbox fica no GPKG; quem envia é a versão nova (D-163)
         r = self.sinc.sincronizar()
         if r["estado"] == "erro":
             log.erro(f"sincronizar: {r.get('mensagem')}")
@@ -378,6 +413,8 @@ class FeixePlugin:
         self.sinais.sincronizacao_mudou.emit(est)
 
     def _aplicar_sincronizacao(self, est):
+        if not est.get("em_andamento"):
+            self.verificar_atualizacao()  # com a sincronização, no máximo a cada INTERVALO_ATUALIZACAO
         self.sincronizacao = est
         if est.get("online") is not None:
             self.estado["online"] = est["online"]
@@ -443,6 +480,66 @@ class FeixePlugin:
     def _aplicar_estado(self, novo: dict):
         self._publicar_estado(novo)
         self._avisar_rede(novo.get("online"))
+
+    # --- atualização (D-163) ---------------------------------------------------------------------
+    def _chave_manifesto(self) -> str:
+        return f"feixe/atualizacao/{at.canal(versao_plugin())}"
+
+    def motivo_bloqueio(self):
+        """O texto do bloqueio quando a versão instalada está abaixo da mínima; None quando pode trabalhar."""
+        return at.texto_aviso(self.atualizacao) if self.atualizacao.get("estado") == at.OBRIGATORIA else None
+
+    def verificar_atualizacao(self, forcar: bool = False):
+        """Lê o manifesto do canal no Pages, em thread própria; o resultado volta pela thread principal via sinal. Sem
+        rede, nada muda: vale o último lido."""
+        agora = time.monotonic()
+        lida = self._atualizacao_lida_em
+        if not forcar and lida is not None and agora - lida < INTERVALO_ATUALIZACAO:
+            return
+        self._atualizacao_lida_em = agora
+        url = at.url_manifesto(homepage(), versao_plugin())
+
+        def lido(texto):
+            if at.ler_manifesto(texto) is not None:
+                self.sinais.atualizacao_mudou.emit(texto)
+
+        if self._leitura_atualizacao is not None and self._leitura_atualizacao.isRunning():
+            return
+        self._leitura_atualizacao = atualizar_ui.Leitura(url, lido)  # referência guardada até terminar
+        self._leitura_atualizacao.start()
+
+    def _aplicar_atualizacao(self, texto: str):
+        QgsSettings().setValue(self._chave_manifesto(), texto)
+        antes = self.atualizacao
+        self.atualizacao = at.situacao(versao_plugin(), at.ler_manifesto(texto))
+        self._mostrar_atualizacao()
+        if self.atualizacao != antes:
+            self.broker.publicar("atualizacao", self.atualizacao)
+            if antes.get("estado") == at.OBRIGATORIA and not self.motivo_bloqueio():
+                self.trabalhador.acordar(0)  # desbloqueou (mínima voltou atrás): a outbox segue
+
+    def _mostrar_atualizacao(self):
+        """Barra (botão Atualizar; tudo desabilitado na versão obrigatória) e um aviso na barra de mensagens, uma vez
+        por versão."""
+        sit = self.atualizacao
+        if self.barra:
+            self.barra.mostrar_atualizacao(sit.get("estado"), sit.get("mais_recente"))
+        aviso = at.texto_aviso(sit)
+        chave = (sit.get("estado"), sit.get("mais_recente"))
+        if not aviso or chave == self._aviso_atualizacao:
+            return
+        self._aviso_atualizacao = chave
+        obrigatoria = sit.get("estado") == at.OBRIGATORIA
+        msg = self.iface.messageBar().createMessage("Feixe", aviso)
+        bt = QPushButton("Atualizar agora")
+        bt.clicked.connect(self.atualizar_plugin)
+        msg.layout().addWidget(bt)
+        self.iface.messageBar().pushWidget(msg, Qgis.Critical if obrigatoria else Qgis.Info, 0 if obrigatoria else 20)
+
+    def atualizar_plugin(self):
+        """Botão Atualizar (barra, aviso, painel): o instalador do QGIS descarrega o Feixe antes de instalar, então
+        roda depois de o sinal que pediu terminar, sem referência a este objeto."""
+        QTimer.singleShot(0, functools.partial(atualizar_ui.instalar, self.iface, at.canal(versao_plugin())))
 
     # --- barra: próxima carga e concluir carga (B2) ---------------------------------------------
     def _pronto(self) -> bool:

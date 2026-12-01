@@ -108,6 +108,7 @@ class BarraFeixe(QToolBar):
     ciente = pyqtSignal()
     proxima_ocorrencia = pyqtSignal()
     tratada = pyqtSignal()
+    atualizar = pyqtSignal()
 
     # Atalhos padrão (livres no QGIS 3.40: o QGIS não usa Alt+Shift). Configuráveis no QGIS.
     ATALHOS: Dict[str, str] = {
@@ -177,6 +178,14 @@ class BarraFeixe(QToolBar):
             "Abre o painel do Feixe no navegador padrão: lotes, fluxos, equipe e atribuição.", self.abrir_painel,
         )  # fmt: skip
         self.addAction(self.acao_painel)
+        # Atualizar (D-163): só aparece quando há versão nova; na versão obrigatória, é o único botão ligado.
+        self.acao_atualizar = self._acao(
+            "atualizar", "atualizar", "Atualizar o Feixe",
+            "Há uma versão nova do Feixe: instala pelo gerenciador de complementos do QGIS. Depois, reinicie o QGIS. "
+            "O que você fez e ainda não foi enviado fica guardado e vai pela versão nova.", self.atualizar,
+        )  # fmt: skip
+        self.addAction(self.acao_atualizar)
+        self.acao_atualizar.setVisible(False)
         self.separador_execucao = self.addSeparator()
 
         # 4 e 5. Ações de alta frequência (B2). As de CQ entram na fase D, antes da âncora.
@@ -283,8 +292,22 @@ class BarraFeixe(QToolBar):
     def todas_acoes(self) -> List[QAction]:
         """Para o plugin registrar no QGIS (atalhos configuráveis) e no menu Complementos > Feixe."""
         return [self.acao_conta, self.acao_verificar, self.acao_camadas, *self.acoes_modo.values(),
-                self.acao_painel, self.acao_proxima, self.acao_pular, self.acao_concluir,
+                self.acao_painel, self.acao_atualizar, self.acao_proxima, self.acao_pular, self.acao_concluir,
                 *self.acoes_cq.values()]  # fmt: skip
+
+    def mostrar_atualizacao(self, estado: Optional[str], versao: Optional[str] = None) -> None:
+        """Versão nova: mostra Atualizar. Versão obrigatória: desliga todos os botões, menos Atualizar e o painel (que
+        mostra o mesmo aviso e o mesmo botão)."""
+        self.acao_atualizar.setVisible(estado in ("disponivel", "obrigatoria"))
+        if versao:
+            titulo = f"Atualizar o Feixe para a {versao}"
+            self._dicas[self.acao_atualizar] = (titulo, self._dicas[self.acao_atualizar][1])
+            self.acao_atualizar.setText(titulo)
+        bloqueada = estado == "obrigatoria"
+        for a in self.todas_acoes():
+            if a not in (self.acao_atualizar, self.acao_painel):
+                a.setEnabled(not bloqueada)
+        self.bt_camadas.setEnabled(not bloqueada)
 
     def mostrar_cq(self, estado: Optional[Dict], modo: Optional[str] = None) -> Dict[str, bool]:
         """Mostra as ações do CQ conforme o estado (amostras e ocorrências para ciência) e o modo (as do avaliador só no

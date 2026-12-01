@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CloudOff, Layers, RefreshCw } from 'lucide-react'
+import { CloudOff, Download, Layers, RefreshCw } from 'lucide-react'
 import { Logo } from '@/components/Logo'
 import { RotuloEstavel, RotuloNegrito } from '@/components/ds'
 import { AvisosProvider, useAvisar } from '@/lib/avisos'
@@ -113,8 +113,70 @@ function Sincronia() {
   )
 }
 
+// Atualização (D-163): o mesmo botão Atualizar da barra do QGIS. O QGIS instala e pede para reiniciar.
+function BotaoAtualizar({ versao }: { versao: string | null }) {
+  const avisar = useAvisar()
+  const [pedido, setPedido] = useState(false)
+  async function atualizar() {
+    setPedido(true)
+    try {
+      await enviar('/api/atualizar')
+      avisar('O QGIS está instalando a versão nova. Quando terminar, reinicie o QGIS.')
+    } catch (e) {
+      avisar((e as Error).message, 'erro')
+      setPedido(false)
+    }
+  }
+  return (
+    <button
+      onClick={atualizar}
+      disabled={pedido}
+      className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+    >
+      <Download className="size-3.5" aria-hidden /> {pedido ? 'Atualizando no QGIS…' : `Atualizar${versao ? ` para a ${versao}` : ''}`}
+    </button>
+  )
+}
+
+function AvisoAtualizacao() {
+  const { status, conectado } = useSessao()
+  const a = status?.atualizacao
+  if (!conectado || a?.estado !== 'disponivel') return null
+  return (
+    <div role="status" className="flex flex-wrap items-center justify-center gap-3 border-b border-border/70 bg-primary-suave px-6 py-2 text-nota text-primary">
+      <span>
+        Há uma versão nova do Feixe ({a.mais_recente}). Você está na {a.atual}.{a.notas ? ` ${a.notas}` : ''}
+      </span>
+      <BotaoAtualizar versao={a.mais_recente} />
+    </div>
+  )
+}
+
+// Versão obrigatória (D-163): o painel inteiro dá lugar ao aviso. Nada se perde: o que não foi enviado fica no
+// QGIS e vai pela versão nova.
+function Bloqueio() {
+  const { status } = useSessao()
+  const a = status?.atualizacao
+  return (
+    <main className="mx-auto flex max-w-xl flex-1 flex-col items-center justify-center gap-4 px-6 py-16 text-center">
+      <h1 className="text-titulo-2 font-semibold">Atualize o Feixe para continuar</h1>
+      <p className="text-texto-2 text-muted-foreground">
+        Esta versão ({a?.atual}) não pode mais ser usada. A versão {a?.mais_recente} traz correções necessárias para
+        trabalhar. O que você fez e ainda não foi enviado fica guardado e vai pela versão nova.
+      </p>
+      {a?.notas && <p className="text-nota text-muted-foreground">{a.notas}</p>}
+      <BotaoAtualizar versao={a?.mais_recente ?? null} />
+      <p className="text-nota text-muted-foreground">
+        Se não der certo, no QGIS abra Complementos › Gerenciar e instalar complementos, procure o Feixe e clique em
+        Atualizar complemento.
+      </p>
+    </main>
+  )
+}
+
 function Casca() {
-  const { eu, conectado, pronta } = useSessao()
+  const { eu, conectado, pronta, status } = useSessao()
+  const bloqueado = status?.atualizacao?.estado === 'obrigatoria'
   const rota = useRota()
   const telas = telasDe(eu?.papeis ?? [])
   const atual = telas.find((t) => t.id === rota.tela)
@@ -167,7 +229,8 @@ function Casca() {
           O QGIS fechou ou o plugin foi descarregado. Reabra o Feixe pelo QGIS.
         </div>
       )}
-      {Componente && <Componente />}
+      <AvisoAtualizacao />
+      {bloqueado ? <Bloqueio /> : Componente && <Componente />}
     </div>
   )
 }

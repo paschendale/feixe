@@ -43,6 +43,17 @@ export type Status = {
   usuario: string | null
   detalhe: string
   sincronizacao?: EstadoSincronizacao
+  atualizacao?: Atualizacao
+}
+
+// Aviso de atualização e versão obrigatória (D-163): vem em /api/status e no evento SSE `atualizacao`.
+export type Atualizacao = {
+  estado: 'em_dia' | 'disponivel' | 'obrigatoria' | 'desconhecido'
+  atual: string
+  mais_recente: string | null
+  minima: string | null
+  notas: string
+  zip: string | null
 }
 
 // Estado da sincronização do workspace com a CCAR (C3): vem em /api/status e no evento SSE `sincronizacao`.
