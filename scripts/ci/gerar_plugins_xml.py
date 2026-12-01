@@ -1,9 +1,11 @@
 """Gera os repositórios de plugins do QGIS e os manifestos de atualização a partir dos releases do GitHub.
 
-plugins.xml recebe só versões finais; plugins-hml.xml recebe também as rc (experimentais). Ao lado, um manifesto por
-canal (D-163): atualizacao.json (finais) e atualizacao-hml.json (com as rc), com a versão mais recente, a mínima, as
-notas e o link do zip. A mínima é a maior versão do canal cuja tag anotada tem a linha "Obrigatória: sim"; as notas
-são o resto da mensagem da tag da mais recente.
+plugins.xml traz a versão final mais recente; plugins-hml.xml, a mais recente contando as rc (experimentais). Uma
+entrada só por arquivo: o instalador do QGIS deixa a última entrada de mesmo id sobrescrever as outras.
+
+Ao lado, um manifesto por canal (D-163): atualizacao.json (finais) e atualizacao-hml.json (com as rc), com a versão
+mais recente, a mínima, as notas e o link do zip. A mínima é a maior versão do canal cuja tag anotada tem a linha
+"Obrigatória: sim"; as notas são o resto da mensagem da tag da mais recente.
 
 Uso: python gerar_plugins_xml.py <owner/repo> <pasta_saida>
 Lê os releases e as tags pela API (GITHUB_TOKEN opcional), procura o asset feixe-<versao>.zip e escreve os quatro
@@ -60,6 +62,13 @@ def mensagem_tag(repo: str, tag: str) -> str:
 def _chave(versao: str) -> tuple:
     a, b, c, rc = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$", versao).groups()
     return int(a), int(b), int(c), 0 if rc else 1, int(rc or 0)
+
+
+def mais_recente(itens: list) -> list:
+    """Só a versão mais recente do canal. O instalador do QGIS junta as entradas de um repositório com o mesmo id e a
+    última da lista sobrescreve as outras: com várias versões, ele oferecia a mais antiga (a última, porque a API do
+    GitHub devolve da mais nova para a mais velha) e "reinstalava" a rc.1 em vez de atualizar."""
+    return [max(itens, key=lambda vi: _chave(vi[0]))] if itens else []
 
 
 def manifesto(versoes: list) -> dict:
@@ -119,17 +128,18 @@ def main(repo: str, saida: str) -> None:
             continue
         exp = "-rc." in versao
         item = entrada(meta, versao, zips[0]["browser_download_url"], rel["published_at"][:10], exp)
-        hml.append(item)
+        hml.append((versao, item))
         v = {"versao": versao, "zip": zips[0]["browser_download_url"], "mensagem": mensagem_tag(repo, tag)}
         versoes_hml.append(v)
         if not exp:
-            estavel.append(item)
+            estavel.append((versao, item))
             versoes_estavel.append(v)
     os.makedirs(saida, exist_ok=True)
     for nome, itens in (("plugins.xml", estavel), ("plugins-hml.xml", hml)):
+        itens = mais_recente(itens)
         with open(os.path.join(saida, nome), "w", encoding="utf-8") as f:
-            f.write('<?xml version="1.0"?>\n<plugins>\n' + "".join(itens) + "</plugins>\n")
-        print(f"{nome}: {len(itens)} versão(ões)")
+            f.write('<?xml version="1.0"?>\n<plugins>\n' + "".join(i for _, i in itens) + "</plugins>\n")
+        print(f"{nome}: {itens[0][0] if itens else 'sem versão'}")
     for nome, versoes in (("atualizacao.json", versoes_estavel), ("atualizacao-hml.json", versoes_hml)):
         m = manifesto(versoes)
         with open(os.path.join(saida, nome), "w", encoding="utf-8") as f:
