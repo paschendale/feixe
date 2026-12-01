@@ -80,3 +80,12 @@ def test_nome_da_homologacao_no_repositorio():
     meta = {"name": "Feixe", "description": "d", "qgisminimumversion": "3.22", "author": "a"}
     assert 'name="Feixe - Homologação"' in entrada(meta, "0.1.0-rc.2", "u", "2026-12-01", True)
     assert 'name="Feixe"' in entrada(meta, "0.1.0", "u", "2026-12-01", False)
+
+
+def test_repositorio_lista_so_a_mais_recente():
+    # O instalador do QGIS deixa a última entrada de mesmo id sobrescrever as outras: só pode haver uma.
+    from scripts.ci.gerar_plugins_xml import mais_recente
+
+    itens = [("0.1.0-rc.3", "c"), ("0.1.0-rc.10", "d"), ("0.1.0-rc.1", "a")]
+    assert mais_recente(itens) == [("0.1.0-rc.10", "d")]
+    assert mais_recente([]) == []
