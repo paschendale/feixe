@@ -181,8 +181,8 @@ class BarraFeixe(QToolBar):
         # Atualizar (D-163): só aparece quando há versão nova; na versão obrigatória, é o único botão ligado.
         self.acao_atualizar = self._acao(
             "atualizar", "atualizar", "Atualizar o Feixe",
-            "Há uma versão nova do Feixe: instala pelo gerenciador de complementos do QGIS. Depois, reinicie o QGIS. "
-            "O que você fez e ainda não foi enviado fica guardado e vai pela versão nova.", self.atualizar,
+            "Há uma versão nova do Feixe: baixa e instala sem precisar reiniciar o QGIS. O que você fez e ainda não "
+            "foi enviado fica guardado e vai pela versão nova.", self.atualizar,
         )  # fmt: skip
         self.addAction(self.acao_atualizar)
         self.acao_atualizar.setVisible(False)

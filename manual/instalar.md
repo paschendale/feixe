@@ -27,11 +27,11 @@ Sem acesso ao repositório (por exemplo, atrás de um proxy que bloqueia o ender
 
 ## Atualizar
 
-O Feixe confere sozinho, ao abrir o QGIS e de tempos em tempos, se há uma versão nova. Quando há, aparece um aviso no QGIS e no painel, e o botão **Atualizar o Feixe** (seta para baixo, laranja) entra na barra. O clique instala a versão nova pelo gerenciador de complementos; depois, reinicie o QGIS.
+O Feixe confere sozinho, ao abrir o QGIS e de tempos em tempos, se há uma versão nova. Quando há, aparece um aviso no QGIS e no painel, e o botão **Atualizar o Feixe** (seta para baixo, laranja) entra na barra. O clique baixa e instala a versão nova sem precisar reiniciar o QGIS: o Feixe sai e volta em alguns segundos, já atualizado, e o painel, se estava aberto, abre de novo.
 
 Algumas versões trazem correções sem as quais não dá para continuar. Nesse caso, a versão antiga fica bloqueada: os botões da barra se desligam, menos **Atualizar o Feixe** e o do painel, e o painel mostra só o aviso. Nada se perde: o que você fez e ainda não foi enviado fica guardado no computador e vai para o banco pela versão nova. Sem internet, vale o último aviso que o Feixe leu; ele nunca bloqueia só por falta de rede.
 
-Se o botão não conseguir instalar (por exemplo, quando o Feixe foi instalado pelo arquivo zip), ele abre o gerenciador de complementos: procure o Feixe e clique em **Atualizar complemento**, ou instale o zip da versão nova.
+Se o botão não conseguir instalar (por exemplo, sem acesso ao endereço da versão nova), a versão anterior continua funcionando e ele abre o gerenciador de complementos: procure o Feixe e clique em **Atualizar complemento**, ou instale o zip da versão nova.
 
 ## 3. Entrar com usuário e senha
 

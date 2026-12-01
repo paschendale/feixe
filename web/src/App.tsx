@@ -113,7 +113,8 @@ function Sincronia() {
   )
 }
 
-// Atualização (D-163): o mesmo botão Atualizar da barra do QGIS. O QGIS instala e pede para reiniciar.
+// Atualização (D-163, D-178): o mesmo botão Atualizar da barra do QGIS. O Feixe se recarrega no QGIS sem reiniciar e
+// abre o painel de novo (o servidor local muda de endereço).
 function BotaoAtualizar({ versao }: { versao: string | null }) {
   const avisar = useAvisar()
   const [pedido, setPedido] = useState(false)
@@ -121,7 +122,7 @@ function BotaoAtualizar({ versao }: { versao: string | null }) {
     setPedido(true)
     try {
       await enviar('/api/atualizar')
-      avisar('O QGIS está instalando a versão nova. Quando terminar, reinicie o QGIS.')
+      avisar('Atualizando o Feixe no QGIS. O painel abre de novo em alguns segundos.')
     } catch (e) {
       avisar((e as Error).message, 'erro')
       setPedido(false)

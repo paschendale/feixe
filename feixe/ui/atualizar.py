@@ -1,13 +1,14 @@
 """Atualização do Feixe pelo próprio QGIS (D-163): ler o manifesto no Pages e instalar a versão nova.
 
 A leitura usa a rede do QGIS (`QgsBlockingNetworkRequest`), que respeita o proxy configurado em Configurações >
-Opções > Rede, como o gerenciador de complementos. A instalação usa o instalador de complementos do QGIS, a partir do
-repositório do Feixe já cadastrado; se ele falhar (repositório não cadastrado, plugin instalado pelo zip, proxy), abre
-o Gerenciador de complementos e explica o que fazer.
+Opções > Rede, como o gerenciador de complementos. A instalação baixa o zip que o manifesto aponta, confere a versão,
+troca a pasta do plugin e o recarrega na mesma sessão, sem reiniciar o QGIS (D-178); se falhar, volta a versão que
+estava, abre o Gerenciador de complementos e explica o que fazer.
 """
 
 from __future__ import annotations
 
+import os
 import time
 from typing import Optional
 
@@ -18,6 +19,9 @@ from qgis.PyQt.QtNetwork import QNetworkRequest
 from ..core import log
 
 ID_PLUGIN = "feixe"  # a pasta do plugin, que é o id no instalador do QGIS
+# O painel estava aberto no navegador quando a atualização começou: a versão nova o abre de novo (o servidor local
+# muda de porta e de token ao recarregar).
+CHAVE_REABRIR_PAINEL = "feixe/atualizacao/reabrir_painel"
 
 
 def baixar(url: str, timeout_ms: int = 15_000) -> Optional[str]:
@@ -50,38 +54,84 @@ class Leitura(QThread):
         self._ao_ler(texto)
 
 
-def instalar(iface, canal: str) -> None:
-    """Na thread principal, fora do sinal que pediu (o instalador descarrega o Feixe antes de instalar). Não toca em
-    nada do plugin carregado: depois do `installPlugin`, o objeto do plugin que chamou já foi descarregado."""
-    barra = iface.messageBar()
+def baixar_zip(url: str, timeout_ms: int = 120_000) -> bytes:
+    """O zip da versão nova (asset da release no GitHub, que redireciona para outro endereço). Levanta com a mensagem
+    do QGIS se não baixar."""
+    pedido = QNetworkRequest(QUrl(url))
+    pedido.setAttribute(QNetworkRequest.FollowRedirectsAttribute, True)
+    if hasattr(pedido, "setTransferTimeout"):
+        pedido.setTransferTimeout(timeout_ms)
+    req = QgsBlockingNetworkRequest()
+    if req.get(pedido, True) != QgsBlockingNetworkRequest.NoError:
+        raise RuntimeError(f"não baixou o zip: {req.errorMessage()}")
+    return bytes(req.reply().content())
+
+
+def _abrir_gerenciador(iface) -> None:
     try:
         import pyplugin_installer
-        from pyplugin_installer.installer_data import plugins
 
-        if canal == "hml":
-            # As rc são experimentais: o gerenciador só as vê com esta opção (Complementos > Configurações).
-            QgsSettings().setValue("app/plugin_installer/allowExperimental", True)
-        inst = pyplugin_installer.instance()
-        inst.fetchAvailablePlugins(True)
-        if ID_PLUGIN not in plugins.all():
-            raise RuntimeError("o repositório do Feixe não está cadastrado no gerenciador de complementos")
-        try:
-            inst.installPlugin(ID_PLUGIN, quiet=True, stable=canal != "hml")
-        except TypeError:  # QGIS sem o parâmetro stable (3.22)
-            inst.installPlugin(ID_PLUGIN, quiet=True)
-        barra.pushMessage("Feixe", "Feixe atualizado. Reinicie o QGIS para terminar.", Qgis.Success, 0)
-    except Exception as e:  # noqa: BLE001
-        log.erro(f"atualizar: {e}")
+        pyplugin_installer.instance().showPluginManagerWhenReady()
+    except Exception:  # noqa: BLE001
+        iface.actionManagePlugins().trigger()
+
+
+def instalar(iface, zip_url: str, versao: str, reabrir_painel: bool = False) -> None:
+    """Atualiza sem reiniciar o QGIS (D-178): baixa e confere o zip, descarrega o Feixe, troca a pasta e carrega de
+    novo, como o gerenciador de complementos faz por dentro. Na thread principal e fora do sinal que pediu: depois do
+    `unloadPlugin`, o objeto do plugin que chamou (e este módulo, em sys.modules) já não existe; daqui em diante só se
+    usa o que foi importado antes."""
+    from qgis.PyQt.QtCore import Qt
+    from qgis.PyQt.QtWidgets import QApplication
+    from qgis.utils import loadPlugin, startPlugin, unloadPlugin, updateAvailablePlugins
+
+    from ..core import troca
+    from ..core.versao import raiz_plugin
+
+    barra = iface.messageBar()
+    pasta = raiz_plugin()
+
+    def falhou(motivo: str) -> None:
+        log.erro(f"atualizar: {motivo}")
         barra.pushMessage(
             "Feixe",
-            f"Não deu para atualizar sozinho ({e}). No Gerenciador de complementos, procure o Feixe e clique em "
-            "Atualizar complemento.",
+            f"Não deu para atualizar sozinho ({motivo}). No Gerenciador de complementos, procure o Feixe e clique em "
+            "Atualizar complemento, ou instale o zip da versão nova.",
             Qgis.Warning,
             0,
         )
-        try:
-            import pyplugin_installer
+        _abrir_gerenciador(iface)
 
-            pyplugin_installer.instance().showPluginManagerWhenReady()
-        except Exception:  # noqa: BLE001
-            iface.actionManagePlugins().trigger()
+    if os.path.islink(pasta):
+        falhou("este Feixe é uma instalação de desenvolvimento (link simbólico)")
+        return
+    QApplication.setOverrideCursor(Qt.WaitCursor)
+    try:
+        if not zip_url:
+            raise RuntimeError("o manifesto não traz o endereço do zip")
+        dados = baixar_zip(zip_url)
+        troca.conferir(dados, versao)
+    except Exception as e:  # noqa: BLE001
+        QApplication.restoreOverrideCursor()
+        falhou(str(e))
+        return
+    if reabrir_painel:
+        QgsSettings().setValue(CHAVE_REABRIR_PAINEL, True)
+    unloadPlugin(ID_PLUGIN)
+    erro = None
+    try:
+        troca.trocar(pasta, dados)
+    except Exception as e:  # noqa: BLE001
+        erro = str(e)  # a pasta antiga voltou ao lugar: carrega de novo a versão que estava
+    updateAvailablePlugins()
+    carregou = loadPlugin(ID_PLUGIN) and startPlugin(ID_PLUGIN)
+    QApplication.restoreOverrideCursor()
+    if erro:
+        QgsSettings().remove(CHAVE_REABRIR_PAINEL)
+        falhou(f"a troca de arquivos falhou: {erro}")
+    elif not carregou:
+        barra.pushMessage(
+            "Feixe", f"A versão {versao} foi instalada, mas não carregou. Reinicie o QGIS.", Qgis.Critical, 0
+        )
+    else:
+        barra.pushMessage("Feixe", f"Feixe atualizado para a {versao}.", Qgis.Success, 8)

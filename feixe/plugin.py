@@ -23,7 +23,7 @@ from qgis.PyQt.QtWidgets import QLabel, QMessageBox, QPushButton
 
 from .core import ambiente as ambmod
 from .core import atualizacao as at
-from .core import camadas, config, db, dispatch, edicao, log
+from .core import camadas, config, db, dispatch, edicao, log, troca
 from .core.dados import ErroDados
 from .core.dados.local import cargas as lc
 from .core.dados.local import cq as lq
@@ -179,6 +179,11 @@ class FeixePlugin:
         self._timer.start()
         if config.credenciais(self.amb) is None:
             QTimer.singleShot(500, self.pedir_credenciais)  # primeiro uso: pede usuário e senha
+        troca.limpar_sobras(raiz_plugin())  # pastas de uma atualização interrompida
+        if QgsSettings().value(atualizar_ui.CHAVE_REABRIR_PAINEL, False, type=bool):
+            # Acabou de atualizar com o painel aberto: o servidor mudou de porta e de token, abre o painel de novo.
+            QgsSettings().remove(atualizar_ui.CHAVE_REABRIR_PAINEL)
+            QTimer.singleShot(800, self.abrir_painel)
 
     def unload(self):
         self._timer.stop()
@@ -537,9 +542,20 @@ class FeixePlugin:
         self.iface.messageBar().pushWidget(msg, Qgis.Critical if obrigatoria else Qgis.Info, 0 if obrigatoria else 20)
 
     def atualizar_plugin(self):
-        """Botão Atualizar (barra, aviso, painel): o instalador do QGIS descarrega o Feixe antes de instalar, então
-        roda depois de o sinal que pediu terminar, sem referência a este objeto."""
-        QTimer.singleShot(0, functools.partial(atualizar_ui.instalar, self.iface, at.canal(versao_plugin())))
+        """Botão Atualizar (barra, aviso, painel): a atualização descarrega o Feixe antes de trocar a pasta, então roda
+        depois de o sinal que pediu terminar, sem referência a este objeto (D-178)."""
+        sit = self.atualizacao
+        if not sit.get("mais_recente") or sit.get("estado") not in (at.DISPONIVEL, at.OBRIGATORIA):
+            self.iface.messageBar().pushMessage("Feixe", "O Feixe já está na versão mais recente.", Qgis.Info, 5)
+            return
+        instalar = functools.partial(
+            atualizar_ui.instalar,
+            self.iface,
+            sit.get("zip"),
+            sit["mais_recente"],
+            reabrir_painel=self.broker.conectados > 0,
+        )
+        QTimer.singleShot(0, instalar)
 
     # --- barra: próxima carga e concluir carga (B2) ---------------------------------------------
     def _pronto(self) -> bool:
