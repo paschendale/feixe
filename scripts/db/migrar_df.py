@@ -461,7 +461,7 @@ def _referencias(cur, rel) -> dict:
         cur.execute("SELECT id FROM mapcartacomp.tema WHERE nome = %s", (nome,))
         linha = cur.fetchone()
         if linha is None:
-            raise RuntimeError(f"tema {nome!r} ausente: aplique as migrações (pré-seed do 002 e nomes da 008) antes da conversão")
+            raise RuntimeError(f"tema {nome!r} ausente: aplique as migrações (pré-seed do 002, 008 e 009) antes")
         temas[k] = linha[0]
     ativ, niveis = {}, {}
     for k, (tema, fase, nome, _medida) in ATIVIDADES.items():
