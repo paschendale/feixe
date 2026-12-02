@@ -71,6 +71,17 @@ export function hojePorExtenso() {
 
 export const primeiroNome = (nome: string | null | undefined) => (nome ?? '').trim().split(/\s+/)[0] ?? ''
 
+// Nome de pessoa nas telas: primeiro e último ("Maria da Silva Souza" -> "Maria Souza"). O nome inteiro e a conta
+// ficam no hover (`nomeCompleto`, `Pessoa` do design system).
+export function nomeCurto(nome: string | null | undefined) {
+  const partes = (nome ?? '').trim().split(/\s+/).filter(Boolean)
+  return partes.length > 1 ? `${partes[0]} ${partes[partes.length - 1]}` : (partes[0] ?? '')
+}
+
+// "Maria da Silva Souza (maria.souza)"; sem conta, ou com a conta no lugar do nome (sem cadastro), só o nome.
+export const nomeCompleto = (nome: string | null | undefined, conta?: string | null) =>
+  conta && conta !== nome ? `${nome ?? conta} (${conta})` : (nome ?? '')
+
 // "a, b e c"
 export function lista(xs: string[]) {
   if (xs.length <= 1) return xs.join('')

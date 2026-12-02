@@ -6,12 +6,11 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import type { ResultadoDistribuicaoCQ, SugestaoDistribuicaoCQ } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
-import { contarLotes, lista, num, oLote, plural, soFolhas } from '@/lib/formato'
+import { contarLotes, lista, nomeCompleto, nomeCurto, num, oLote, plural, soFolhas } from '@/lib/formato'
 import { enviar } from '@/lib/useApi'
 import { cn } from '@/lib/utils'
 
 type Pessoa = SugestaoDistribuicaoCQ['pessoas'][number]
-const primeiro = (n: string | null | undefined) => (n ?? '').split(' ').slice(0, 2).join(' ')
 const folhasTxt = (fs: string[]) => (fs.length <= 6 ? lista(fs) : `${lista(fs.slice(0, 5))} e mais ${num(fs.length - 5)}`)
 const iguais = (contas: string[], total: number) => Object.fromEntries(contas.map((c) => [c, total / Math.max(1, contas.length)]))
 
@@ -108,7 +107,7 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
     setOcupado(true)
     try {
       const r = await enviar<ResultadoDistribuicaoCQ>('/api/distribuir_cq', { lotes, pesos: validos, previa: false })
-      const quem = r.pessoas.filter((p) => p.total > p.avaliadas).map((p) => `${primeiro(p.nome)} (${num(p.total - p.avaliadas)})`)
+      const quem = r.pessoas.filter((p) => p.total > p.avaliadas).map((p) => `${nomeCurto(p.nome)} (${num(p.total - p.avaliadas)})`)
       avisar(`Amostras distribuídas: ${plural(r.movidas, 'mudou de mão', 'mudaram de mão')}. A avaliar com cada um: ${lista(quem)}. A etapa de CQ começou.`)
       fechar(true)
     } catch (e) {
@@ -120,7 +119,7 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
 
   const nFolhas = dados?.folhas.length ?? lotes.length
   const avaliadas = (dados?.folhas ?? []).reduce((n, f) => n + f.avaliadas, 0)
-  const nomes = (ps: Pessoa[]) => lista(ps.map((p) => `${primeiro(p.nome)} (${pct(p.peso)}%)`))
+  const nomes = (ps: Pessoa[]) => lista(ps.map((p) => `${nomeCurto(p.nome)} (${pct(p.peso)}%)`))
   return (
     <Dialog open={lotes.length > 0} onOpenChange={(v) => !v && fechar(false)}>
       <DialogContent className="max-w-3xl">
@@ -144,11 +143,11 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
             <span>
               {dados.origem === 'atual' ? (
                 <>
-                  {soFolhas(dados.folhas) ? 'Estas folhas já estão' : 'Estes lotes já estão'} com <b>{nomes(sugeridos)}</b>. Manter esta equipe e ajustar a divisão?
+                  {soFolhas(dados.folhas) ? 'Estas folhas já estão' : 'Estes lotes já estão'} com <b title={sugeridos.map((p) => nomeCompleto(p.nome, p.conta)).join(', ')}>{nomes(sugeridos)}</b>. Manter esta equipe e ajustar a divisão?
                 </>
               ) : (
                 <>
-                  No último CQ desta etapa ({dados.origem_folha}) avaliaram <b>{nomes(sugeridos)}</b>. Reutilizar esta equipe, na mesma proporção?
+                  No último CQ desta etapa ({dados.origem_folha}) avaliaram <b title={sugeridos.map((p) => nomeCompleto(p.nome, p.conta)).join(', ')}>{nomes(sugeridos)}</b>. Reutilizar esta equipe, na mesma proporção?
                 </>
               )}
             </span>
@@ -185,7 +184,7 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
                       return (
                         <tr key={conta}>
                           <td>
-                            <b className="block truncate">{primeiro(p?.nome ?? conta)}</b>
+                            <b className="block truncate" title={nomeCompleto(p?.nome ?? conta, conta)}>{nomeCurto(p?.nome ?? conta)}</b>
                             <span className="block truncate text-rodape text-muted-foreground">
                               {p?.pendentes ? `${num(p.pendentes)} pendentes agora` : 'sem carga agora'}
                               {p?.com ? ` · está com ${num(p.com)} destas` : ''}
@@ -232,8 +231,8 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
               <Select className="h-8 w-[320px] max-w-full text-nota" value="" onChange={(e) => adicionar(e.target.value)} aria-label="Adicionar avaliador">
                 <option value="">Adicionar avaliador…</option>
                 {paraAdicionar.map((p) => (
-                  <option key={p.conta} value={p.conta} disabled={!!p.motivo}>
-                    {primeiro(p.nome)} · {p.motivo ?? (p.pendentes ? `${num(p.pendentes)} pendentes` : 'sem carga')}
+                  <option key={p.conta} value={p.conta} disabled={!!p.motivo} title={nomeCompleto(p.nome, p.conta)}>
+                    {nomeCurto(p.nome)} · {p.motivo ?? (p.pendentes ? `${num(p.pendentes)} pendentes` : 'sem carga')}
                     {!p.motivo && p.nao_avalia.length ? ` · fora de ${plural(p.nao_avalia.length, 'lote', 'lotes')} (executou)` : ''}
                   </option>
                 ))}

@@ -663,7 +663,7 @@ export type GrupoAtividade = {
   concluidas_7d: number
 }
 
-export type LotePainel = { id_lote: number; responsaveis: string[]; a_atribuir: number; na_fila: number; fila_de: string | null; ultima: string | null; iniciada_em: string | null }
+export type LotePainel = { id_lote: number; responsaveis: string[]; quem: { conta: string; nome: string }[]; a_atribuir: number; na_fila: number; fila_de: string | null; fila_de_conta: string | null; ultima: string | null; iniciada_em: string | null }
 
 export type PessoaPainel = {
   conta: string

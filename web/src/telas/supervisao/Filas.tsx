@@ -2,10 +2,10 @@ import { useState } from 'react'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
-import { Bloco, Carregando, Colunas, Conteudo, Selo, Tabela, TituloBloco } from '@/components/ds'
+import { Bloco, Carregando, Colunas, Conteudo, NomePessoa, Selo, Tabela, TituloBloco } from '@/components/ds'
 import type { Filas as TFilas, ItemFila, Pessoa } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
-import { contarLotes, dataHora, num, plural } from '@/lib/formato'
+import { contarLotes, dataHora, nomeCurto, num, plural } from '@/lib/formato'
 import { href } from '@/lib/rotas'
 import { useSessao } from '@/lib/sessao'
 import { enviar, useApi } from '@/lib/useApi'
@@ -68,8 +68,8 @@ export default function Filas() {
       (r) => {
         const a = (r as { atribuida: { folha_revisao: string; atribuidas: number } | null }).atribuida
         return a
-          ? `${pessoa.nome.split(' ')[0]} estava sem carga: ${c.tipo === 'folha' ? 'a' : 'o'} ${a.folha_revisao} já foi ${c.tipo === 'folha' ? 'atribuída' : 'atribuído'} (${num(a.atribuidas)} cargas).`
-          : `${c.rotulo.split(' · ')[0]} na fila de ${pessoa.nome.split(' ')[0]}.`
+          ? `${nomeCurto(pessoa.nome)} estava sem carga: ${c.tipo === 'folha' ? 'a' : 'o'} ${a.folha_revisao} já foi ${c.tipo === 'folha' ? 'atribuída' : 'atribuído'} (${num(a.atribuidas)} cargas).`
+          : `${c.rotulo.split(' · ')[0]} na fila de ${nomeCurto(pessoa.nome)}.`
       },
     )
   const mover = (fila: ItemFila[], i: number, d: -1 | 1) => {
@@ -106,7 +106,7 @@ export default function Filas() {
               return (
                 <tr key={x.conta} className="[&>td]:align-top">
                   <td className="truncate font-medium">
-                    {x.nome}
+                    <NomePessoa nome={x.nome} conta={x.conta} />
                     {x.conta === eu?.conta ? ' (você)' : ''}
                   </td>
                   <td>
@@ -183,7 +183,7 @@ export default function Filas() {
             {filas.recentes.map((r) => (
               <li key={r.id}>
                 <span className="text-muted-foreground">{dataHora(r.atribuida_em)} · </span>
-                <b className="tab">{r.folha_revisao}</b> para {r.nome} ({num(r.atribuidas)} cargas)
+                <b className="tab">{r.folha_revisao}</b> para <NomePessoa nome={r.nome} conta={r.responsavel} /> ({num(r.atribuidas)} cargas)
               </li>
             ))}
           </ul>

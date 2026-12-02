@@ -53,6 +53,11 @@ def _chave(fase: str, id_tema: int, id_atividade: int) -> str:
     return f"cq-{id_tema}" if fase == "cq" else f"a-{id_atividade}"
 
 
+def _fila_de(r: Optional[Dict]) -> Dict:
+    """Quem tem a folha na fila: o nome (`fila_de`) e a conta (`fila_de_conta`)."""
+    return {"fila_de": r["nome"] if r else None, "fila_de_conta": r["conta"] if r else None}
+
+
 def _mais_recente(a, b):
     return b if a is None or (b is not None and b > a) else a
 
@@ -71,9 +76,10 @@ def supervisao(ex: Executor, uf: Optional[str]) -> Dict:
 
     # Folha na fila de alguém já tem destino: as cargas a atribuir dela contam como "na fila", não como sem dono.
     fila = {
-        r["id_lote"]: r["nome"]
+        r["id_lote"]: r
         for r in ex.todos(
-            "SELECT le.id_lote, coalesce(u.nom_usuario::text, f.responsavel) AS nome FROM mapcartacomp.fila_folha f "
+            "SELECT le.id_lote, f.responsavel AS conta, coalesce(u.nom_usuario::text, f.responsavel) AS nome "
+            "FROM mapcartacomp.fila_folha f "
             "JOIN mapcartacomp.lote_etapa le ON le.id = f.id_lote_etapa "
             "LEFT JOIN mapcartctrl.t_usuario u ON u.nom_contausuario = f.responsavel "
             f"WHERE f.atribuida_em IS NULL AND le.situacao IN {_ABERTAS} AND (%s::text IS NULL OR f.uf = %s)",
@@ -143,9 +149,13 @@ def supervisao(ex: Executor, uf: Optional[str]) -> Dict:
             (uf, uf),
         )
     }
+    # `fila_de` e `responsaveis` são os nomes (o filtro da tabela Folhas); `fila_de_conta` e `quem` levam a conta junto,
+    # para o nome inteiro e a conta no hover.
     detalhe_lotes = [
-        {"id_lote": i, "responsaveis": sorted(d["responsaveis"].values()), "a_atribuir": d["a_atribuir"],
-         "na_fila": d["na_fila"], "fila_de": fila.get(i), "ultima": d["ultima"], "iniciada_em": iniciadas.get(i)}
+        {"id_lote": i, "responsaveis": sorted(d["responsaveis"].values()),
+         "quem": sorted(({"conta": c, "nome": n} for c, n in d["responsaveis"].items()), key=lambda x: x["nome"]),
+         "a_atribuir": d["a_atribuir"], "na_fila": d["na_fila"], **_fila_de(fila.get(i)), "ultima": d["ultima"],
+         "iniciada_em": iniciadas.get(i)}
         for i, d in lotes.items()
     ]  # fmt: skip
     for i, inicio in iniciadas.items():
@@ -154,9 +164,10 @@ def supervisao(ex: Executor, uf: Optional[str]) -> Dict:
                 {
                     "id_lote": i,
                     "responsaveis": [],
+                    "quem": [],
                     "a_atribuir": 0,
                     "na_fila": 0,
-                    "fila_de": fila.get(i),
+                    **_fila_de(fila.get(i)),
                     "ultima": None,
                     "iniciada_em": inicio,
                 }

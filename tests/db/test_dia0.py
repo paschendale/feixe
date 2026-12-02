@@ -245,6 +245,8 @@ def test_achados_do_dia0_fila_rotulo_e_cargas_no_mar(amb):
     dfi.distribuir_uma(ex, "DF", le, "t_apm_a")
     linha = next(x for x in dp.supervisao(ex, "DF")["lotes"] if x["id_lote"] == lote)
     assert linha["a_atribuir"] == 0 and linha["na_fila"] > 0 and linha["fila_de"] == "Teste t_apm_a"
+    assert linha["fila_de_conta"] == "t_apm_a"
+    assert all(set(q) == {"conta", "nome"} for x in dp.supervisao(ex, "DF")["lotes"] for q in x["quem"])
 
     # Tirar as cargas sobre o mar: só as não concluídas, de etapa aberta.
     ids = [

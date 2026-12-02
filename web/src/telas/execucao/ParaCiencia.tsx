@@ -1,13 +1,11 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { Bloco, Colunas, LinkSeta, RotuloEstavel, Tabela as TabelaDS, TituloBloco, Vazio } from '@/components/ds'
+import { Bloco, Colunas, LinkSeta, NomePessoa, RotuloEstavel, Tabela as TabelaDS, TituloBloco, Vazio } from '@/components/ds'
 import type { OcorrenciaCiencia, ParaCiencia as Dados } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
 import { diaMes, hora, plural } from '@/lib/formato'
 import { useSessao } from '@/lib/sessao'
 import { enviar } from '@/lib/useApi'
-
-const primeiro = (n: string) => n.split(' ').slice(0, 2).join(' ')
 
 // As ocorrências agrupadas pela folha (id_lote), na ordem em que chegam.
 function porFolha(itens: OcorrenciaCiencia[]) {
@@ -63,8 +61,8 @@ function Tabela({ itens, acoes, cientes }: { itens: OcorrenciaCiencia[]; acoes: 
             <td className="truncate" title={o.anotacao ?? undefined}>
               {o.anotacao ?? <span className="text-muted-foreground">sem anotação</span>}
             </td>
-            <td className="truncate text-muted-foreground" title={o.avaliador}>
-              {primeiro(o.avaliador)}
+            <td className="truncate text-muted-foreground">
+              <NomePessoa nome={o.avaliador} conta={o.responsavel} />
             </td>
             <td className="tab truncate text-muted-foreground">{cientes ? `${diaMes(o.ciente_em)} ${hora(o.ciente_em)}` : diaMes(o.criado_em)}</td>
             <td className="py-1.5">

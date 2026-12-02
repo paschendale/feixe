@@ -3,8 +3,8 @@ import { MapPin } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
-import { Bloco, Campo, Carregando, Conteudo, Nota, Selo, Tabela, type Tom } from '@/components/ds'
-import type { ContagemSyncLog, ItemSyncLog, ListaSyncLog, Pessoa } from '@/lib/api'
+import { Bloco, Campo, Carregando, Conteudo, NomePessoa, Nota, Selo, Tabela, type Tom } from '@/components/ds'
+import type { ContagemSyncLog, ItemSyncLog, ListaSyncLog, Pessoa, QuemSync } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
 import { dataHora, FUSO, num, plural } from '@/lib/formato'
 import { href, navegar, useRota } from '@/lib/rotas'
@@ -37,12 +37,12 @@ function rotuloResultado(i: ItemSyncLog): { texto: string; tom: Tom } {
   return { texto: 'Conflito · ficou o que foi enviado', tom: 'alerta' }
 }
 
-function Lado({ titulo, quem, em, ficou }: { titulo: string; quem: string | null; em: string | null; ficou: boolean }) {
+function Lado({ titulo, quem, em, ficou }: { titulo: string; quem: QuemSync; em: string | null; ficou: boolean }) {
   return (
     <th className={cn('w-[39%] px-3 py-2 text-foreground', ficou ? 'bg-sucesso-suave' : 'bg-preenchimento-2')}>
       <span className="block text-nota">{titulo}</span>
       <span className="block font-normal text-muted-foreground">
-        {quem ?? '—'}
+        {quem ? <NomePessoa nome={quem.nome} conta={quem.conta} /> : '—'}
         {em ? ` · ${dataHora(em)}` : ''}
       </span>
       <Selo tom={ficou ? 'sucesso' : 'neutro'} className="mt-1">
@@ -95,8 +95,8 @@ function Item({ i }: { i: ItemSyncLog }) {
             <thead>
               <tr>
                 <th className="w-[22%]">Campo</th>
-                <Lado titulo="O que foi enviado" quem={i.local.por?.nome ?? null} em={i.local.em} ficou={ficouLocal} />
-                <Lado titulo="O que estava na CCAR" quem={i.servidor?.por?.nome ?? null} em={i.servidor?.em ?? null} ficou={!ficouLocal} />
+                <Lado titulo="O que foi enviado" quem={i.local.por} em={i.local.em} ficou={ficouLocal} />
+                <Lado titulo="O que estava na CCAR" quem={i.servidor?.por ?? null} em={i.servidor?.em ?? null} ficou={!ficouLocal} />
               </tr>
             </thead>
             <tbody>

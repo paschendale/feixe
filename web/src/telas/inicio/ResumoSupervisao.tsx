@@ -1,4 +1,4 @@
-import { Barra, Bloco, COR, Legenda, LinkSeta, Metrica, Rotulo, Secao, Tabela, TituloBloco, Vazio } from '@/components/ds'
+import { Barra, Bloco, COR, Legenda, LinkSeta, Metrica, NomePessoa, Rotulo, Secao, Tabela, TituloBloco, Vazio } from '@/components/ds'
 import type { GrupoAtividade, GrupoEsperando, Lote, PainelSupervisao, StatusNacional } from '@/lib/api'
 import { contarLotes, lista, num, parado, pc, plural, quando, soFolhas, termoLote } from '@/lib/formato'
 import { href } from '@/lib/rotas'
@@ -270,7 +270,7 @@ function EquipeCartao({ p }: { p: PainelSupervisao }) {
           {mostrar.map((x) => (
             <tr key={x.conta}>
               <td>
-                {x.nome}
+                <NomePessoa nome={x.nome} conta={x.conta} />
                 {x.conta === eu?.conta ? ' (você)' : ''}
               </td>
               <td className="tab text-right">{num(x.pendentes)}</td>

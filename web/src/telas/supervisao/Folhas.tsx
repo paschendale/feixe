@@ -4,7 +4,7 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Barra, Bloco, COR, Campo, Carregando, Colunas, Conteudo, Fichas, Tabela } from '@/components/ds'
 import type { FluxoCompleto, GrupoAtividade, LotePainel } from '@/lib/api'
-import { contarLotes, diasAtras, lista, num, parado, pc, plural, quando, soFolhas } from '@/lib/formato'
+import { contarLotes, diasAtras, lista, nomeCompleto, nomeCurto, num, parado, pc, plural, quando, soFolhas } from '@/lib/formato'
 import { href, navegar, useRota } from '@/lib/rotas'
 import { useSessao } from '@/lib/sessao'
 import { SITUACAO, Status } from '@/lib/status'
@@ -255,14 +255,14 @@ export default function Folhas() {
                         </span>
                         <span className="min-w-0 truncate">
                           {!!x?.a_atribuir && <span className="text-alerta">· {num(x.a_atribuir)} {grupo?.fase === 'cq' ? 'sem avaliador' : 'a atribuir'} </span>}
-                          {!!x?.na_fila && <span className="text-muted-foreground">· na fila de {(x.fila_de ?? '').split(' ')[0]}</span>}
+                          {!!x?.na_fila && <span className="text-muted-foreground" title={nomeCompleto(x.fila_de, x.fila_de_conta)}>· na fila de {nomeCurto(x.fila_de)}</span>}
                         </span>
                       </div>
                     ) : (
                       <span className="text-muted-foreground">{grupo?.fase === 'cq' && aberta ? `sem amostras: veja ${l.tipo === 'folha' ? 'na folha' : 'no lote'} o próximo passo` : 'sem cargas'}</span>
                     )}
                   </td>
-                  <td className="truncate" title={x?.responsaveis.join(', ')}>{x?.responsaveis.length ? lista(x.responsaveis.map((n) => n.split(' ')[0])) : <span className="text-muted-foreground">—</span>}</td>
+                  <td className="truncate" title={x?.quem.map((p) => nomeCompleto(p.nome, p.conta)).join(', ')}>{x?.quem.length ? lista(x.quem.map((p) => nomeCurto(p.nome))) : <span className="text-muted-foreground">—</span>}</td>
                   <td className={cn('truncate', alerta ? 'font-semibold text-alerta' : !x?.ultima && 'text-muted-foreground')}>
                     {aberta ? quando(x?.ultima ?? null) : '—'}
                   </td>
