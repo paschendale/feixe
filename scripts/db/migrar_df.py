@@ -108,7 +108,7 @@ ATIVIDADES = {
 # Fluxos: tema -> (nome, [(chave da etapa, fase, [atividades], nome, obrigatória, repetível, conta revisão)]).
 # O CQ de localidade tem as medidas da proposta da equipe de CQ do DF (009, D-187); o de nome local ainda não tem: a
 # etapa fica sem atividade até a GGC escolher as medidas. Todos têm correção de inspeção e envio à GCQ; correção
-# topológica só a hidrografia e a ADE (localidade e nome local são pontos, D-189).
+# topológica só a hidrografia e a ADE (localidade e nome local são pontos, D-190).
 # Padrão dos planos na etapa de CQ do fluxo convertido (D-135): (nível de inspeção, LQA %, fração crítica %).
 PADRAO_CQ_DF = ("II", 2.5, 2.5)
 

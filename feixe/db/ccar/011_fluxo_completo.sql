@@ -1,4 +1,4 @@
--- 011: fluxo completo de ADE, posição geográfica de localidade e nome local (D-189): correção de inspeção e envio à
+-- 011: fluxo completo de ADE, posição geográfica de localidade e nome local (D-190): correção de inspeção e envio à
 -- GCQ nos três; correção topológica só na ADE (os outros dois são pontos). Compatível com PostgreSQL 9.6. Idempotente.
 
 DO $$

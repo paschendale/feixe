@@ -133,7 +133,7 @@ def test_cq_de_localidade_e_grade_filtrada(amb):
 
 
 def test_fluxo_completo_de_ade_localidade_e_nome_local(amb):
-    """011 (D-189): correção de inspeção e envio à GCQ nos três temas; correção topológica só na ADE."""
+    """011 (D-190): correção de inspeção e envio à GCQ nos três temas; correção topológica só na ADE."""
     _, ex = amb
     linhas = ex.todos(
         "SELECT t.nome AS tema, a.fase, count(c.camada) AS camadas FROM mapcartacomp.atividade a "
