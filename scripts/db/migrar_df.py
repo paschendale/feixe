@@ -29,9 +29,11 @@ Mapeamento (decisões no build log do projeto):
   pendente nela (ou sem responsável). O CQ (amostras avaliadas nas células antigas) e as etapas que não são pela grade
   ficam com as cargas antigas. --sem-grade desliga a passagem para a grade;
 - ignorados (e listados no relatório): atividade nula, massa d'água (não executado), "NNNN-X", "SHOW",
-  rótulos que são uma conta de usuário ("u_<número>", lotes de teste), CQ sem amostras e cargas com mais da metade
-  da área fora da folha (exceto grupos de CQ inteiros fora da folha do rótulo, que são erro de digitação do rótulo e
-  vão para a folha onde estão).
+  rótulos que são uma conta de usuário ("u_<número>", lotes de teste), as células de CQ não sorteadas e cargas com
+  mais da metade da área fora da folha (exceto grupos de CQ inteiros fora da folha do rótulo, que são erro de
+  digitação do rótulo e vão para a folha onde estão);
+- CQ planejado e não sorteado no sistema atual (passagem de CQ em andamento sem nenhuma amostra): as células dele
+  ficam de fora e o Feixe sorteia os planos pelo padrão da etapa, com o código do plugin, prontos para distribuir.
 """
 
 from __future__ import annotations
@@ -39,10 +41,16 @@ from __future__ import annotations
 import argparse
 import collections
 import datetime
+import os
 import re
 import sys
 import uuid
 from typing import Dict, List, Optional, Tuple
+
+# O sorteio dos CQs que o sistema atual não sorteou usa o mesmo código do plugin (feixe/core/dados/cq.py).
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from feixe.core.dados import ExecutorPg  # noqa: E402
+from feixe.core.dados import cq as cq_feixe  # noqa: E402
 
 NAMESPACE = uuid.UUID("5b0f0d3e-6c1e-4f43-9a54-3c1b8f2f1d00")
 UF = "DF"
@@ -393,9 +401,7 @@ def classificar(dados: dict, rel: Relatorio) -> Tuple[Dict[tuple, Passagem], Dic
             elif a == 11:
                 por(c, "ade", folha, "aq", f"{folha}-{revisao}", revisao)
             elif a in (12, 13, 14, 15):
-                if not amostras_por_carga.get(c["id_carga_trabalho"]):
-                    rel.ignorar("CQ de ADE sem amostra (planejamento incompleto)", c)
-                    continue
+                # Sem amostra também entra: o CQ que o sistema atual não sorteou é sorteado no Feixe (`_sortear`).
                 por(c, "ade", folha, "cq", f"{folha}-{revisao}", revisao)
             elif a == 21:
                 por(c, "lml", folha, "aq", f"{folha}-{revisao}", revisao)
@@ -701,7 +707,7 @@ def carregar(
             lotes[(tema, folha)] = cur.fetchone()[0]
         rel.contagens["lotes"] = len(lotes)
 
-        cargas_linhas, amostras_linhas, hist, para_grade = [], [], [], []
+        cargas_linhas, amostras_linhas, hist, para_grade, a_sortear = [], [], [], [], []
         convertidas = set()
         n_planos = 0
         for p in sorted(passagens.values(), key=lambda q: (q.tema, q.folha, q.inicio)):
@@ -752,7 +758,15 @@ def carregar(
                                           None))  # fmt: skip
                     convertidas.add(c["id_carga_trabalho"])
                 continue
-            for plano in _planos(p, amostras_por_carga, rel):
+            planos_p = _planos(p, amostras_por_carga, rel)
+            if not planos_p and situacao != "concluida":
+                # CQ planejado e não sorteado no sistema atual: as células dele não são trabalho feito; o Feixe sorteia
+                # os planos pelo padrão da etapa, prontos para distribuir (D-184).
+                a_sortear.append((id_le, le_uuid))
+                ids = {c["id_carga_trabalho"] for c in p.cargas}
+                rel.ignoradas["CQ sem amostra"] = [i for i in rel.ignoradas["CQ sem amostra"] if i not in ids]
+                rel.ignoradas["CQ não sorteado no sistema atual (sorteado de novo no Feixe)"] += sorted(ids)
+            for plano in planos_p:
                 n = len(plano["itens"])
                 id_ativ = ref["ativ"][plano["atividade"]]
                 cur.execute(
@@ -835,6 +849,35 @@ def carregar(
         _inspecoes(cur, dados["inspecoes"], rel)
         _limpar_grade(cur, [i["id_le"] for i in para_grade], [linha[0] for linha in linhas_grade], rel)
         _equipe_e_calendario(cur, dados, rel)
+    if not rel.ignoradas["CQ sem amostra"]:
+        del rel.ignoradas["CQ sem amostra"]
+    _sortear(ccar, a_sortear, rel)
+
+
+def _sortear(ccar, a_sortear, rel):
+    """Planos e amostras dos CQs que o sistema atual não sorteou, pelo padrão da etapa do fluxo (nível II, LQA 2,5% no
+    DF), com o mesmo código do plugin ao abrir uma etapa de CQ (`gerar_padrao`, D-136). As amostras ficam sem
+    avaliador, prontas para distribuir. A semente sai do uuid da passagem e da atividade: rodar de novo sorteia igual, e
+    o plano já feito não é refeito."""
+    if not a_sortear:
+        return
+    import psycopg2.extras
+
+    uuids = dict(a_sortear)
+
+    def semente(id_le, id_atividade):
+        return uuid.uuid5(NAMESPACE, f"sorteio:{uuids[id_le]}:{id_atividade}").int % (2**31 - 2) + 1
+
+    with ccar.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as dcur:
+        geradas, avisos = cq_feixe.gerar_padrao(ExecutorPg(dcur), [{"id": i} for i, _ in a_sortear], semente=semente)
+    rel.contagens["CQ não sorteados no sistema atual"] = len(a_sortear)
+    rel.contagens["CQ sorteados no Feixe: passagens"] = len(geradas)
+    rel.contagens["CQ sorteados no Feixe: planos"] = sum(g["planos"] for g in geradas)
+    rel.contagens["CQ sorteados no Feixe: amostras (sem avaliador)"] = sum(g["gravadas"] for g in geradas)
+    for g in geradas:
+        rel.avisos.append(f"CQ {g['folha_revisao']} sorteado no Feixe: {g['planos']} planos, {g['gravadas']} amostras")
+    for a in avisos:
+        rel.avisos.append(f"CQ {a['folha_revisao']} não sorteado: {a['aviso']}")
 
 
 def _inspecoes(cur, inspecoes, rel):
