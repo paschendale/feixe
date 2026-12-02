@@ -8,6 +8,7 @@ import type { DecisaoCQ, ItemDecisaoCQ, ResultadoCQ, ResultadoDecisaoCQ, Resulta
 import { useAvisar } from '@/lib/avisos'
 import { lista, num, plural } from '@/lib/formato'
 import { enviar } from '@/lib/useApi'
+import { cn } from '@/lib/utils'
 import { comCargas, resumoPreparo } from '../folhas/preparo'
 
 const pc = (x: number) => `${x.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`
@@ -19,6 +20,32 @@ export const RESULTADO: Record<ResultadoCQ, { rotulo: string; tom: Tom }> = {
   pendente: { rotulo: 'Em avaliação', tom: 'neutro' },
   sem_ac: { rotulo: 'Sem Ac no plano', tom: 'alerta' },
   sem_planos: { rotulo: 'Sem planos', tom: 'neutro' },
+}
+
+// Destaque pela fração crítica (D-62), a régua da supervisão: vermelho acima dela; amarelo no limite, com não
+// conformes mas ainda dentro (com amostras pequenas um só não conforme já passa da fração, então "um a mais e passa"
+// pintaria de amarelo quase toda folha limpa); sem destaque sem não conformes ou sem fração crítica gravada.
+export type Faixa = 'acima' | 'no_limite'
+export const FAIXA: Record<Faixa, { rotulo: string; tom: Tom; texto: string; fundo: string }> = {
+  acima: { rotulo: 'Acima da fração crítica', tom: 'perigo', texto: 'text-perigo', fundo: 'bg-perigo-suave' },
+  no_limite: { rotulo: 'No limite da fração crítica', tom: 'alerta', texto: 'text-alerta', fundo: 'bg-alerta-suave' },
+}
+
+export function faixaPlano(p: ResultadoPlano): Faixa | null {
+  const { observado, fracao_critica: fc } = p.conformidade
+  if (observado == null || fc == null || observado <= 0) return null
+  return observado > fc ? 'acima' : 'no_limite'
+}
+
+// A pior faixa entre os planos (elementos) de uma folha.
+export function faixaFolha(planos: ResultadoPlano[]): Faixa | null {
+  const faixas = planos.map(faixaPlano)
+  return faixas.includes('acima') ? 'acima' : faixas.includes('no_limite') ? 'no_limite' : null
+}
+
+export function SeloFaixa({ faixa }: { faixa: Faixa | null }) {
+  if (!faixa) return null
+  return <Selo tom={FAIXA[faixa].tom}>{FAIXA[faixa].rotulo}</Selo>
 }
 
 export function SeloResultado({ resultado }: { resultado: ResultadoCQ }) {
@@ -61,17 +88,18 @@ export function Velocimetro({ observado, fracao, tamanho = 112 }: { observado: n
 // Um elemento do resultado: o velocímetro e, ao lado, a frase do plano e a leitura do nível de conformidade.
 export function ElementoCQ({ p, compacto = false }: { p: ResultadoPlano; compacto?: boolean }) {
   const c = p.conformidade
+  const faixa = faixaPlano(p)
   return (
     <div className="flex items-center gap-3" role="group" aria-label={c.leitura}>
       <Velocimetro observado={c.observado} fracao={c.fracao_critica} tamanho={compacto ? 88 : 112} />
       <div className="flex min-w-0 flex-col gap-0.5 text-nota">
-        <span className={p.excede ? 'font-medium text-alerta' : 'font-medium'}>
+        <span className={cn('font-medium', faixa && FAIXA[faixa].texto)}>
           {p.frase}
         </span>
         <span className="text-muted-foreground">
           {c.observado == null
             ? 'nenhuma amostra avaliada ainda'
-            : `${pc(c.observado)} de não conformes nas ${num(p.avaliadas)} avaliadas · fração crítica ${c.fracao_critica == null ? 'não gravada no plano' : pc(c.fracao_critica)}${c.situacao === 'acima' ? ' · acima' : c.situacao === 'dentro' ? ' · dentro' : ''}`}
+            : `${pc(c.observado)} de não conformes nas ${num(p.avaliadas)} avaliadas · fração crítica ${c.fracao_critica == null ? 'não gravada no plano' : pc(c.fracao_critica)}${faixa === 'acima' ? ' · acima' : faixa === 'no_limite' ? ' · no limite' : c.situacao === 'dentro' ? ' · dentro' : ''}`}
         </span>
       </div>
     </div>

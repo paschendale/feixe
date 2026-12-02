@@ -11,7 +11,7 @@ import { enviar } from '@/lib/useApi'
 import { cn } from '@/lib/utils'
 import { Distribuir } from '../folhas/Distribuir'
 import { comCargas, resumoPreparo } from '../folhas/preparo'
-import { DecidirCQ, ElementoCQ, RESULTADO, SeloResultado } from './ResultadoCQ'
+import { DecidirCQ, ElementoCQ, FAIXA, faixaFolha, RESULTADO, SeloFaixa, SeloResultado } from './ResultadoCQ'
 
 const VISIVEIS = 12
 
@@ -68,9 +68,11 @@ function GrupoCQ({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar:
             : 'Os planos não têm Ac (convertidos do DF): o Feixe não tem a régua. Confira os não conformes e decida.'}
       </p>
       <ul className="flex flex-col">
-        {g.folhas.map((f) => (
-          <li key={f.id_lote} className="border-t border-linha py-2 first:border-0">
-            <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
+        {g.folhas.map((f) => {
+          const faixa = f.cq ? faixaFolha(f.cq.planos) : null
+          return (
+          <li key={f.id_lote} className={cn('border-t border-linha py-2 first:border-0', faixa && `-mx-2 rounded-md border-transparent px-2 ${FAIXA[faixa].fundo}`)}>
+            <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-3">
               <label className={cn('tab inline-flex w-[104px] cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1', marcadas.has(f.id_lote) ? 'bg-primary-suave text-primary' : 'bg-preenchimento-2 hover:bg-preenchimento')}>
                 <input
                   type="checkbox"
@@ -86,8 +88,11 @@ function GrupoCQ({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar:
                 />
                 {f.folha_revisao}
               </label>
-              <span className="truncate text-nota text-texto-2" title={f.cq?.frase}>
+              <span className={cn('truncate text-nota', faixa ? FAIXA[faixa].texto : 'text-texto-2')} title={f.cq?.frase}>
                 {f.cq?.frase}
+              </span>
+              <span className="min-w-0">
+                <SeloFaixa faixa={faixa} />
               </span>
               <button className="px-1 text-nota font-medium text-primary hover:underline" aria-expanded={detalhe === f.id_lote} onClick={() => setDetalhe(detalhe === f.id_lote ? null : f.id_lote)}>
                 <RotuloEstavel ocupado={detalhe === f.id_lote} rotulo="Ver detalhe" rotuloOcupado="Fechar detalhe" />
@@ -106,7 +111,8 @@ function GrupoCQ({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar:
               </div>
             )}
           </li>
-        ))}
+          )
+        })}
       </ul>
       <div className="flex flex-wrap items-center gap-2.5 border-t border-linha pt-4">
         {acoes.map((d, i) => (
