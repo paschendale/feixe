@@ -305,8 +305,8 @@ def test_atividade_de_cq_tem_medida_e_etapa_so_aceita_a_sua_fase(cen, psycopg2):
 
     _erro(cur, psycopg2.errors.CheckViolation, atividade, "cq", None)
     _erro(cur, psycopg2.errors.CheckViolation, atividade, "aquisicao", "Omissão")
-    # Medida fora do catálogo de CQ do Feixe (Acurácia Posicional não é semeada).
-    _erro(cur, psycopg2.errors.ForeignKeyViolation, atividade, "cq", "Acurácia Posicional")
+    # Medida fora do catálogo de CQ do Feixe (Usabilidade não é semeada; Acurácia Posicional passou a ser na 009).
+    _erro(cur, psycopg2.errors.ForeignKeyViolation, atividade, "cq", "Usabilidade")
 
     def ligar(etapa, ativ):
         cur.execute(
