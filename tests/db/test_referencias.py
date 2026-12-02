@@ -32,14 +32,35 @@ def test_pre_seed_das_atividades_do_bc100(amb):
     _, ex = amb
     por_nome = {a["nome"]: a for a in dr.atividades(ex) if a["projeto"] == "BC100"}
     assert por_nome["Aquisição BC100 - Hidrografia"]["grade_nivel"] == 5000
-    assert por_nome["Aquisição BC100 - Áreas densamente edificadas"]["grade_nivel"] == 2500
-    assert por_nome["Aquisição BC100 - LML"]["grade_nivel"] == 2500
+    assert por_nome["Aquisição BC100 - Área Densamente Edificada"]["grade_nivel"] == 2500
+    assert por_nome["Aquisição BC100 - Posição Geográfica de Localidade"]["grade_nivel"] == 2500
+    assert por_nome["Aquisição BC100 - Nome Local"]["grade_nivel"] == 2500
     cq = [a for n, a in por_nome.items() if n.startswith("CQ BC100")]
     assert len(cq) == 7 and all(a["medida"] and a["grade_nivel"] == 5000 for a in cq)
-    assert "CQ BC100 - Áreas densamente edificadas - Acurácia Temporal" in por_nome
+    assert "CQ BC100 - Área Densamente Edificada - Acurácia Temporal" in por_nome
     acuracia = next(e for e in dr.elementos_cq(ex) if e["nome"] == "Acurácia Temporal")
     assert acuracia["nucleo"] is False
-    assert {t["nome"] for t in dr.temas(ex)} >= {"Hidrografia", "Áreas densamente edificadas", "LML"}
+    assert {t["nome"] for t in dr.temas(ex)} >= {
+        "Hidrografia",
+        "Área Densamente Edificada",
+        "Posição Geográfica de Localidade",
+        "Nome Local",
+    }
+
+
+def test_camadas_das_atividades_do_bc100(amb):
+    _, ex = amb
+    linhas = ex.todos(
+        "SELECT a.nome, array_agg(c.camada ORDER BY c.camada) AS camadas FROM mapcartacomp.atividade a "
+        "JOIN mapcartacomp.atividade_camada c ON c.id_atividade = a.id "
+        "JOIN mapcartctrl.t_projeto p ON p.cod_projeto = a.cod_projeto AND p.nom_projeto = 'BC100' GROUP BY 1"
+    )
+    camadas = {r["nome"]: list(r["camadas"]) for r in linhas}
+    assert camadas["Aquisição BC100 - Nome Local"] == ["lml_nome_local_p"]
+    assert camadas["Aquisição BC100 - Posição Geográfica de Localidade"] == ["lml_posic_geo_localidade_p"]
+    assert camadas["CQ BC100 - Área Densamente Edificada - Omissão"] == ["lml_area_densamente_edificada_a"]
+    hid = camadas["Aquisição BC100 - Hidrografia"]
+    assert len(hid) == 33 and all(c.startswith("hid_") for c in hid) and "hid_trecho_drenagem_l" in hid
 
 
 def _nova(cen, **kw):

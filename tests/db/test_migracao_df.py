@@ -97,10 +97,11 @@ def test_folhas_viram_lotes_por_tema(convertido):
     with convertido["ggc"].cursor() as cur:
         cur.execute(
             """
-            SELECT CASE id_atividade WHEN 1 THEN 'Hidrografia' WHEN 11 THEN 'Áreas densamente edificadas'
-                   ELSE 'LML' END, split_part(folha_revisao, '-', 1)
+            SELECT CASE id_atividade WHEN 1 THEN 'Hidrografia' WHEN 11 THEN 'Área Densamente Edificada'
+                   WHEN 21 THEN 'Posição Geográfica de Localidade' ELSE 'Nome Local' END,
+                   split_part(folha_revisao, '-', 1)
               FROM bc100ggcdf_apoio.carga_trabalho
-             WHERE id_atividade IN (1, 11, 21) AND folha_revisao ~ '^\\d{4}-\\d+$' AND id_carga_trabalho <> ALL(%s)
+             WHERE id_atividade IN (1, 11, 21, 22) AND folha_revisao ~ '^\\d{4}-\\d+$' AND id_carga_trabalho <> ALL(%s)
              GROUP BY 1, 2
             """,
             (ignoradas,),
@@ -119,7 +120,8 @@ def test_folhas_viram_lotes_por_tema(convertido):
         )
         assert cur.fetchall() == []
     assert esperado <= lotes, esperado - lotes
-    assert {t for t, _ in lotes} == {"Hidrografia", "Áreas densamente edificadas", "LML"}
+    temas = {"Hidrografia", "Área Densamente Edificada", "Posição Geográfica de Localidade", "Nome Local"}
+    assert {t for t, _ in lotes} <= temas
 
 
 def test_ctrl_lote_reproduz_ctrl_folha_revisao(convertido):
@@ -205,10 +207,10 @@ def test_cq_tem_uma_atividade_e_um_plano_por_medida(convertido):
             ("Hidrografia", "Nome Geográfico"),
             ("Hidrografia", "Omissão"),
             ("Hidrografia", "Comissão"),
-            ("Áreas densamente edificadas", "Omissão"),
-            ("Áreas densamente edificadas", "Acurácia Temporal"),
-            ("Áreas densamente edificadas", "Comissão"),
-            ("Áreas densamente edificadas", "Consistência Topológica"),
+            ("Área Densamente Edificada", "Omissão"),
+            ("Área Densamente Edificada", "Acurácia Temporal"),
+            ("Área Densamente Edificada", "Comissão"),
+            ("Área Densamente Edificada", "Consistência Topológica"),
         }
         cur.execute(
             "SELECT count(*) FROM (SELECT id_lote_etapa, id_atividade FROM mapcartacomp.cq_plano WHERE uf = 'DF' "

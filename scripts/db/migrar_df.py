@@ -11,7 +11,8 @@ cada linha é inserida ou atualizada, nunca duplicada. Precisa de psycopg2 (o Py
 
 Mapeamento (decisões no build log do projeto):
 - atividade -> as atividades do BC100 do pré-seed do catálogo (002_referencias.sql), pelo nome; fluxos
-  "DF Hidrografia", "DF ADE" e "DF LML";
+  "DF Hidrografia", "DF Área Densamente Edificada", "DF Posição Geográfica de Localidade" e "DF Nome Local"
+  (a aquisição de nome local, atividade 22, é um tema com fluxo próprio, D-186);
 - folha_revisao "2534-3" -> lote 2534 do tema, passagem de etapa na revisão 3;
 - "NNNN-E" e "NNNN-R" -> correção de inspeção; "FINAL" -> correção topológica; "INSUMO_NOME" e "CORTE_M_DAGUA" ->
   revisões pontuais que não contam revisão; estas três são repartidas pela folha onde está a maior parte da carga;
@@ -21,13 +22,13 @@ Mapeamento (decisões no build log do projeto):
   atividade da carga. Na ADE, omissão e acurácia temporal foram sorteadas na grade completa e comissão e consistência
   topológica nas células com ADE. A letra-código é a do tamanho de amostra tabelado mais próximo do n observado; LQA e
   Ac ficam abertos;
-- as passagens das atividades pela grade (aquisição e revisões de hidrografia, ADE e LML), concluídas e em
-  andamento, passam para a grade estatística no nível da atividade (D-158, D-160): entram as células com centroide
-  dentro das cargas antigas da passagem (uma revisão parcial fica parcial); a célula fica concluída quando as cargas
-  antigas concluídas cobrem ao menos o limiar da área dela (padrão 50%) ou quando a passagem toda já está concluída,
-  com a conclusão mais recente entre elas e quem tem mais área concluída nela; a pendente fica com quem tem mais área
-  pendente nela (ou sem responsável). O CQ (amostras avaliadas nas células antigas) e as etapas que não são pela grade
-  ficam com as cargas antigas. --sem-grade desliga a passagem para a grade;
+- as passagens das atividades pela grade (aquisição e revisões de hidrografia, ADE, localidade e nome local),
+  concluídas e em andamento, passam para a grade estatística no nível da atividade (D-158, D-160): entram as células
+  com centroide dentro das cargas antigas da passagem (uma revisão parcial fica parcial); a célula fica concluída
+  quando as cargas antigas concluídas cobrem ao menos o limiar da área dela (padrão 50%) ou quando a passagem toda já
+  está concluída, com a conclusão mais recente entre elas e quem tem mais área concluída nela; a pendente fica com quem
+  tem mais área pendente nela (ou sem responsável). O CQ (amostras avaliadas nas células antigas) e as etapas que não
+  são pela grade ficam com as cargas antigas. --sem-grade desliga a passagem para a grade;
 - ignorados (e listados no relatório): atividade nula, massa d'água (não executado), "NNNN-X", "SHOW",
   rótulos que são uma conta de usuário ("u_<número>", lotes de teste), as células de CQ não sorteadas e cargas com
   mais da metade da área fora da folha (exceto grupos de CQ inteiros fora da folha do rótulo, que são erro de
@@ -57,16 +58,21 @@ UF = "DF"
 PROJETO = "BC100"
 FUSO = "America/Sao_Paulo"
 
-TEMAS = {"hid": "Hidrografia", "ade": "Áreas densamente edificadas", "lml": "LML"}
+TEMAS = {
+    "hid": "Hidrografia",
+    "ade": "Área Densamente Edificada",
+    "lml": "Posição Geográfica de Localidade",
+    "nl": "Nome Local",
+}
 
 # Medidas de qualidade (nome em mapcartctrl.t_qua_medidadequalidade) das atividades de CQ do DF.
 NOME, OMISSAO, COMISSAO = "Nome Geográfico", "Omissão", "Comissão"
 ACURACIA, TOPOLOGIA = "Acurácia Temporal", "Consistência Topológica"
 
-# Atividades do DF: as do pré-seed do catálogo (002_referencias.sql, D-87), procuradas pelo nome; a conversão não as
-# cria nem muda os padrões de geração delas. chave: (tema, fase, nome, medida de qualidade)
+# Atividades do DF: as do pré-seed do catálogo (002_referencias.sql, D-87, com os nomes da 008), procuradas pelo nome;
+# a conversão não as cria nem muda os padrões de geração delas. chave: (tema, fase, nome, medida de qualidade)
 _HID = "BC100 - Hidrografia"
-_ADE = "BC100 - Áreas densamente edificadas"
+_ADE = "BC100 - Área Densamente Edificada"
 ATIVIDADES = {
     "hid_aq": ("hid", "aquisicao", f"Aquisição {_HID}", None),
     "hid_cq_nome": ("hid", "cq", f"CQ {_HID} - {NOME}", NOME),
@@ -82,11 +88,13 @@ ATIVIDADES = {
     "ade_cq_acu": ("ade", "cq", f"CQ {_ADE} - {ACURACIA}", ACURACIA),
     "ade_cq_com": ("ade", "cq", f"CQ {_ADE} - {COMISSAO}", COMISSAO),
     "ade_cq_top": ("ade", "cq", f"CQ {_ADE} - {TOPOLOGIA}", TOPOLOGIA),
-    "lml_aq": ("lml", "aquisicao", "Aquisição BC100 - LML", None),
+    "lml_aq": ("lml", "aquisicao", "Aquisição BC100 - Posição Geográfica de Localidade", None),
+    "nl_aq": ("nl", "aquisicao", "Aquisição BC100 - Nome Local", None),
 }  # fmt: skip
 
 # Fluxos: tema -> (nome, [(chave da etapa, fase, [atividades], nome, obrigatória, repetível, conta revisão)]).
-# O CQ de LML nunca teve amostra no DF: a etapa fica sem atividade até a GGC escolher as medidas.
+# O CQ de localidade e o de nome local nunca tiveram amostra no DF: a etapa fica sem atividade até a GGC escolher as
+# medidas.
 # Padrão dos planos na etapa de CQ do fluxo convertido (D-135): (nível de inspeção, LQA %, fração crítica %).
 PADRAO_CQ_DF = ("II", 2.5, 2.5)
 
@@ -100,13 +108,17 @@ FLUXOS = {
         ("ins", "revisao", ["hid_ins"], "Revisão pontual: nomes de insumo", False, True, False),
         ("cor", "revisao", ["hid_cor"], "Revisão pontual: corte de massa d'água", False, True, False),
     ]),
-    "ade": ("DF ADE", [
+    "ade": ("DF Área Densamente Edificada", [
         ("aq", "aquisicao", ["ade_aq"], "Aquisição e revisão", True, True, True),
         ("cq", "cq", ["ade_cq_omi", "ade_cq_acu", "ade_cq_com", "ade_cq_top"], "Controle de qualidade", False, True,
          False),
     ]),
-    "lml": ("DF LML", [
+    "lml": ("DF Posição Geográfica de Localidade", [
         ("aq", "aquisicao", ["lml_aq"], "Aquisição e revisão", True, True, True),
+        ("cq", "cq", [], "Controle de qualidade", False, True, False),
+    ]),
+    "nl": ("DF Nome Local", [
+        ("aq", "aquisicao", ["nl_aq"], "Aquisição e revisão", True, True, True),
         ("cq", "cq", [], "Controle de qualidade", False, True, False),
     ]),
 }  # fmt: skip
@@ -405,8 +417,8 @@ def classificar(dados: dict, rel: Relatorio) -> Tuple[Dict[tuple, Passagem], Dic
                 por(c, "ade", folha, "cq", f"{folha}-{revisao}", revisao)
             elif a == 21:
                 por(c, "lml", folha, "aq", f"{folha}-{revisao}", revisao)
-            else:
-                por(c, "lml", folha, "cq", f"{folha}-{revisao}", revisao)
+            else:  # 22: aquisição de nome local (não é CQ: o DF nunca teve CQ de localidade nem de nome local)
+                por(c, "nl", folha, "aq", f"{folha}-{revisao}", revisao)
         else:
             rel.ignorar(f"sem mapeamento (atividade {a}, rótulo {fr})", c)
 
@@ -449,7 +461,7 @@ def _referencias(cur, rel) -> dict:
         cur.execute("SELECT id FROM mapcartacomp.tema WHERE nome = %s", (nome,))
         linha = cur.fetchone()
         if linha is None:
-            raise RuntimeError(f"tema {nome!r} ausente: aplique as migrações (pré-seed do 002) antes da conversão")
+            raise RuntimeError(f"tema {nome!r} ausente: aplique as migrações (pré-seed do 002 e nomes da 008) antes da conversão")
         temas[k] = linha[0]
     ativ, niveis = {}, {}
     for k, (tema, fase, nome, _medida) in ATIVIDADES.items():
