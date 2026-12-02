@@ -222,6 +222,12 @@ def test_cq_tem_uma_atividade_e_um_plano_por_medida(convertido):
             "(SELECT count(*) FROM mapcartacomp.carga_trabalho c WHERE c.id_cq_plano = p.id)"
         )
         assert cur.fetchone()[0] == 0
+        # Todo plano convertido tem Ac (da letra e do LQA) e fração crítica, como os criados no Feixe.
+        cur.execute(
+            "SELECT count(*) FROM mapcartacomp.cq_plano WHERE uf = 'DF' AND criado_por = current_user "
+            "AND (numero_aceitacao_ac IS NULL OR fracao_critica IS NULL OR lqa IS NULL)"
+        )
+        assert cur.fetchone()[0] == 0
 
 
 def test_cq_do_df_tem_o_padrao_dos_planos(convertido):
