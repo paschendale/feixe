@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import random
 from decimal import Decimal
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from ..cq import amostragem as am
 from . import ErroDados, Executor, novo_uuid
@@ -355,11 +355,14 @@ def criar_plano(
     return {**_publico(r), "previa": False, "refeito": bool(existente)}
 
 
-def gerar_padrao(ex: Executor, passagens: List[Dict]) -> Tuple[List[Dict], List[Dict]]:
+def gerar_padrao(
+    ex: Executor, passagens: List[Dict], semente: Optional[Callable[[int, int], int]] = None
+) -> Tuple[List[Dict], List[Dict]]:
     """Ao abrir passagens de CQ (D-136): um plano por atividade de CQ da etapa, com o padrão da etapa, e as cargas e
     amostras, sem decisão de ninguém. `passagens` são as linhas de `cargas.preparar` (id, folha_revisao, etapa), já
     filtradas (da UF, abertas, sem cargas). Etapa sem nível ou LQA padrão fica a iniciar, com o aviso do próximo passo
-    (criar os planos na gaveta). Volta (geradas, avisos) no formato de `preparar`."""
+    (criar os planos na gaveta). Volta (geradas, avisos) no formato de `preparar`. `semente(id_lote_etapa,
+    id_atividade)`, quando dada, fixa o sorteio (a conversão do DF a usa para sortear igual ao rodar de novo)."""
     if not passagens:
         return [], []
     ps = {p["id"]: p for p in _passagens(ex, [p["id"] for p in passagens])}
@@ -394,7 +397,18 @@ def gerar_padrao(ex: Executor, passagens: List[Dict]) -> Tuple[List[Dict], List[
                 continue
             fc = p["fracao_critica"] if p["fracao_critica"] is not None else a["fracao_elemento"]
             pedidos.append(
-                Pedido(le, a["id"], a["grade_nivel"], nivel, lqa, fc, nova_semente(), ident, a["nome"], a["elemento"])
+                Pedido(
+                    le,
+                    a["id"],
+                    a["grade_nivel"],
+                    nivel,
+                    lqa,
+                    fc,
+                    semente(le, a["id"]) if semente else nova_semente(),
+                    ident,
+                    a["nome"],
+                    a["elemento"],
+                )  # fmt: skip
             )
     u = _universos(ex, [(x.le, x.ativ, x.nivel_grade) for x in pedidos])
     resolvidos, por_le = [], {}
