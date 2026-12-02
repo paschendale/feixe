@@ -32,7 +32,7 @@ Um lote criado por engano pode ser excluído enquanto não tem trabalho feito (p
 **Esperando você** junta tudo o que espera uma decisão sua: lotes que terminaram uma etapa, controles de qualidade avaliados, amostras sem avaliador. Para cada grupo:
 
 - **Abrir a próxima etapa**: o lote anda no fluxo, com as cargas geradas, e já pode ser distribuído.
-- No controle de qualidade, o resultado por elemento ("Comissão: 3 não conformes, aceita até 2") e o nível de conformidade. **Aprovar** abre a etapa seguinte; **Nova revisão** abre a próxima revisão com outra pessoa e, se quiser, com as correções a fazer à vista.
+- No controle de qualidade, o resultado por elemento ("Comissão: 3 não conformes, aceita até 2") e o nível de conformidade (percentual de não conformes contra a fração crítica). A folha acima da fração crítica em algum elemento aparece em vermelho, com o selo "Acima da fração crítica"; a que tem não conformes mas ainda está dentro, em amarelo, com "No limite da fração crítica". **Aprovar** abre a etapa seguinte; **Nova revisão** abre a próxima revisão com outra pessoa e, se quiser, com as correções a fazer à vista.
 - **Encerrar**, quando o lote chegou ao fim do fluxo.
 - **Encerrar sem as próximas**, quando as etapas que faltam não fazem falta naqueles lotes (por exemplo, uma revisão pontual de algo que eles não têm). A confirmação mostra as etapas que ficam puladas e pede o motivo, que vai para o histórico. Abrir outra etapa depois, pela gaveta, reabre o lote.
 
