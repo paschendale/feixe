@@ -20,8 +20,9 @@ Mapeamento (decisões no build log do projeto):
   passagem. Cada amostra de origem vira uma carga da atividade da sua medida, com uma amostra: a carga de hidrografia
   com três amostras (nome, omissão, comissão) vira três cargas na mesma célula. A medida vem da amostra, não da
   atividade da carga. Na ADE, omissão e acurácia temporal foram sorteadas na grade completa e comissão e consistência
-  topológica nas células com ADE. A letra-código é a do tamanho de amostra tabelado mais próximo do n observado; LQA e
-  Ac ficam abertos;
+  topológica nas células com ADE. A letra-código é a do tamanho de amostra tabelado mais próximo do n observado; o LQA
+  é 4% na hidrografia e o da etapa de CQ do DF (2,5%) nos outros temas, o Ac sai da letra e do LQA pelo Quadro 6 e a
+  fração crítica é a da etapa (2,5%), como num plano criado no Feixe;
 - as passagens das atividades pela grade (aquisição e revisões de hidrografia, ADE, localidade e nome local),
   concluídas e em andamento, passam para a grade estatística no nível da atividade (D-158, D-160): entram as células
   com centroide dentro das cargas antigas da passagem (uma revisão parcial fica parcial); a célula fica concluída
@@ -50,6 +51,7 @@ from typing import Dict, List, Optional, Tuple
 
 # O sorteio dos CQs que o sistema atual não sorteou usa o mesmo código do plugin (feixe/core/dados/cq.py).
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from feixe.core.cq import amostragem  # noqa: E402
 from feixe.core.dados import ExecutorPg  # noqa: E402
 from feixe.core.dados import cq as cq_feixe  # noqa: E402
 
@@ -103,6 +105,8 @@ ATIVIDADES = {
 # etapa fica sem atividade até a GGC escolher as medidas.
 # Padrão dos planos na etapa de CQ do fluxo convertido (D-135): (nível de inspeção, LQA %, fração crítica %).
 PADRAO_CQ_DF = ("II", 2.5, 2.5)
+# LQA dos planos de hidrografia no sistema atual (D-52).
+LQA_HID_DF = 4.0
 
 FLUXOS = {
     "hid": ("DF Hidrografia", [
@@ -169,6 +173,20 @@ def letra_mais_proxima(n: int) -> Optional[str]:
     if not n:
         return None
     return min(TAMANHOS, key=lambda t: (abs(t[1] - n), -t[1]))[0]
+
+
+def parametros_plano(tema: str, n: int) -> Tuple[Optional[str], float, Optional[int], float]:
+    """Letra-código, LQA, Ac e fração crítica de um plano de CQ convertido.
+
+    O sistema atual não guardava LQA nem Ac: a letra é a do n tabelado mais próximo do n observado, o LQA é o da
+    hidrografia no DF (4%) ou o padrão da etapa de CQ do DF, e o Ac sai da letra e do LQA pelo Quadro 6, com as setas
+    como no plugin. Sem letra (n = 0), fica sem Ac.
+    """
+    _, lqa_padrao, fracao = PADRAO_CQ_DF
+    lqa = LQA_HID_DF if tema == "hid" else lqa_padrao
+    letra = letra_mais_proxima(n)
+    ac = amostragem.plano(letra, lqa).ac if letra else None
+    return letra, lqa, ac, fracao
 
 
 def uid(*partes) -> str:
@@ -788,13 +806,16 @@ def carregar(
             for plano in planos_p:
                 n = len(plano["itens"])
                 id_ativ = ref["ativ"][plano["atividade"]]
+                letra, lqa, ac, fracao = parametros_plano(p.tema, n)
                 cur.execute(
                     "INSERT INTO mapcartacomp.cq_plano (uuid, id_lote_etapa, id_atividade, uf, orientacao, universo, "
-                    "nivel_inspecao, letra_codigo, tamanho_amostra_n, lqa) "
-                    "VALUES (%s, %s, %s, %s, 'area', %s, %s, %s, %s, %s) ON CONFLICT (uuid) DO UPDATE SET "
+                    "nivel_inspecao, letra_codigo, tamanho_amostra_n, lqa, numero_aceitacao_ac, fracao_critica) "
+                    "VALUES (%s, %s, %s, %s, 'area', %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (uuid) DO UPDATE SET "
                     "id_atividade = EXCLUDED.id_atividade, universo = EXCLUDED.universo, "
                     "nivel_inspecao = EXCLUDED.nivel_inspecao, letra_codigo = EXCLUDED.letra_codigo, "
-                    "tamanho_amostra_n = EXCLUDED.tamanho_amostra_n, lqa = EXCLUDED.lqa RETURNING id",
+                    "tamanho_amostra_n = EXCLUDED.tamanho_amostra_n, lqa = EXCLUDED.lqa, "
+                    "numero_aceitacao_ac = EXCLUDED.numero_aceitacao_ac, fracao_critica = EXCLUDED.fracao_critica "
+                    "RETURNING id",
                     (
                         uid("cq_plano", le_uuid, plano["medida"]),
                         id_le,
@@ -802,9 +823,11 @@ def carregar(
                         UF,
                         plano["universo"],
                         p.nivel,
-                        letra_mais_proxima(n),
+                        letra,
                         n,
-                        4.0 if p.tema == "hid" else None,
+                        lqa,
+                        ac,
+                        fracao,
                     ),  # fmt: skip
                 )
                 id_plano = cur.fetchone()[0]
