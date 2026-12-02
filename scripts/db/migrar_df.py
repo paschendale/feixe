@@ -90,17 +90,25 @@ ATIVIDADES = {
     "ade_cq_acu": ("ade", "cq", f"CQ {_ADE} - {ACURACIA}", ACURACIA),
     "ade_cq_com": ("ade", "cq", f"CQ {_ADE} - {COMISSAO}", COMISSAO),
     "ade_cq_top": ("ade", "cq", f"CQ {_ADE} - {TOPOLOGIA}", TOPOLOGIA),
+    "ade_ci": ("ade", "correcao_inspecao", f"Correção de inspeção {_ADE}", None),
+    "ade_ct": ("ade", "correcao_topologica", f"Correção topológica {_ADE}", None),
+    "ade_gcq": ("ade", "envio_gcq", f"Envio à GCQ {_ADE}", None),
     "lml_aq": ("lml", "aquisicao", f"Aquisição {_LML}", None),
     "lml_cq_com": ("lml", "cq", f"CQ {_LML} - {COMISSAO}", COMISSAO),
     "lml_cq_omi": ("lml", "cq", f"CQ {_LML} - {OMISSAO}", OMISSAO),
     "lml_cq_pos": ("lml", "cq", f"CQ {_LML} - {POSICIONAL}", POSICIONAL),
     "lml_cq_tem": ("lml", "cq", f"CQ {_LML} - {TEMATICA}", TEMATICA),
+    "lml_ci": ("lml", "correcao_inspecao", f"Correção de inspeção {_LML}", None),
+    "lml_gcq": ("lml", "envio_gcq", f"Envio à GCQ {_LML}", None),
     "nl_aq": ("nl", "aquisicao", "Aquisição BC100 - Nome Local", None),
+    "nl_ci": ("nl", "correcao_inspecao", "Correção de inspeção BC100 - Nome Local", None),
+    "nl_gcq": ("nl", "envio_gcq", "Envio à GCQ BC100 - Nome Local", None),
 }  # fmt: skip
 
 # Fluxos: tema -> (nome, [(chave da etapa, fase, [atividades], nome, obrigatória, repetível, conta revisão)]).
 # O CQ de localidade tem as medidas da proposta da equipe de CQ do DF (009, D-187); o de nome local ainda não tem: a
-# etapa fica sem atividade até a GGC escolher as medidas.
+# etapa fica sem atividade até a GGC escolher as medidas. Todos têm correção de inspeção e envio à GCQ; correção
+# topológica só a hidrografia e a ADE (localidade e nome local são pontos, D-190).
 # Padrão dos planos na etapa de CQ do fluxo convertido (D-135): (nível de inspeção, LQA %, fração crítica %).
 PADRAO_CQ_DF = ("II", 2.5, 2.5)
 
@@ -118,15 +126,22 @@ FLUXOS = {
         ("aq", "aquisicao", ["ade_aq"], "Aquisição e revisão", True, True, True),
         ("cq", "cq", ["ade_cq_omi", "ade_cq_acu", "ade_cq_com", "ade_cq_top"], "Controle de qualidade", False, True,
          False),
+        ("ci", "correcao_inspecao", ["ade_ci"], "Correção de inspeção", False, True, False),
+        ("ct", "correcao_topologica", ["ade_ct"], "Correção topológica", True, True, False),
+        ("gcq", "envio_gcq", ["ade_gcq"], "Envio à GCQ", True, True, False),
     ]),
     "lml": ("DF Posição Geográfica de Localidade", [
         ("aq", "aquisicao", ["lml_aq"], "Aquisição e revisão", True, True, True),
         ("cq", "cq", ["lml_cq_com", "lml_cq_omi", "lml_cq_pos", "lml_cq_tem"], "Controle de qualidade", False, True,
          False),
+        ("ci", "correcao_inspecao", ["lml_ci"], "Correção de inspeção", False, True, False),
+        ("gcq", "envio_gcq", ["lml_gcq"], "Envio à GCQ", True, True, False),
     ]),
     "nl": ("DF Nome Local", [
         ("aq", "aquisicao", ["nl_aq"], "Aquisição e revisão", True, True, True),
         ("cq", "cq", [], "Controle de qualidade", False, True, False),
+        ("ci", "correcao_inspecao", ["nl_ci"], "Correção de inspeção", False, True, False),
+        ("gcq", "envio_gcq", ["nl_gcq"], "Envio à GCQ", True, True, False),
     ]),
 }  # fmt: skip
 
@@ -468,7 +483,7 @@ def _referencias(cur, rel) -> dict:
         cur.execute("SELECT id FROM mapcartacomp.tema WHERE nome = %s", (nome,))
         linha = cur.fetchone()
         if linha is None:
-            raise RuntimeError(f"tema {nome!r} ausente: aplique as migrações (pré-seed do 002, 008 e 009) antes")
+            raise RuntimeError(f"tema {nome!r} ausente: aplique as migrações (002 a 011) antes")
         temas[k] = linha[0]
     ativ, niveis = {}, {}
     for k, (tema, fase, nome, _medida) in ATIVIDADES.items():
@@ -479,7 +494,7 @@ def _referencias(cur, rel) -> dict:
         )
         linha = cur.fetchone()
         if linha is None or (linha[1], linha[2]) != (temas[tema], fase):
-            raise RuntimeError(f"atividade {nome!r} ausente ou diferente no catálogo (002, 008 e 009: tema e fase)")
+            raise RuntimeError(f"atividade {nome!r} ausente ou diferente no catálogo (002 a 011: tema e fase)")
         ativ[k] = linha[0]
         niveis[linha[0]] = linha[3]
     fluxos, etapas, etapa_ativ = {}, {}, {}
