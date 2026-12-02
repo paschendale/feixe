@@ -1,15 +1,13 @@
 import { useState } from 'react'
 import { Play } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Barra, Bloco, COR, Colunas, Fichas, RotuloEstavel, Tabela as TabelaDS, Vazio } from '@/components/ds'
+import { Barra, Bloco, COR, Colunas, Fichas, NomePessoa, RotuloEstavel, Tabela as TabelaDS, Vazio } from '@/components/ds'
 import type { FolhaCorrecao, Ocorrencia, OcorrenciaCorrecao, ResultadoTratar } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
 import { diaMes, num, pc, plural } from '@/lib/formato'
 import { navegar, useRota } from '@/lib/rotas'
 import { useSessao } from '@/lib/sessao'
 import { enviar } from '@/lib/useApi'
-
-const primeiro = (n: string) => n.split(' ').slice(0, 2).join(' ')
 
 function useTratar() {
   const avisar = useAvisar()
@@ -106,8 +104,8 @@ function Tabela({ f, acoes }: { f: FolhaCorrecao; acoes: ReturnType<typeof useTr
             <td className="truncate" title={o.anotacao ?? undefined}>
               {o.anotacao ?? <span className="text-muted-foreground">sem anotação</span>}
             </td>
-            <td className="truncate text-muted-foreground" title={o.avaliador}>
-              {primeiro(o.avaliador)}
+            <td className="truncate text-muted-foreground">
+              <NomePessoa nome={o.avaliador} conta={o.responsavel} />
             </td>
             <td className="tab text-muted-foreground">{o.ciente_em ? `ciente ${diaMes(o.ciente_em)}` : 'sem ciência'}</td>
             <td className="tab">{o.tratado ? <span className="text-muted-foreground">tratada {diaMes(o.tratado_em)}</span> : 'por tratar'}</td>

@@ -4,11 +4,10 @@ import { Button } from '@/components/ui/button'
 import { Colunas, Nota, Tabela } from '@/components/ds'
 import type { OcorrenciaDaFolha, OcorrenciasDaFolha } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
-import { diaMes, num, plural } from '@/lib/formato'
+import { diaMes, nomeCompleto, nomeCurto, num, plural } from '@/lib/formato'
 import { useSessao } from '@/lib/sessao'
 import { enviar, useApi } from '@/lib/useApi'
 
-const primeiro = (n: string | null) => (n ?? '').split(' ').slice(0, 2).join(' ')
 const MOSTRAR = 8
 
 // Ciência do operador e tratamento (correção de inspeção, D5): o que já aconteceu com a ocorrência.
@@ -65,9 +64,9 @@ export function OcorrenciasFolha({ idLote }: { idLote: number }) {
                 <span className="block truncate font-medium">{o.elemento ?? '—'}</span>
                 <span className="block truncate text-muted-foreground">{o.anotacao ?? 'sem anotação'}</span>
               </td>
-              <td title={`Registrada por ${o.responsavel_nome}${o.autor_nome ? `; carga de ${o.autor_nome}` : ''}`}>
-                <span className="block truncate">{primeiro(o.responsavel_nome)}</span>
-                <span className="block truncate text-muted-foreground">{o.autor_nome ? `carga de ${primeiro(o.autor_nome)}` : 'sem carga apontada'}</span>
+              <td title={`Registrada por ${nomeCompleto(o.responsavel_nome, o.responsavel)}${o.autor_nome ? `; carga de ${nomeCompleto(o.autor_nome, o.autor)}` : ''}`}>
+                <span className="block truncate">{nomeCurto(o.responsavel_nome)}</span>
+                <span className="block truncate text-muted-foreground">{o.autor_nome ? `carga de ${nomeCurto(o.autor_nome)}` : 'sem carga apontada'}</span>
               </td>
               <td>
                 <Estado o={o} />

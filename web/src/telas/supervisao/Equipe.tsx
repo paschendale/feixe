@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
-import { Carregando, Colunas, Conteudo, Fichas, RotuloEstavel, Selo, Tabela } from '@/components/ds'
+import { Carregando, Colunas, Conteudo, Fichas, NomePessoa, RotuloEstavel, Selo, Tabela } from '@/components/ds'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import type { Pessoa, ResultadoPassar } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
-import { contarLotes, lista, num, parado, plural, quando } from '@/lib/formato'
+import { contarLotes, lista, nomeCompleto, nomeCurto, num, parado, plural, quando } from '@/lib/formato'
 import { href, navegar, useRota } from '@/lib/rotas'
 import { useSessao } from '@/lib/sessao'
 import { enviar, useApi } from '@/lib/useApi'
@@ -34,7 +34,7 @@ export default function Equipe() {
   async function aplicar() {
     if (!passar || !equipe) return
     const para = passar.para === '-' ? null : passar.para
-    const nome = equipe.itens.find((y) => y.conta === para)?.nome.split(' ')[0]
+    const nome = nomeCurto(equipe.itens.find((y) => y.conta === para)?.nome)
     setEnviando(true)
     try {
       const r = await enviar<ResultadoPassar>('/api/equipe/passar', { de: passar.de, para })
@@ -111,7 +111,7 @@ export default function Equipe() {
             <b>{num(linhas.length - semCarga.length)}</b> {linhas.length - semCarga.length === 1 ? 'tem' : 'têm'} cargas pendentes
             {semCarga.length > 0 && semCarga.length <= 3 && (
               <>
-                ; <b>{lista(semCarga.map((x) => x.nome.split(' ').slice(0, 2).join(' ')))}</b> {semCarga.length === 1 ? 'está' : 'estão'} sem nenhuma
+                ; <b title={semCarga.map((x) => nomeCompleto(x.nome, x.conta)).join(', ')}>{lista(semCarga.map((x) => nomeCurto(x.nome)))}</b> {semCarga.length === 1 ? 'está' : 'estão'} sem nenhuma
               </>
             )}
             {semCarga.length > 3 && <>; {plural(semCarga.length, 'está sem nenhuma', 'estão sem nenhuma')}</>}.{' '}
@@ -144,11 +144,11 @@ export default function Equipe() {
               const destino = destinoDe(x)
               const folhas = x.painel?.lotes ?? []
               const textoOnde = `${lista(onde)}${folhas.length > 0 ? ` · ${folhas.length <= 2 ? lista(folhas.map(nomeLote)) : contar(folhas)}` : ''}`
-              const nome = `${x.nome}${x.conta === eu?.conta ? ' (você)' : ''}`
               return (
                 <tr key={x.conta}>
-                  <td className="truncate font-medium" title={nome}>
-                    {nome}
+                  <td className="truncate font-medium" title={nomeCompleto(x.nome, x.conta)}>
+                    <NomePessoa nome={x.nome} conta={x.conta} />
+                    {x.conta === eu?.conta ? ' (você)' : ''}
                   </td>
                   <td className="truncate text-muted-foreground" title={perfis(x.perfis)}>
                     {perfis(x.perfis)}
@@ -179,7 +179,7 @@ export default function Equipe() {
                         <PopoverContent>
                           <div className="flex flex-col gap-1">
                             <p className="font-semibold">Passar as {plural(x.pendentes, 'pendente', 'pendentes')}</p>
-                            <p className="text-nota text-muted-foreground">Um lote por pessoa: o que não couber agora entra na fila de quem recebe. As concluídas ficam com {x.nome.split(' ')[0]}.</p>
+                            <p className="text-nota text-muted-foreground">Um lote por pessoa: o que não couber agora entra na fila de quem recebe. As concluídas ficam com {nomeCurto(x.nome)}.</p>
                           </div>
                           <Select value={passar?.para ?? ''} onChange={(e) => passar && setPassar({ ...passar, para: e.target.value })} aria-label="Para quem">
                             <option value="">Para quem?</option>
@@ -187,7 +187,7 @@ export default function Equipe() {
                             {equipe.itens
                               .filter((y) => y.conta !== x.conta)
                               .map((y) => (
-                                <option key={y.conta} value={y.conta}>
+                                <option key={y.conta} value={y.conta} title={nomeCompleto(y.nome, y.conta)}>
                                   {y.nome}
                                 </option>
                               ))}

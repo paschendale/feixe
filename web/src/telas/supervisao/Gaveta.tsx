@@ -4,7 +4,7 @@ import { X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { Barra, Bloco, COR, Campo, Nota, Rotulo, Tabela, TituloBloco } from '@/components/ds'
+import { Barra, Bloco, COR, Campo, NomePessoa, Nota, Rotulo, Tabela, TituloBloco } from '@/components/ds'
 import type { DecisaoCQ, EstadoLote, FluxoCompleto, Historico, LoteCompleto, PassagemLote, PlanosCQ as Planos, Preparo } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
 import { diaMes, diasAtras, num, oLote, pc, plural } from '@/lib/formato'
@@ -516,7 +516,7 @@ export function Gaveta({ id, fluxos, fechar, distribuir, excluir }: { id: number
                         {h.instancia > 1 ? ` (${h.instancia}ª)` : ''}
                       </span>
                       <span className="text-muted-foreground">
-                        {diaMes(h.em)} · {h.por_nome.split(' ')[0]}
+                        {diaMes(h.em)} · <NomePessoa nome={h.por_nome} conta={h.por} />
                         {h.observacao ? ` · “${h.observacao}”` : ''}
                       </span>
                     </li>

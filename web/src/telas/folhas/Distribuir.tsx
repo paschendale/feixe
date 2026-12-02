@@ -5,15 +5,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Select } from '@/components/ui/select'
 import type { PessoaDistribuir, SugestaoDistribuicao } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
-import { contarLotes, num, oLote, plural } from '@/lib/formato'
+import { contarLotes, nomeCompleto, nomeCurto, num, oLote, plural } from '@/lib/formato'
 import { enviar } from '@/lib/useApi'
 import { cn } from '@/lib/utils'
 import { DistribuirCQ } from './DistribuirCQ'
 
 type Destino = { tipo: 'agora' } | { tipo: 'fila'; posicao: number } | { tipo: 'ja' } | { tipo: 'fica' } | null
 type Folha = SugestaoDistribuicao['folhas'][number]
-
-const primeiro = (n: string | null | undefined) => (n ?? '').split(' ').slice(0, 2).join(' ')
 
 function situacao(p: PessoaDistribuir) {
   const agora = p.pendentes ? `${num(p.pendentes)} pendentes` : 'sem carga'
@@ -27,7 +25,8 @@ function situacao(p: PessoaDistribuir) {
 // cargas pendentes (as concluídas ficam com quem fez) e a folha segue a mesma regra: agora, se a pessoa está sem carga;
 // senão, na fila.
 
-const comQuem = (f: Folha) => f.com.map((p) => primeiro(p.nome)).join(', ')
+const comQuem = (f: Folha) => f.com.map((p) => nomeCurto(p.nome)).join(', ')
+const comQuemCompleto = (f: Folha) => f.com.map((p) => nomeCompleto(p.nome, p.conta)).join(', ')
 // A escolha não muda nada: vazio, ou a única pessoa que já está com a folha.
 const semMudanca = (f: Folha, c: string | undefined) => !c || (f.com.length === 1 && f.com[0].conta === c) || c === f.na_fila_de
 export function Distribuir({ lotes, fechar }: { lotes: number[]; fechar: (feito: boolean) => void }) {
@@ -161,11 +160,11 @@ export function Distribuir({ lotes, fechar }: { lotes: number[]; fechar: (feito:
                         </span>
                       </td>
                       <td>
-                        <Select className="h-8 w-full text-nota" value={c ?? ''} onChange={(e) => setEscolha((x) => ({ ...x, [f.id_lote_etapa]: e.target.value }))} aria-label={`Quem recebe ${f.tipo === 'folha' ? 'a' : 'o'} ${f.folha_revisao}`}>
+                        <Select className="h-8 w-full text-nota" title={c ? nomeCompleto(pessoa.get(c)?.nome, c) : f.com.length ? comQuemCompleto(f) : undefined} value={c ?? ''} onChange={(e) => setEscolha((x) => ({ ...x, [f.id_lote_etapa]: e.target.value }))} aria-label={`Quem recebe ${f.tipo === 'folha' ? 'a' : 'o'} ${f.folha_revisao}`}>
                           <option value="">{f.com.length ? `Deixar com ${comQuem(f)}` : 'Não distribuir agora'}</option>
                           {dados.pessoas.map((p) => (
-                            <option key={p.conta} value={p.conta}>
-                              {primeiro(p.nome)} · {situacao(p)}
+                            <option key={p.conta} value={p.conta} title={nomeCompleto(p.nome, p.conta)}>
+                              {nomeCurto(p.nome)} · {situacao(p)}
                               {f.com.some((x) => x.conta === p.conta) ? ` · está com ${oLote(f.tipo)}` : f.anteriores.includes(p.conta) ? ' · fez a etapa anterior' : ''}
                             </option>
                           ))}
@@ -175,12 +174,12 @@ export function Distribuir({ lotes, fechar }: { lotes: number[]; fechar: (feito:
                       <td className={cn('text-nota', d?.tipo === 'agora' && 'font-semibold text-primary')}>
                         {d?.tipo === 'agora' && 'agora'}
                         {d?.tipo === 'fila' && `na fila (${d.posicao}ª)`}
-                        {d?.tipo === 'ja' && `já está na fila de ${primeiro(pessoa.get(c)?.nome)}`}
-                        {d?.tipo === 'fica' && <span className="text-muted-foreground">continua com {comQuem(f)}</span>}
+                        {d?.tipo === 'ja' && `já está na fila de ${nomeCurto(pessoa.get(c)?.nome)}`}
+                        {d?.tipo === 'fica' && <span className="text-muted-foreground" title={comQuemCompleto(f)}>continua com {comQuem(f)}</span>}
                         {!d && <span className="text-muted-foreground">fica a atribuir</span>}
                         {d && d.tipo !== 'fica' && f.com.some((p) => p.conta !== c) && (
-                          <span className="block text-rodape text-muted-foreground">
-                            sai de {f.com.filter((p) => p.conta !== c).map((p) => `${primeiro(p.nome)} (${plural(p.pendentes, 'pendente', 'pendentes')})`).join(', ')}
+                          <span className="block text-rodape text-muted-foreground" title={f.com.filter((p) => p.conta !== c).map((p) => nomeCompleto(p.nome, p.conta)).join(', ')}>
+                            sai de {f.com.filter((p) => p.conta !== c).map((p) => `${nomeCurto(p.nome)} (${plural(p.pendentes, 'pendente', 'pendentes')})`).join(', ')}
                           </span>
                         )}
                       </td>

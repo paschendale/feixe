@@ -154,3 +154,17 @@ def test_frase_do_supervisor_com_duas_pessoas():
     f2 = sl.frase("conflito_vencido", "carga_trabalho", "update", d2, em, nomes, tz, dt.date(2026, 11, 25), "ana")
     assert f2.startswith("Ana Lima concluiu a carga e depois desfez a conclusão em 24/11 às 09:12")
     assert f2.endswith("ficou o desfazer de Ana Lima, de 24/11 às 09:12.")
+
+
+def test_frase_com_primeiro_e_ultimo_nome():
+    tz, hoje = UTC, dt.date(2026, 11, 24)
+    d = {
+        "local": {"valores": {"concluido": True}, "por": "ana", "em": "2026-11-24T09:12:00+00:00"},
+        "servidor": {"valores": {"concluido": False}, "por": "bruno", "em": "2026-11-24T12:40:00+00:00"},
+        "descartado": "local", "desvio_s": 0,
+    }  # fmt: skip
+    nomes = {"ana": "Ana Maria de Souza Lima", "bruno": "Bruno Melo"}
+    em = dt.datetime(2026, 11, 24, 13, 0, tzinfo=UTC)
+    f = sl.frase("conflito_perdido", "carga_trabalho", "update", d, em, nomes, tz, hoje, "ana")
+    assert f.startswith("Ana Lima concluiu a carga") and "Souza" not in f
+    assert sl.nome_curto("Ana") == "Ana" and sl.nome_curto("") == ""

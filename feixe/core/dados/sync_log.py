@@ -224,6 +224,12 @@ def acao_servidor(tabela: str, detalhe: Dict) -> Tuple[str, str]:
     return "tinha alterado a linha", "a alteração"
 
 
+def nome_curto(nome: str) -> str:
+    """Primeiro e último nome, como no painel: "Maria da Silva Souza" -> "Maria Souza"."""
+    partes = (nome or "").split()
+    return f"{partes[0]} {partes[-1]}" if len(partes) > 1 else (partes[0] if partes else "")
+
+
 def frase(
     resultado: str,
     tabela: str,
@@ -240,6 +246,7 @@ def frase(
     """O que aconteceu, numa frase. Supervisor: "Ana concluiu a carga às 09:12 (chegou à CCAR às 11:40); Bruno tinha
     concluído a carga às 10:05; ficou a conclusão de Bruno." Quem executa (`segunda_pessoa`): "Você concluiu…; na CCAR
     ela tinha mudado às 10:05; ficou o que estava na CCAR.", sem nomes de colegas."""
+    nomes = {c: nome_curto(n) for c, n in nomes.items()}
     local = detalhe.get("local") or {}
     srv = detalhe.get("servidor")
     quem = "Você" if segunda_pessoa else nomes.get(usuario, usuario)
@@ -283,7 +290,7 @@ def frase(
         if segunda_pessoa:
             fim = f"a CCAR recusou: {motivo}; voltou ao que está na CCAR"
         else:
-            fim = f"a CCAR recusou e ficou o que estava lá. Motivo, como {quem.split()[0]} viu: “{motivo}”"
+            fim = f"a CCAR recusou e ficou o que estava lá. Motivo, como {quem} viu: “{motivo}”"
             if srv is None:
                 fim = f"a CCAR recusou: a {TABELAS.get(tabela, 'linha')} não existe mais lá"
             elif passou:
