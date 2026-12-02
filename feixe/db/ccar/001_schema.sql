@@ -1,8 +1,16 @@
 -- 001: schema do Feixe e controle de versão das migrações.
 -- Compatível com PostgreSQL 9.6. Idempotente: pode ser executado de novo sem efeito.
--- Em produção e homologação o schema é criado pela DBA da CCAR; o IF NOT EXISTS mantém o script aplicável nos dois casos.
+-- Em produção e homologação o schema é criado pela DBA, já com a role de administração como dona, e quem aplica não
+-- tem CREATE no banco. No 9.6, CREATE SCHEMA IF NOT EXISTS confere o CREATE no banco antes de ver que o schema existe
+-- ("permission denied for database"): por isso o schema só é criado quando falta (no dev e nos testes).
 
-CREATE SCHEMA IF NOT EXISTS mapcartacomp;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'mapcartacomp') THEN
+        CREATE SCHEMA mapcartacomp;
+    END IF;
+END
+$$;
 
 COMMENT ON SCHEMA mapcartacomp IS
     'Feixe: controle de cargas de trabalho da produção cartográfica (lotes, etapas, cargas, CQ). '
