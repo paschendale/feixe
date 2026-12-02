@@ -1,10 +1,10 @@
 """Plano de amostragem do CQ (D2): universo, sorteio, cargas e amostras de uma atividade de CQ numa passagem.
 
 Só por área (D-135): o universo de uma atividade de CQ numa passagem são as células da grade estatística no nível da
-atividade (5 km por padrão, D-73 e D-74), com centroide no lote (a folha da articulação ou o polígono do lote livre),
-menos as células já sorteadas para a mesma atividade em passagens anteriores do mesmo lote (a revisão seguinte e o
-nível III inspecionam outras células). Letra-código, n e Ac vêm dos Quadros 5 e 6 (`core.cq.amostragem`); n >= N é a
-inspeção de todas as células.
+atividade (5 km por padrão, D-73 e D-74) com área em comum com o lote (a folha da articulação ou o polígono do lote
+livre; a célula da borda entra nos lotes vizinhos, D-188), menos as células já sorteadas para a mesma atividade em
+passagens anteriores do mesmo lote (a revisão seguinte e o nível III inspecionam outras células). Letra-código, n e Ac
+vêm dos Quadros 5 e 6 (`core.cq.amostragem`); n >= N é a inspeção de todas as células.
 
 O sorteio é reprodutível: o universo é ordenado pelo geocódigo e `random.Random(semente).sample` escolhe as células; a
 semente fica gravada no plano. Cada célula sorteada é uma carga da atividade de CQ (célula inteira, sem responsável)
@@ -136,9 +136,14 @@ def _atividades(ex: Executor, ids_le: List[int]) -> List[Dict]:
 
 def _filtros(ex: Executor, pares: List[Tuple[int, int, int]]) -> Dict[Tuple[int, int], object]:
     """Grade filtrada (D-187): para cada (passagem, atividade) cuja atividade sorteia na grade filtrada, os geocódigos
-    das células do nível com centroide no lote que contêm ao menos uma feição das camadas da atividade, lidas na base
-    cartográfica do projeto e da UF do lote. Volta {(passagem, atividade): (geocódigos, "camada, camada")} ou
-    ErroDados com o motivo (sem base configurada, camada ausente, sem permissão de leitura)."""
+    das células do nível com área em comum com o lote que contêm ao menos uma feição das camadas da atividade, lidas
+    na base cartográfica do projeto e da UF do lote. Volta {(passagem, atividade): (geocódigos, "camada, camada")} ou
+    ErroDados com o motivo (sem base configurada, camada ausente, sem permissão de leitura).
+
+    Uma consulta por base, camadas e nível, com todas as passagens que os usam: a grade de cada passagem sai uma vez
+    só, e não uma vez por atividade (as três de localidade na grade filtrada têm a mesma camada). Os metadados de cada
+    camada (geometry_columns, lenta num catálogo grande) são lidos uma vez. Feição inválida na base é corrigida na
+    hora (ST_Buffer de 0), para que uma geometria com auto-interseção não derrube o sorteio com erro de topologia."""
     linhas = ex.todos(
         "SELECT p.le, p.ativ, p.nivel, b.esquema, array_remove(array_agg(c.camada ORDER BY c.camada), NULL) AS camadas "
         "FROM unnest(%s::int[], %s::int[], %s::int[]) AS p(le, ativ, nivel) "
@@ -150,9 +155,12 @@ def _filtros(ex: Executor, pares: List[Tuple[int, int, int]]) -> Dict[Tuple[int,
         ([p[0] for p in pares], [p[1] for p in pares], [p[2] for p in pares]),
     )
     saida: Dict[Tuple[int, int], object] = {}
+    metadados: Dict[Tuple[str, str], object] = {}
+    grupos: Dict[Tuple[str, Tuple[str, ...], int], List[Tuple[int, int]]] = {}
+    condicoes_do_grupo: Dict[Tuple[str, Tuple[str, ...], int], List[str]] = {}
     for r in linhas:
         chave = (r["le"], r["ativ"])
-        camadas = list(r["camadas"] or [])
+        camadas = tuple(r["camadas"] or ())
         if not r["esquema"]:
             saida[chave] = ErroDados(
                 "a atividade sorteia na grade filtrada, mas o projeto não tem base cartográfica cadastrada nesta UF "
@@ -163,50 +171,68 @@ def _filtros(ex: Executor, pares: List[Tuple[int, int, int]]) -> Dict[Tuple[int,
         if not camadas:
             saida[chave] = ErroDados("a atividade sorteia na grade filtrada, mas não tem camadas cadastradas", 409)
             continue
-        esquema = r["esquema"]
-        condicoes, erro = [], None
-        for camada in camadas:
-            if not (_NOME_SQL.match(esquema) and _NOME_SQL.match(camada)):
-                erro = ErroDados(f"nome inválido na base cartográfica: {esquema}.{camada}", 409)
-                break
-            col = ex.um(
-                "SELECT f_geometry_column::text AS coluna, srid, "
-                "has_table_privilege(quote_ident(%s) || '.' || quote_ident(%s), 'SELECT') AS pode "
-                "FROM public.geometry_columns WHERE f_table_schema = %s AND f_table_name = %s LIMIT 1",
-                (esquema, camada, esquema, camada),
-            )
-            if not col:
-                erro = ErroDados(f"a camada {camada} não existe na base cartográfica ({esquema})", 409)
-                break
-            if not col["pode"]:
-                erro = ErroDados(f"sem permissão de leitura em {esquema}.{camada}: peça acesso à base", 403)
-                break
-            if not _NOME_SQL.match(col["coluna"]):
-                erro = ErroDados(f"coluna de geometria inesperada em {esquema}.{camada}: {col['coluna']}", 409)
-                break
-            g = f'f."{col["coluna"]}"'
-            celula = "c.geom" if col["srid"] in (0, 4674) else f"ST_Transform(c.geom, {int(col['srid'])})"
-            condicoes.append(
-                f'EXISTS (SELECT 1 FROM "{esquema}"."{camada}" f '
-                f"WHERE {g} && {celula} AND ST_Intersects({g}, {celula}))"
-            )
-        if erro:
-            saida[chave] = erro
+        grupo = (r["esquema"], camadas, r["nivel"])
+        if grupo not in condicoes_do_grupo:
+            condicoes, erro = [], None
+            for camada in camadas:
+                cond = metadados.get((r["esquema"], camada))
+                if cond is None:
+                    cond = metadados[(r["esquema"], camada)] = _condicao_camada(ex, r["esquema"], camada)
+                if isinstance(cond, ErroDados):
+                    erro = cond
+                    break
+                condicoes.append(cond)
+            condicoes_do_grupo[grupo] = erro or condicoes
+        condicoes = condicoes_do_grupo[grupo]
+        if isinstance(condicoes, ErroDados):
+            saida[chave] = condicoes
             continue
+        grupos.setdefault(grupo, []).append(chave)
+    for (esquema, camadas, nivel), chaves in grupos.items():
+        les = sorted({le for le, _ in chaves})
         geos = ex.todos(
-            "SELECT c.geocodigo FROM mapcartacomp.lote_etapa le JOIN mapcartacomp.lote l ON l.id = le.id_lote "
+            "SELECT p.le, c.geocodigo FROM unnest(%s::int[]) AS p(le) "
+            "JOIN mapcartacomp.lote_etapa le ON le.id = p.le JOIN mapcartacomp.lote l ON l.id = le.id_lote "
             "LEFT JOIN mapcartctrl.t_articulacao_scn ar ON ar.id_articulacao_scn = l.id_articulacao_scn "
             "CROSS JOIN LATERAL mapcartacomp.f_grade_celulas(coalesce(l.geom, ST_Multi(ar.geom)), %s) c "
-            "WHERE le.id = %s AND (" + " OR ".join(condicoes) + ")",
-            (r["nivel"], r["le"]),
+            "WHERE " + " OR ".join(condicoes_do_grupo[(esquema, camadas, nivel)]),
+            (les, nivel),
         )
-        saida[chave] = ({x["geocodigo"] for x in geos}, ", ".join(camadas))
+        por_le: Dict[int, set] = {le: set() for le in les}
+        for x in geos:
+            por_le[x["le"]].add(x["geocodigo"])
+        for le, ativ in chaves:
+            saida[(le, ativ)] = (por_le[le], ", ".join(camadas))
     return saida
 
 
+def _condicao_camada(ex: Executor, esquema: str, camada: str):
+    """O EXISTS que diz se a célula `c` contém feição da camada, ou o ErroDados que impede usá-la."""
+    if not (_NOME_SQL.match(esquema) and _NOME_SQL.match(camada)):
+        return ErroDados(f"nome inválido na base cartográfica: {esquema}.{camada}", 409)
+    col = ex.um(
+        "SELECT f_geometry_column::text AS coluna, srid, "
+        "has_table_privilege(quote_ident(%s) || '.' || quote_ident(%s), 'SELECT') AS pode "
+        "FROM public.geometry_columns WHERE f_table_schema = %s AND f_table_name = %s LIMIT 1",
+        (esquema, camada, esquema, camada),
+    )
+    if not col:
+        return ErroDados(f"a camada {camada} não existe na base cartográfica ({esquema})", 409)
+    if not col["pode"]:
+        return ErroDados(f"sem permissão de leitura em {esquema}.{camada}: peça acesso à base", 403)
+    if not _NOME_SQL.match(col["coluna"]):
+        return ErroDados(f"coluna de geometria inesperada em {esquema}.{camada}: {col['coluna']}", 409)
+    g = f'f."{col["coluna"]}"'
+    celula = "c.geom" if col["srid"] in (0, 4674) else f"ST_Transform(c.geom, {int(col['srid'])})"
+    valida = f"CASE WHEN ST_IsValid({g}) THEN {g} ELSE ST_Buffer({g}, 0) END"
+    return (
+        f'EXISTS (SELECT 1 FROM "{esquema}"."{camada}" f WHERE {g} && {celula} AND ST_Intersects({valida}, {celula}))'
+    )
+
+
 def _universos(ex: Executor, pares: List[Tuple[int, int, int]]) -> Dict[Tuple[int, int], Tuple]:
-    """Universo de cada (passagem, atividade, nível da grade): as células do nível com centroide no lote, sem as já
-    sorteadas para a atividade em outras passagens do lote e, na grade filtrada, só as que contêm feições das camadas
+    """Universo de cada (passagem, atividade, nível da grade): as células do nível com área em comum com o lote, sem as
+    já sorteadas para a atividade em outras passagens do lote e, na grade filtrada, só as que contêm feições das camadas
     da atividade (`_filtros`). A grade sai uma vez por (passagem, nível), na mesma conta das cargas de produção
     (`f_grade_celulas`, como em `cargas.preparar`). Volta {(passagem, atividade): (células ordenadas pelo geocódigo,
     quantas células do lote ficaram de fora por já terem saído antes, filtro)}; o filtro é None (grade completa), o
@@ -310,7 +336,7 @@ def _resolver(ped: Pedido, universo: List[Dict], fora: int, filtro, tipo: str) -
     r = calcular(len(universo), ped.nivel, ped.lqa, filtro)
     escolhidas = set(sortear([c["geocodigo"] for c in universo], r.n, ped.semente))
     onde = "na folha" if tipo == "folha" else "no lote"
-    texto = f"células de {_km(ped.nivel_grade)} da grade estatística com centroide {onde}"
+    texto = f"células de {_km(ped.nivel_grade)} da grade estatística com área {onde}"
     if filtro:
         texto += f" que contêm feições de {filtro}"
     if fora:
