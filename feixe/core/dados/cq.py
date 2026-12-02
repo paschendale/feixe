@@ -19,6 +19,7 @@ distribuída. Ao abrir a passagem de CQ, os planos com o padrão da etapa saem s
 from __future__ import annotations
 
 import random
+import re
 from decimal import Decimal
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -30,6 +31,7 @@ ABERTAS = ("pendente", "em_andamento")
 # Gerações que se planejam por área. Inspeção por feição fica fora da v0 (D-135); manual e nenhuma não sorteiam.
 FORA_DA_AREA = ("amostra_feicao", "manual", "nenhuma")
 _MAX_SEMENTE = 2**31 - 1  # cabe num inteiro do JavaScript e no INTEGER do workspace sem surpresa
+_NOME_SQL = re.compile(r"^[a-z_][a-z0-9_]*$")  # schema e camada da base cartográfica, antes de entrar no SQL
 
 
 class Pedido:
@@ -60,9 +62,11 @@ def sortear(geocodigos: Sequence[str], n: int, semente: int) -> List[str]:
     return sorted(random.Random(semente).sample(universo, n))
 
 
-def calcular(N: int, nivel, lqa) -> am.Resultado:
+def calcular(N: int, nivel, lqa, filtro: Optional[str] = None) -> am.Resultado:
     """`amostragem.calcular` com a recusa em português para o supervisor."""
     if N <= 0:
+        if filtro:
+            raise ErroDados(f"nenhuma célula do lote tem feições de {filtro}: não há o que sortear", 409)
         raise ErroDados("não sobrou célula para sortear: todas já saíram em planos anteriores deste lote", 409)
     try:
         return am.calcular(N, nivel, lqa)
@@ -87,7 +91,9 @@ def _num(v):
 
 
 def _km(nivel_grade: int) -> str:
-    return f"{nivel_grade // 1000} km" if nivel_grade % 1000 == 0 else f"{nivel_grade} m"
+    if nivel_grade % 100 == 0 and nivel_grade >= 1000:
+        return f"{nivel_grade / 1000:g} km".replace(".", ",")
+    return f"{nivel_grade} m"
 
 
 # --- Leituras --------------------------------------------------------------------------------------------------------
@@ -128,11 +134,83 @@ def _atividades(ex: Executor, ids_le: List[int]) -> List[Dict]:
     )
 
 
-def _universos(ex: Executor, pares: List[Tuple[int, int, int]]) -> Dict[Tuple[int, int], Tuple[List[Dict], int]]:
+def _filtros(ex: Executor, pares: List[Tuple[int, int, int]]) -> Dict[Tuple[int, int], object]:
+    """Grade filtrada (D-187): para cada (passagem, atividade) cuja atividade sorteia na grade filtrada, os geocódigos
+    das células do nível com centroide no lote que contêm ao menos uma feição das camadas da atividade, lidas na base
+    cartográfica do projeto e da UF do lote. Volta {(passagem, atividade): (geocódigos, "camada, camada")} ou
+    ErroDados com o motivo (sem base configurada, camada ausente, sem permissão de leitura)."""
+    linhas = ex.todos(
+        "SELECT p.le, p.ativ, p.nivel, b.esquema, array_remove(array_agg(c.camada ORDER BY c.camada), NULL) AS camadas "
+        "FROM unnest(%s::int[], %s::int[], %s::int[]) AS p(le, ativ, nivel) "
+        "JOIN mapcartacomp.atividade a ON a.id = p.ativ AND a.universo = 'grade_filtrada' "
+        "JOIN mapcartacomp.lote_etapa le ON le.id = p.le JOIN mapcartacomp.lote l ON l.id = le.id_lote "
+        "LEFT JOIN mapcartacomp.base_cartografica b ON b.cod_projeto = l.cod_projeto AND b.uf = l.uf "
+        "LEFT JOIN mapcartacomp.atividade_camada c ON c.id_atividade = a.id "
+        "GROUP BY p.le, p.ativ, p.nivel, b.esquema",
+        ([p[0] for p in pares], [p[1] for p in pares], [p[2] for p in pares]),
+    )
+    saida: Dict[Tuple[int, int], object] = {}
+    for r in linhas:
+        chave = (r["le"], r["ativ"])
+        camadas = list(r["camadas"] or [])
+        if not r["esquema"]:
+            saida[chave] = ErroDados(
+                "a atividade sorteia na grade filtrada, mas o projeto não tem base cartográfica cadastrada nesta UF "
+                "(mapcartacomp.base_cartografica)",
+                409,
+            )
+            continue
+        if not camadas:
+            saida[chave] = ErroDados("a atividade sorteia na grade filtrada, mas não tem camadas cadastradas", 409)
+            continue
+        esquema = r["esquema"]
+        condicoes, erro = [], None
+        for camada in camadas:
+            if not (_NOME_SQL.match(esquema) and _NOME_SQL.match(camada)):
+                erro = ErroDados(f"nome inválido na base cartográfica: {esquema}.{camada}", 409)
+                break
+            col = ex.um(
+                "SELECT f_geometry_column::text AS coluna, srid, "
+                "has_table_privilege(quote_ident(%s) || '.' || quote_ident(%s), 'SELECT') AS pode "
+                "FROM public.geometry_columns WHERE f_table_schema = %s AND f_table_name = %s LIMIT 1",
+                (esquema, camada, esquema, camada),
+            )
+            if not col:
+                erro = ErroDados(f"a camada {camada} não existe na base cartográfica ({esquema})", 409)
+                break
+            if not col["pode"]:
+                erro = ErroDados(f"sem permissão de leitura em {esquema}.{camada}: peça acesso à base", 403)
+                break
+            if not _NOME_SQL.match(col["coluna"]):
+                erro = ErroDados(f"coluna de geometria inesperada em {esquema}.{camada}: {col['coluna']}", 409)
+                break
+            g = f'f."{col["coluna"]}"'
+            celula = "c.geom" if col["srid"] in (0, 4674) else f"ST_Transform(c.geom, {int(col['srid'])})"
+            condicoes.append(
+                f'EXISTS (SELECT 1 FROM "{esquema}"."{camada}" f '
+                f"WHERE {g} && {celula} AND ST_Intersects({g}, {celula}))"
+            )
+        if erro:
+            saida[chave] = erro
+            continue
+        geos = ex.todos(
+            "SELECT c.geocodigo FROM mapcartacomp.lote_etapa le JOIN mapcartacomp.lote l ON l.id = le.id_lote "
+            "LEFT JOIN mapcartctrl.t_articulacao_scn ar ON ar.id_articulacao_scn = l.id_articulacao_scn "
+            "CROSS JOIN LATERAL mapcartacomp.f_grade_celulas(coalesce(l.geom, ST_Multi(ar.geom)), %s) c "
+            "WHERE le.id = %s AND (" + " OR ".join(condicoes) + ")",
+            (r["nivel"], r["le"]),
+        )
+        saida[chave] = ({x["geocodigo"] for x in geos}, ", ".join(camadas))
+    return saida
+
+
+def _universos(ex: Executor, pares: List[Tuple[int, int, int]]) -> Dict[Tuple[int, int], Tuple]:
     """Universo de cada (passagem, atividade, nível da grade): as células do nível com centroide no lote, sem as já
-    sorteadas para a atividade em outras passagens do lote. A grade sai uma vez por (passagem, nível), na mesma conta
-    das cargas de produção (`f_grade_celulas`, como em `cargas.preparar`). Volta {(passagem, atividade): (células
-    ordenadas pelo geocódigo, quantas células do lote ficaram de fora por já terem saído antes)}."""
+    sorteadas para a atividade em outras passagens do lote e, na grade filtrada, só as que contêm feições das camadas
+    da atividade (`_filtros`). A grade sai uma vez por (passagem, nível), na mesma conta das cargas de produção
+    (`f_grade_celulas`, como em `cargas.preparar`). Volta {(passagem, atividade): (células ordenadas pelo geocódigo,
+    quantas células do lote ficaram de fora por já terem saído antes, filtro)}; o filtro é None (grade completa), o
+    nome das camadas, ou o ErroDados que impede o sorteio."""
     if not pares:
         return {}
     grades = sorted({(le, nv) for le, _, nv in pares})
@@ -158,12 +236,18 @@ def _universos(ex: Executor, pares: List[Tuple[int, int, int]]) -> Dict[Tuple[in
     fora: Dict[Tuple[int, int], set] = {}
     for r in anteriores:
         fora.setdefault((r["le"], r["ativ"]), set()).add(r["geocodigo"])
+    filtros = _filtros(ex, pares)
     saida = {}
     for le, ativ, nv in pares:
         tirar = fora.get((le, ativ), set())
         todas = por_grade.get((le, nv), [])
-        ficam = sorted((c for c in todas if c["geocodigo"] not in tirar), key=lambda c: c["geocodigo"])
-        saida[(le, ativ)] = (ficam, len(todas) - len(ficam))
+        ficam = [c for c in todas if c["geocodigo"] not in tirar]
+        filtro = filtros.get((le, ativ))
+        if isinstance(filtro, tuple):
+            com_feicao, filtro = filtro
+            ficam = [c for c in ficam if c["geocodigo"] in com_feicao]
+        ficam.sort(key=lambda c: c["geocodigo"])
+        saida[(le, ativ)] = (ficam, len(todas) - len([c for c in todas if c["geocodigo"] not in tirar]), filtro)
     return saida
 
 
@@ -219,12 +303,16 @@ def _motivo_refazer(f: Dict) -> Optional[str]:
 # --- Sorteio e gravação ----------------------------------------------------------------------------------------------
 
 
-def _resolver(ped: Pedido, universo: List[Dict], fora: int, tipo: str) -> Dict:
+def _resolver(ped: Pedido, universo: List[Dict], fora: int, filtro, tipo: str) -> Dict:
     """Plano calculado e sorteado (sem gravar) de um pedido sobre o seu universo."""
-    r = calcular(len(universo), ped.nivel, ped.lqa)
+    if isinstance(filtro, ErroDados):
+        raise filtro
+    r = calcular(len(universo), ped.nivel, ped.lqa, filtro)
     escolhidas = set(sortear([c["geocodigo"] for c in universo], r.n, ped.semente))
     onde = "na folha" if tipo == "folha" else "no lote"
     texto = f"células de {_km(ped.nivel_grade)} da grade estatística com centroide {onde}"
+    if filtro:
+        texto += f" que contêm feições de {filtro}"
     if fora:
         texto += f", menos {fora} já sorteadas em passagens anteriores"
     return {

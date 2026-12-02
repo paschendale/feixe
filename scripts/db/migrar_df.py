@@ -68,6 +68,8 @@ TEMAS = {
 # Medidas de qualidade (nome em mapcartctrl.t_qua_medidadequalidade) das atividades de CQ do DF.
 NOME, OMISSAO, COMISSAO = "Nome Geográfico", "Omissão", "Comissão"
 ACURACIA, TOPOLOGIA = "Acurácia Temporal", "Consistência Topológica"
+POSICIONAL, TEMATICA = "Acurácia Posicional", "Acurácia Temática"
+_LML = "BC100 - Posição Geográfica de Localidade"
 
 # Atividades do DF: as do pré-seed do catálogo (002_referencias.sql, D-87, com os nomes da 008), procuradas pelo nome;
 # a conversão não as cria nem muda os padrões de geração delas. chave: (tema, fase, nome, medida de qualidade)
@@ -88,13 +90,17 @@ ATIVIDADES = {
     "ade_cq_acu": ("ade", "cq", f"CQ {_ADE} - {ACURACIA}", ACURACIA),
     "ade_cq_com": ("ade", "cq", f"CQ {_ADE} - {COMISSAO}", COMISSAO),
     "ade_cq_top": ("ade", "cq", f"CQ {_ADE} - {TOPOLOGIA}", TOPOLOGIA),
-    "lml_aq": ("lml", "aquisicao", "Aquisição BC100 - Posição Geográfica de Localidade", None),
+    "lml_aq": ("lml", "aquisicao", f"Aquisição {_LML}", None),
+    "lml_cq_com": ("lml", "cq", f"CQ {_LML} - {COMISSAO}", COMISSAO),
+    "lml_cq_omi": ("lml", "cq", f"CQ {_LML} - {OMISSAO}", OMISSAO),
+    "lml_cq_pos": ("lml", "cq", f"CQ {_LML} - {POSICIONAL}", POSICIONAL),
+    "lml_cq_tem": ("lml", "cq", f"CQ {_LML} - {TEMATICA}", TEMATICA),
     "nl_aq": ("nl", "aquisicao", "Aquisição BC100 - Nome Local", None),
 }  # fmt: skip
 
 # Fluxos: tema -> (nome, [(chave da etapa, fase, [atividades], nome, obrigatória, repetível, conta revisão)]).
-# O CQ de localidade e o de nome local nunca tiveram amostra no DF: a etapa fica sem atividade até a GGC escolher as
-# medidas.
+# O CQ de localidade tem as medidas da proposta da equipe de CQ do DF (009, D-187); o de nome local ainda não tem: a
+# etapa fica sem atividade até a GGC escolher as medidas.
 # Padrão dos planos na etapa de CQ do fluxo convertido (D-135): (nível de inspeção, LQA %, fração crítica %).
 PADRAO_CQ_DF = ("II", 2.5, 2.5)
 
@@ -115,7 +121,8 @@ FLUXOS = {
     ]),
     "lml": ("DF Posição Geográfica de Localidade", [
         ("aq", "aquisicao", ["lml_aq"], "Aquisição e revisão", True, True, True),
-        ("cq", "cq", [], "Controle de qualidade", False, True, False),
+        ("cq", "cq", ["lml_cq_com", "lml_cq_omi", "lml_cq_pos", "lml_cq_tem"], "Controle de qualidade", False, True,
+         False),
     ]),
     "nl": ("DF Nome Local", [
         ("aq", "aquisicao", ["nl_aq"], "Aquisição e revisão", True, True, True),
@@ -461,7 +468,7 @@ def _referencias(cur, rel) -> dict:
         cur.execute("SELECT id FROM mapcartacomp.tema WHERE nome = %s", (nome,))
         linha = cur.fetchone()
         if linha is None:
-            raise RuntimeError(f"tema {nome!r} ausente: aplique as migrações (pré-seed do 002 e nomes da 008) antes da conversão")
+            raise RuntimeError(f"tema {nome!r} ausente: aplique as migrações (pré-seed do 002, 008 e 009) antes")
         temas[k] = linha[0]
     ativ, niveis = {}, {}
     for k, (tema, fase, nome, _medida) in ATIVIDADES.items():
@@ -472,7 +479,7 @@ def _referencias(cur, rel) -> dict:
         )
         linha = cur.fetchone()
         if linha is None or (linha[1], linha[2]) != (temas[tema], fase):
-            raise RuntimeError(f"atividade {nome!r} ausente ou diferente no pré-seed do 002 (tema e fase)")
+            raise RuntimeError(f"atividade {nome!r} ausente ou diferente no catálogo (002, 008 e 009: tema e fase)")
         ativ[k] = linha[0]
         niveis[linha[0]] = linha[3]
     fluxos, etapas, etapa_ativ = {}, {}, {}
