@@ -36,7 +36,9 @@ def test_pre_seed_das_atividades_do_bc100(amb):
     assert por_nome["Aquisição BC100 - Posição Geográfica de Localidade"]["grade_nivel"] == 2500
     assert por_nome["Aquisição BC100 - Nome Local"]["grade_nivel"] == 2500
     cq = [a for n, a in por_nome.items() if n.startswith("CQ BC100")]
-    assert len(cq) == 7 and all(a["medida"] and a["grade_nivel"] == 5000 for a in cq)
+    # Hidrografia em 5 km; ADE e localidade em 2,5 km (009).
+    assert len(cq) == 11 and all(a["medida"] for a in cq)
+    assert all(a["grade_nivel"] == (5000 if "Hidrografia" in a["nome"] else 2500) for a in cq)
     assert "CQ BC100 - Área Densamente Edificada - Acurácia Temporal" in por_nome
     acuracia = next(e for e in dr.elementos_cq(ex) if e["nome"] == "Acurácia Temporal")
     assert acuracia["nucleo"] is False
