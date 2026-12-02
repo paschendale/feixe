@@ -59,7 +59,7 @@ def test_folha_2534_nivel_ii_lqa_4_coerente_com_o_manual(amb):
     omissao = cen.ativ_cq["Omissão"]
     previa = dq.criar_plano(ex, "DF", le, omissao, "II", "4,0", previa=True, semente=7)
     esperado = am.calcular(previa["N"], "II", 4)
-    assert 105 <= previa["N"] <= 130  # 2534 em 5 km: 112 (D-79)
+    assert previa["N"] == 143  # 2534 em 5 km: 112 pelo centroide (D-79), 143 com as células da borda (D-188)
     assert (previa["letra"], previa["n"], previa["ac"]) == (esperado.letra, esperado.n, esperado.ac) == ("F", 20, 2)
     assert previa["previa"] and _plano(ex, le, omissao) is None  # prévia não grava
 
@@ -219,10 +219,10 @@ def test_recusas(amb):
 
 def test_n_maior_ou_igual_a_N_inspeciona_todas(amb):
     cen, ex = amb
-    # Lote livre pequeno: poucas células de 5 km com o centroide nele.
+    # Lote livre pequeno (2 km por 2 km): duas células de 5 km com área nele.
     cen.cur.execute(
         "INSERT INTO mapcartacomp.lote (uuid, cod_projeto, id_tema, id_fluxo, uf, tipo, nome, geom) "
-        "VALUES (%s, 5, %s, %s, 'DF', 'livre', 'pequeno', ST_Multi(ST_MakeEnvelope(-44.5, -20.1, -44.41, -20.05, "
+        "VALUES (%s, 5, %s, %s, 'DF', 'livre', 'pequeno', ST_Multi(ST_MakeEnvelope(-44.47, -20.08, -44.45, -20.06, "
         "4674))) RETURNING id",
         (str(uuid.uuid4()), cen.tema, cen.fluxo),
     )
@@ -233,7 +233,7 @@ def test_n_maior_ou_igual_a_N_inspeciona_todas(amb):
     )
     le = cen.cur.fetchone()[0]
     r = dq.criar_plano(ex, "DF", le, cen.ativ_cq["Omissão"], "III", 4)
-    assert 1 <= r["N"] <= 3 and r["inspecao_completa"] and r["n"] == r["N"]
+    assert r["N"] == 2 and r["inspecao_completa"] and r["n"] == r["N"]
     assert "no lote" in r["universo"]
     p = _plano(ex, le, cen.ativ_cq["Omissão"])
     assert len(_cargas(ex, p["id"])) == r["N"] == p["tamanho_amostra_n"]
@@ -344,7 +344,7 @@ def _base_de_teste(cen, ativ, pontos):
 
 
 def test_grade_filtrada_sorteia_so_celulas_com_feicao(amb):
-    """D-187: na grade filtrada, o universo são as células com centroide na folha que contêm feições das camadas."""
+    """D-187: na grade filtrada, o universo são as células com área na folha que contêm feições das camadas."""
     cen, ex = amb
     le = cen.passagem("cq")
     comissao, omissao = cen.ativ_cq["Comissão"], cen.ativ_cq["Omissão"]
@@ -375,3 +375,33 @@ def test_grade_filtrada_sem_base_ou_sem_feicao_avisa(amb):
     )
     assert any("base cartográfica" in a["aviso"] for a in avisos)
     assert geradas and geradas[0]["planos"] == len(cen.ativ_cq) - 1
+
+
+def test_grade_filtrada_com_feicao_invalida_e_duas_atividades_na_mesma_camada(amb):
+    """Uma feição inválida (polígono em gravata) na base não derruba o sorteio: é corrigida na hora. Duas atividades
+    filtradas pela mesma camada (como as de localidade) sortearam sobre o mesmo universo."""
+    cen, ex = amb
+    le = cen.passagem("cq")
+    comissao, outra = cen.ativ_cq["Comissão"], cen.ativ_cq["Omissão"]
+    com_ponto = _base_de_teste(cen, comissao, 10)
+    cen.cur.execute("UPDATE mapcartacomp.atividade SET universo = 'grade_filtrada' WHERE id = %s", (outra,))
+    cen.cur.execute(
+        "INSERT INTO mapcartacomp.atividade_camada (id_atividade, camada) VALUES (%s, 'loc_teste_p'), "
+        "(%s, 'ade_teste_a'), (%s, 'ade_teste_a')",
+        (outra, comissao, outra),
+    )
+    cen.cur.execute("CREATE TABLE feixe_teste_base.ade_teste_a (id serial PRIMARY KEY, geom geometry(Polygon, 4674))")
+    # Gravata sobre o centro da última célula da folha (pelo geocódigo): inválida, com auto-interseção.
+    cen.cur.execute(
+        "INSERT INTO feixe_teste_base.ade_teste_a (geom) SELECT ST_SetSRID(ST_MakePolygon(ST_MakeLine(ARRAY["
+        "ST_Translate(p, -0.01, -0.01), ST_Translate(p, 0.01, 0.01), ST_Translate(p, 0.01, -0.01), "
+        "ST_Translate(p, -0.01, 0.01), ST_Translate(p, -0.01, -0.01)])), 4674) "
+        "FROM (SELECT ST_Centroid(c.geom) AS p, c.geocodigo FROM mapcartctrl.v_articulacao_scn_100000 a, "
+        "mapcartacomp.f_grade_celulas(a.geom, 5000) c WHERE a.cd_mi = '2534' ORDER BY c.geocodigo DESC LIMIT 1) s "
+        "RETURNING NOT ST_IsValid(geom)"
+    )
+    assert cen.cur.fetchone()[0]
+    a = dq.criar_plano(ex, "DF", le, comissao, "II", "4,0", previa=True, semente=7)
+    b = dq.criar_plano(ex, "DF", le, outra, "II", "4,0", previa=True, semente=7)
+    assert a["N"] == b["N"] == len(com_ponto) + 1  # as dez com ponto e a da gravata
+    assert "loc_teste_p" in a["universo"] and "ade_teste_a" in a["universo"]

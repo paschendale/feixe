@@ -136,7 +136,7 @@ def preparar(ex: Executor, uf: str, ids_lote_etapa: List[int]) -> Dict:
             if n:
                 geradas.append({**_ident(p), "gravadas": n})
             else:
-                avisos.append({**_ident(p), "aviso": "nenhuma célula da grade tem o centroide dentro do lote"})
+                avisos.append({**_ident(p), "aviso": "nenhuma célula da grade tem área dentro do lote"})
     if amostrar:
         g, a = cq.gerar_padrao(ex, amostrar)
         geradas += g

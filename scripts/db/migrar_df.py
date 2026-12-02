@@ -24,11 +24,14 @@ Mapeamento (decisões no build log do projeto):
   é 4% na hidrografia e o da etapa de CQ do DF (2,5%) nos outros temas, o Ac sai da letra e do LQA pelo Quadro 6 e a
   fração crítica é a da etapa (2,5%), como num plano criado no Feixe;
 - as passagens das atividades pela grade (aquisição e revisões de hidrografia, ADE, localidade e nome local),
-  concluídas e em andamento, passam para a grade estatística no nível da atividade (D-158, D-160): entram as células
-  com centroide dentro das cargas antigas da passagem (uma revisão parcial fica parcial); a célula fica concluída
-  quando as cargas antigas concluídas cobrem ao menos o limiar da área dela (padrão 50%) ou quando a passagem toda já
-  está concluída, com a conclusão mais recente entre elas e quem tem mais área concluída nela; a pendente fica com quem
-  tem mais área pendente nela (ou sem responsável). O CQ (amostras avaliadas nas células antigas) e as etapas que não
+  concluídas e em andamento, passam para a grade estatística no nível da atividade (D-158, D-160). A célula entra na
+  folha quando tem área em comum com ela (D-188), e a da borda entra nas folhas vizinhas; tudo se mede na parte da
+  célula dentro da folha, porque as cargas antigas (0,05°) encaixam na folha e a faixa da borda já foi feita dentro
+  dela. Entram as células com o centroide dessa parte dentro das cargas antigas da passagem (no miolo, o centroide da
+  célula; uma revisão parcial fica parcial); a célula fica concluída quando as cargas antigas concluídas cobrem ao
+  menos o limiar dessa parte (padrão 50%) ou quando a passagem toda já está concluída, com a conclusão mais recente
+  entre elas e quem tem mais área concluída nela; a pendente fica com quem tem mais área pendente nela (ou sem
+  responsável). O CQ (amostras avaliadas nas células antigas) e as etapas que não
   são pela grade ficam com as cargas antigas. --sem-grade desliga a passagem para a grade;
 - ignorados (e listados no relatório): atividade nula, massa d'água (não executado), "NNNN-X", "SHOW",
   rótulos que são uma conta de usuário ("u_<número>", lotes de teste), as células de CQ não sorteadas e cargas com
@@ -350,12 +353,17 @@ class Relatorio:
             )
             if abertas:
                 linhas += ["", f"  Passagens em andamento (limiar {self.limiar:.0%}):"]
-                linhas.append(f"  {'passagem':24s} {'nível':>6s} {'antes':>15s} {'na grade':>15s} {'no limite':>9s}")
+                linhas.append(
+                    f"  {'passagem':24s} {'nível':>6s} {'antes':>15s} {'na grade':>15s} {'no limite':>9s} "
+                    f"{'borda':>11s}"
+                )
                 for g in sorted(abertas, key=lambda g: g["rotulo"]):
                     antes = f"{g['concluidas_antes']}/{g['cargas_antes']} ({g['perc_antes']:.0f}%)"
                     depois = f"{g['concluidas']}/{g['celulas']} ({g['perc']:.0f}%)"
+                    borda = f"{g['borda_concluidas']}/{g['borda']}"
                     linhas.append(
-                        f"  {g['rotulo']:24s} {g['nivel']:>6d} {antes:>15s} {depois:>15s} {g['no_limite']:>9d}"
+                        f"  {g['rotulo']:24s} {g['nivel']:>6d} {antes:>15s} {depois:>15s} {g['no_limite']:>9d} "
+                        f"{borda:>11s}"
                     )
                 total = sum(g["celulas"] for g in abertas)
                 linhas += ["", "  Células concluídas nas passagens em andamento conforme o limiar:"]
@@ -601,19 +609,22 @@ def _planos(p: Passagem, amostras_por_carga, rel: Relatorio) -> List[dict]:
 
 
 SQL_GRADE = """
-WITH cel AS (
-    SELECT p.id_le, c.geocodigo, c.geom
+WITH grade AS (
+    SELECT p.id_le, c.geocodigo, c.geom, ST_Intersection(c.geom, ar.geom) AS parte
       FROM feixe_para_grade p
       JOIN mapcartctrl.t_articulacao_scn ar ON ar.id_articulacao_scn = p.id_articulacao_scn
      CROSS JOIN LATERAL mapcartacomp.f_grade_celulas(ST_Multi(ar.geom), p.nivel) c
+), cel AS (
+    SELECT g.* FROM grade g
      WHERE EXISTS (SELECT 1 FROM feixe_legado l
-                    WHERE l.id_le = p.id_le AND l.geom && c.geom AND ST_Intersects(l.geom, ST_Centroid(c.geom)))
+                    WHERE l.id_le = g.id_le AND l.geom && g.parte AND ST_Intersects(l.geom, ST_Centroid(g.parte)))
 )
-SELECT cel.id_le, cel.geocodigo, encode(ST_AsEWKB(cel.geom), 'hex') AS geom, ST_Area(cel.geom::geography) AS area,
+SELECT cel.id_le, cel.geocodigo, encode(ST_AsEWKB(cel.geom), 'hex') AS geom, ST_Area(cel.parte::geography) AS area,
        l.responsavel, l.concluido, l.concluido_em,
-       ST_Area(ST_Intersection(cel.geom, l.geom)::geography) AS area_pedaco
+       ST_Area(ST_Intersection(cel.parte, l.geom)::geography) AS area_pedaco,
+       ST_Area(cel.parte::geography) < 0.999 * ST_Area(cel.geom::geography) AS borda
   FROM cel
-  LEFT JOIN feixe_legado l ON l.id_le = cel.id_le AND l.geom && cel.geom AND ST_Intersects(l.geom, cel.geom)
+  LEFT JOIN feixe_legado l ON l.id_le = cel.id_le AND l.geom && cel.parte AND ST_Intersects(l.geom, cel.parte)
  ORDER BY cel.id_le, cel.geocodigo
 """
 
@@ -658,8 +669,8 @@ def _para_grade(cur, itens: List[dict], rel: Relatorio, limiar: float) -> List[t
     cur.execute("ANALYZE feixe_legado")
     cur.execute(SQL_GRADE)
     celulas: Dict[tuple, dict] = {}
-    for id_le, geocodigo, geom, area, resp, concl, concl_em, area_pedaco in cur.fetchall():
-        c = celulas.setdefault((id_le, geocodigo), {"geom": geom, "area": area, "pedacos": []})
+    for id_le, geocodigo, geom, area, resp, concl, concl_em, area_pedaco, borda in cur.fetchall():
+        c = celulas.setdefault((id_le, geocodigo), {"geom": geom, "area": area, "borda": borda, "pedacos": []})
         if area_pedaco:
             c["pedacos"].append(
                 {"responsavel": resp, "concluido": concl, "concluido_em": concl_em, "area": area_pedaco}
@@ -673,15 +684,17 @@ def _para_grade(cur, itens: List[dict], rel: Relatorio, limiar: float) -> List[t
         linhas.append((uid("carga_trabalho", "grade", i["le_uuid"], geocodigo), id_le, i["id_atividade"], None, UF,
                        t["responsavel"], c["geom"], t["concluido"], t["concluido_em"], i["passagem"].inicio,
                        geocodigo))  # fmt: skip
-        r = resumo.setdefault(id_le, {"celulas": 0, "concluidas": 0, "no_limite": 0, "coberturas": []})
+        r = resumo.setdefault(id_le, _resumo_vazio())
         r["celulas"] += 1
         r["concluidas"] += t["concluido"]
+        r["borda"] += bool(c["borda"])
+        r["borda_concluidas"] += bool(c["borda"]) and t["concluido"]
         r["no_limite"] += abs(t["cobertura"] - limiar) < 0.1
         r["coberturas"].append(t["cobertura"])
     rel.limiar = limiar
     for i in itens:
         p = i["passagem"]
-        r = resumo.get(i["id_le"], {"celulas": 0, "concluidas": 0, "no_limite": 0, "coberturas": []})
+        r = resumo.get(i["id_le"], _resumo_vazio())
         antes = sum(1 for c in p.cargas if c["concluido"])
         rel.grade.append({
             "rotulo": f"{TEMAS[p.tema]} {p.rotulo}",
@@ -694,10 +707,18 @@ def _para_grade(cur, itens: List[dict], rel: Relatorio, limiar: float) -> List[t
             **r,
         })  # fmt: skip
         if not r["celulas"]:
-            rel.avisos.append(f"{TEMAS[p.tema]} {p.rotulo}: nenhuma célula da grade com centroide nas cargas antigas")
+            rel.avisos.append(f"{TEMAS[p.tema]} {p.rotulo}: nenhuma célula da grade com área nas cargas antigas")
     rel.contagens["passagens levadas para a grade"] = len(itens)
     rel.contagens["células da grade gravadas"] = len(linhas)
+    rel.contagens["células da grade gravadas: de borda (D-188)"] = sum(r["borda"] for r in resumo.values())
+    rel.contagens["células da grade gravadas: de borda e concluídas"] = sum(
+        r["borda_concluidas"] for r in resumo.values()
+    )
     return linhas
+
+
+def _resumo_vazio() -> dict:
+    return {"celulas": 0, "concluidas": 0, "borda": 0, "borda_concluidas": 0, "no_limite": 0, "coberturas": []}
 
 
 def _limpar_grade(cur, ids_le: List[int], manter: List[str], rel: Relatorio) -> None:

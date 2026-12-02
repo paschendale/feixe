@@ -95,21 +95,41 @@ def test_subnivel_de_2500_divide_a_celula_de_5km_em_quatro():
         assert grade.celula_do_ponto(5000, lon, lat) == "5KME5725N9425"
 
 
-def test_celulas_da_folha_pelo_centroide():
+def test_celulas_da_folha_com_area_em_comum():
+    """D-188: entra toda célula com área em comum com a folha; as do miolo são as de centroide na folha."""
     for nivel in (5000, 2500, 1000):
         cods = list(grade.celulas_no_poligono(FOLHA_2534, nivel))
         assert len(cods) == len(set(cods))
         for c in cods:
-            lon, lat = grade.centroide(c)
-            assert -44.5 <= lon <= -44.0 and -20.0 <= lat <= -19.5
+            assert grade.area_em_comum(FOLHA_2534, grade.poligono(c)) > 0
         # A área da folha dividida pela área da célula, com folga para as células da borda.
         area_folha = 0.5 * 111320 * math.cos(math.radians(19.75)) * 0.5 * 110574
         assert abs(len(cods) - area_folha / nivel**2) < 4 * (2 * 55000 / nivel + 1)
-    assert 110 <= len(list(grade.celulas_no_poligono(FOLHA_2534, 5000))) <= 125
+    cods = list(grade.celulas_no_poligono(FOLHA_2534, 2500))
+    miolo = [c for c in cods if grade.contem(FOLHA_2534, *grade.centroide(c))]
+    assert (len(miolo), len(cods)) == (465, 508)  # 43 células de borda com o centroide fora da folha
+    assert len(list(grade.celulas_no_poligono(FOLHA_2534, 5000))) == 143
+    # As células que encostam na folha sem área em comum ficam de fora: nenhuma vizinha do resultado está nele.
+    for c in cods:
+        if c not in miolo:
+            lon, lat = grade.centroide(c)
+            assert not (-44.5 <= lon <= -44.0 and -20.0 <= lat <= -19.5)
 
 
-def test_folhas_vizinhas_nao_dividem_celula():
-    """Quatro folhas em bloco: toda célula de qualquer uma delas pertence a uma só."""
+def test_celula_que_so_encosta_fica_de_fora():
+    """Um polígono igual a uma célula: as oito vizinhas encostam nele (lado ou canto) e não entram."""
+    cel = grade.poligono("5KME5725N9425")
+    assert list(grade.celulas_no_poligono([[cel]], 5000)) == ["5KME5725N9425"]
+    # Uma lasca de qualquer tamanho entra: a célula com um bico de 1 m para dentro da vizinha a leste.
+    _, x0, y0 = grade.ler_geocodigo("5KME5725N9425")
+    bico = grade.de_albers(x0 + 5001, y0 + 2500)
+    anel = cel[:3] + [bico] + cel[3:]
+    assert set(grade.celulas_no_poligono([[anel]], 5000)) == {"5KME5725N9425", "5KME5730N9425"}
+
+
+def test_folhas_vizinhas_dividem_a_celula_da_borda():
+    """Quatro folhas em bloco: a célula da borda entra em todas as folhas que ela cobre (até quatro), e a união das
+    quatro é a grade do bloco."""
     folhas = []
     for dx in (0, 0.5):
         for dy in (0, 0.5):
@@ -117,7 +137,9 @@ def test_folhas_vizinhas_nao_dividem_celula():
             folhas.append([[(x, y), (x, y + 0.5), (x + 0.5, y + 0.5), (x + 0.5, y), (x, y)]])
     for nivel in (5000, 2500):
         todas = [c for f in folhas for c in grade.celulas_no_poligono([f[0:1]], nivel)]
-        assert len(todas) == len(set(todas))
+        repetidas = [c for c in set(todas) if todas.count(c) > 1]
+        assert repetidas and max(todas.count(c) for c in repetidas) <= 4
+        assert any(todas.count(c) == 4 for c in repetidas)  # a célula do canto comum às quatro folhas
         bloco = [[[(-44.5, -20.0), (-44.5, -19.0), (-43.5, -19.0), (-43.5, -20.0), (-44.5, -20.0)]]]
         assert set(todas) == set(grade.celulas_no_poligono(bloco, nivel))
 
