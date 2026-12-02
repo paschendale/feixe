@@ -70,8 +70,9 @@ def _folha(cur, mi):
     return cur.fetchone()
 
 
-def test_sql_e_python_dao_as_mesmas_celulas_e_nenhuma_em_duas_folhas(cur):
-    """Folha 2534 e as vizinhas a leste, ao norte e a nordeste: mesmo conjunto em Python e SQL, nenhuma repetida."""
+def test_sql_e_python_dao_as_mesmas_celulas_e_a_borda_fica_nas_vizinhas(cur):
+    """Folha 2534 e as vizinhas a leste, ao norte e a nordeste: mesmo conjunto em Python e SQL. A célula da borda fica
+    em todas as folhas que ela cobre (D-188), até quatro."""
     vistas = {}
     for mi in ("2534", "2535", "2496", "2497"):
         id_folha, texto = _folha(cur, mi)
@@ -84,10 +85,25 @@ def test_sql_e_python_dao_as_mesmas_celulas_e_nenhuma_em_duas_folhas(cur):
             sql = [r[0] for r in cur.fetchall()]
             assert sql == list(grade.celulas_no_poligono(grade.de_wkt(texto), nivel))
             for c in sql:
-                assert c not in vistas, f"{c} em {vistas.get(c)} e {mi}"
-                vistas[c] = mi
-    n_2534 = sum(1 for c, mi in vistas.items() if mi == "2534" and c.startswith("5KM"))
-    assert 110 <= n_2534 <= 125
+                vistas.setdefault(c, []).append(mi)
+    assert sum(1 for c, mis in vistas.items() if "2534" in mis and c.startswith("5KM")) == 143
+    assert sum(1 for c, mis in vistas.items() if "2534" in mis and c.startswith("2500M")) == 508
+    assert max(len(mis) for mis in vistas.values()) == 4  # a célula do canto comum às quatro folhas
+    assert any(len(mis) == 2 for mis in vistas.values())
+
+
+def test_celula_que_so_encosta_fica_de_fora_no_sql(cur):
+    """Um polígono igual a uma célula: as vizinhas só encostam nele e não entram; um bico de 1 m na vizinha entra."""
+    cur.execute(
+        "SELECT c.geocodigo FROM mapcartacomp.f_grade_celulas(mapcartacomp.f_grade_celula('5KME5725N9425'), 5000) c"
+    )
+    assert [r[0] for r in cur.fetchall()] == ["5KME5725N9425"]
+    cel = grade.poligono("5KME5725N9425")
+    _, x0, y0 = grade.ler_geocodigo("5KME5725N9425")
+    anel = cel[:3] + [grade.de_albers(x0 + 5001, y0 + 2500)] + cel[3:]
+    texto = "POLYGON((" + ",".join(f"{x!r} {y!r}" for x, y in anel) + "))"
+    cur.execute("SELECT c.geocodigo FROM mapcartacomp.f_grade_celulas(ST_GeomFromText(%s, 4674), 5000) c", (texto,))
+    assert [r[0] for r in cur.fetchall()] == ["5KME5725N9425", "5KME5730N9425"]
 
 
 class Lote:
@@ -155,15 +171,19 @@ def test_regra_da_folha_com_e_sem_geocodigo(cur, psycopg2):
     lon, lat = grade.centroide(canto)
     assert grade.contem(grade.de_wkt(lote.texto), lon, lat)
     aceita = lote.carga(canto)
-    # Todas as outras células de 5 km da folha entram.
+    # Todas as outras células de 5 km com área na folha entram, as da borda também.
     for c in grade.celulas_no_poligono(grade.de_wkt(lote.texto), 5000):
         if c != canto:
             lote.carga(c)
-    # Célula da folha vizinha a leste (2497), com centroide fora da 2496: recusada.
+    # Células da folha vizinha a leste (2497): a da borda, com área na 2496, é aceita (D-188); a que não tem área na
+    # 2496 é recusada.
     _, texto_vizinha = _folha(cur, "2497")
-    vizinha = next(iter(grade.celulas_no_poligono(grade.de_wkt(texto_vizinha), 5000)))
+    minhas = set(grade.celulas_no_poligono(grade.de_wkt(lote.texto), 5000))
+    da_vizinha = list(grade.celulas_no_poligono(grade.de_wkt(texto_vizinha), 5000))
+    assert any(c in minhas for c in da_vizinha)  # as da borda já entraram acima, nas duas folhas
+    vizinha = next(c for c in da_vizinha if c not in minhas)
     cur.execute("SAVEPOINT s")
-    with pytest.raises(psycopg2.errors.CheckViolation, match="centroide"):
+    with pytest.raises(psycopg2.errors.CheckViolation, match="área em comum"):
         lote.carga(vizinha)
     cur.execute("ROLLBACK TO SAVEPOINT s")
     # Trocar o geocódigo de uma carga aceita para uma célula de fora também é recusado.

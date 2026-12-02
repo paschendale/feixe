@@ -1,4 +1,4 @@
-"""Grade estatística do IBGE calculada por fórmula: célula, geocódigo e células com centroide dentro de um polígono.
+"""Grade estatística do IBGE calculada por fórmula: célula, geocódigo e células com área em comum com um polígono.
 
 A grade é definida na projeção equivalente de Albers sobre SIRGAS2000 (meridiano central -54°, latitude de origem
 -12°, paralelos padrão -2° e -22°, falso E 5.000.000 m e falso N 10.000.000 m, elipsoide GRS80). Cada célula é um
@@ -145,7 +145,7 @@ def _alinhar(v: float, origem: int, nivel: int) -> int:
 
 
 def centroide(cod: str) -> Ponto:
-    """Centro da célula (na projeção da grade) levado para (lon, lat). É o ponto que decide a folha da célula."""
+    """Centro da célula (na projeção da grade) levado para (lon, lat)."""
     nivel, x0, y0 = ler_geocodigo(cod)
     return de_albers(x0 + nivel / 2, y0 + nivel / 2)
 
@@ -165,8 +165,7 @@ def wkt(cod: str) -> str:
 
 
 # Ponto em polígono ---------------------------------------------------------------------------------------------------
-# Regra par-ímpar com intervalos semiabertos: um ponto exatamente sobre a divisa entre duas folhas vizinhas cai em uma
-# só delas, então nenhuma célula aparece em duas folhas.
+# Regra par-ímpar com intervalos semiabertos.
 
 
 def _no_anel(lon: float, lat: float, anel: Anel) -> bool:
@@ -206,18 +205,105 @@ def _extensao_albers(geom: MultiPoligono, passos: int = 32) -> Tuple[float, floa
     return min(xs), min(ys), max(xs), max(ys)
 
 
+# Área em comum entre a célula e o polígono ---------------------------------------------------------------------------
+# A célula é um quadrilátero convexo (os quatro cantos projetados de volta, ligados por retas em lon/lat, como em
+# f_grade_celula): cada anel do polígono é recortado por ela (Sutherland-Hodgman, que vale para anel côncavo quando a
+# janela é convexa: o que sobra pode ter arestas degeneradas, mas a área é a certa) e os buracos são descontados.
+
+
+def _area(anel: Anel) -> float:
+    """Área com sinal (fórmula do laço): positiva no sentido anti-horário."""
+    s = 0.0
+    for (x1, y1), (x2, y2) in zip(anel, list(anel[1:]) + [anel[0]]):
+        s += x1 * y2 - x2 * y1
+    return s / 2
+
+
+def _recortar(anel: Anel, janela: Anel) -> List[Ponto]:
+    """Parte do anel dentro da janela convexa (anti-horária, sem repetir o primeiro ponto no fim)."""
+    saida = list(anel)
+    if len(saida) > 1 and saida[0] == saida[-1]:
+        saida.pop()
+    n = len(janela)
+    for k in range(n):
+        if not saida:
+            break
+        a, b = janela[k], janela[(k + 1) % n]
+        entrada, saida = saida, []
+        anterior = entrada[-1]
+        la = _lado(a, b, anterior)
+        for atual in entrada:
+            lb = _lado(a, b, atual)
+            if lb >= 0:
+                if la < 0:
+                    saida.append(_cruzamento(anterior, atual, la, lb))
+                saida.append(atual)
+            elif la >= 0:
+                saida.append(_cruzamento(anterior, atual, la, lb))
+            anterior, la = atual, lb
+    return saida
+
+
+def _lado(a: Ponto, b: Ponto, p: Ponto) -> float:
+    """Positivo à esquerda da reta a -> b."""
+    return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+
+
+def _cruzamento(p: Ponto, q: Ponto, lp: float, lq: float) -> Ponto:
+    t = lp / (lp - lq)
+    return (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
+
+
+def area_em_comum(geom: MultiPoligono, celula: Anel) -> float:
+    """Área (em graus²) da interseção do polígono (lon, lat) com a célula (anel de `poligono`)."""
+    janela = list(celula[:-1]) if celula[0] == celula[-1] else list(celula)
+    if _area(janela) < 0:
+        janela.reverse()
+    total = 0.0
+    for pol in geom:
+        for k, anel in enumerate(pol):
+            a = abs(_area(_recortar(anel, janela)))
+            total += a if k == 0 else -a
+    return max(total, 0.0)
+
+
+# Abaixo desta fração da área da célula, a interseção é ruído de ponto flutuante de uma célula que só encosta na
+# borda (milímetros quadrados numa célula de quilômetros). O SQL decide pela matriz DE-9IM, sem tolerância.
+_LASCA_MINIMA = 1e-9
+
+
+def _envelope(geom: MultiPoligono) -> Tuple[float, float, float, float]:
+    xs = [x for pol in geom for anel in pol for x, _ in anel]
+    ys = [y for pol in geom for anel in pol for _, y in anel]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
 def celulas_no_poligono(geom: MultiPoligono, nivel: int) -> Iterator[str]:
-    """Geocódigos das células do nível com centroide dentro do polígono (lon, lat), de oeste para leste e de sul para
-    norte. A célula fica inteira: pode ultrapassar a borda, mas pertence a um só polígono de uma partição."""
+    """Geocódigos das células do nível com área em comum com o polígono (lon, lat), de oeste para leste e de sul para
+    norte (D-188). A célula fica inteira e entra com qualquer lasca de área dentro; a que só encosta na borda (sem
+    área) fica fora. Numa partição, a célula da borda entra em todos os polígonos que ela cobre (até quatro folhas):
+    é melhor fazer a célula duas vezes do que deixar a faixa da borda sem ninguém."""
     _descritor(nivel)
     xmin, ymin, xmax, ymax = _extensao_albers(geom)
+    exmin, eymin, exmax, eymax = _envelope(geom)
     i0, i1 = math.floor((xmin - ORIGEM_E) / nivel) - 1, math.floor((xmax - ORIGEM_E) / nivel) + 1
     j0, j1 = math.floor((ymin - ORIGEM_N) / nivel) - 1, math.floor((ymax - ORIGEM_N) / nivel) + 1
+    cantos: dict = {}
+
+    def canto(i: int, j: int) -> Ponto:
+        if (i, j) not in cantos:
+            cantos[(i, j)] = de_albers(ORIGEM_E + i * nivel, ORIGEM_N + j * nivel)
+        return cantos[(i, j)]
+
     for j in range(j0, j1 + 1):
         for i in range(i0, i1 + 1):
+            anel = [canto(i, j), canto(i, j + 1), canto(i + 1, j + 1), canto(i + 1, j)]
+            lons, lats = [p[0] for p in anel], [p[1] for p in anel]
+            if max(lons) <= exmin or min(lons) >= exmax or max(lats) <= eymin or min(lats) >= eymax:
+                continue
             x0, y0 = ORIGEM_E + i * nivel, ORIGEM_N + j * nivel
             lon, lat = de_albers(x0 + nivel / 2, y0 + nivel / 2)
-            if contem(geom, lon, lat):
+            if contem(geom, lon, lat) or area_em_comum(geom, anel) > _LASCA_MINIMA * abs(_area(anel)):
                 yield geocodigo(nivel, x0, y0)
 
 
