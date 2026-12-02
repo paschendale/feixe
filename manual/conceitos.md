@@ -13,7 +13,7 @@ Como as cargas são pequenas e iguais, o andamento é medido de forma justa entr
 
 ## Lote
 
-Um agrupamento de cargas. O tipo mais comum é a **folha** (uma folha da articulação 1:100.000, como 2534). Um **lote livre** é um polígono qualquer: uma bacia, um município, uma área desenhada. As cargas entram no lote pelo centroide da célula, sem cortar a célula na borda.
+Um agrupamento de cargas. O tipo mais comum é a **folha** (uma folha da articulação 1:100.000, como 2534). Um **lote livre** é um polígono qualquer: uma bacia, um município, uma área desenhada. Entra no lote toda célula que cobre alguma parte dele, por menor que seja, e a célula nunca é cortada na borda. Por isso a célula da borda pertence às duas (ou até quatro) folhas vizinhas e pode ser feita duas vezes: é melhor do que deixar uma faixa da borda sem ninguém. A célula que só encosta na linha da borda, sem cobrir nada, fica de fora.
 
 ## Fluxo e etapas
 
