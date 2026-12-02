@@ -128,3 +128,23 @@ def test_cq_de_localidade_e_grade_filtrada(amb):
     ade = "Área Densamente Edificada - "
     assert por[ade + "Comissão"]["universo"] == "grade_filtrada"
     assert por[ade + "Omissão"]["universo"] == "grade_completa"
+
+
+def test_fluxo_completo_de_ade_localidade_e_nome_local(amb):
+    """011 (D-189): correção de inspeção e envio à GCQ nos três temas; correção topológica só na ADE."""
+    _, ex = amb
+    linhas = ex.todos(
+        "SELECT t.nome AS tema, a.fase, count(c.camada) AS camadas FROM mapcartacomp.atividade a "
+        "JOIN mapcartacomp.tema t ON t.id = a.id_tema "
+        "LEFT JOIN mapcartacomp.atividade_camada c ON c.id_atividade = a.id "
+        "WHERE a.fase IN ('correcao_inspecao', 'correcao_topologica', 'envio_gcq') "
+        "AND t.nome IN ('Área Densamente Edificada', 'Posição Geográfica de Localidade', 'Nome Local') GROUP BY 1, 2"
+    )
+    fases = {(r["tema"], r["fase"]) for r in linhas}
+    assert fases == {
+        ("Área Densamente Edificada", "correcao_inspecao"), ("Área Densamente Edificada", "correcao_topologica"),
+        ("Área Densamente Edificada", "envio_gcq"),
+        ("Posição Geográfica de Localidade", "correcao_inspecao"), ("Posição Geográfica de Localidade", "envio_gcq"),
+        ("Nome Local", "correcao_inspecao"), ("Nome Local", "envio_gcq"),
+    }  # fmt: skip
+    assert all(r["camadas"] == 1 for r in linhas)
