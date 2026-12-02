@@ -98,11 +98,13 @@ def test_celula_que_so_encosta_fica_de_fora_no_sql(cur):
         "SELECT c.geocodigo FROM mapcartacomp.f_grade_celulas(mapcartacomp.f_grade_celula('5KME5725N9425'), 5000) c"
     )
     assert [r[0] for r in cur.fetchall()] == ["5KME5725N9425"]
-    cel = grade.poligono("5KME5725N9425")
-    _, x0, y0 = grade.ler_geocodigo("5KME5725N9425")
-    anel = cel[:3] + [grade.de_albers(x0 + 5001, y0 + 2500)] + cel[3:]
-    texto = "POLYGON((" + ",".join(f"{x!r} {y!r}" for x, y in anel) + "))"
-    cur.execute("SELECT c.geocodigo FROM mapcartacomp.f_grade_celulas(ST_GeomFromText(%s, 4674), 5000) c", (texto,))
+    # O bico: um círculo de ~1 m no meio da aresta leste, unido à célula (mesmos vértices do SQL, sem ruído).
+    cur.execute(
+        "SELECT c.geocodigo FROM (SELECT ST_Union(g, ST_Buffer(ST_LineInterpolatePoint(ST_MakeLine("
+        "ST_PointN(ST_ExteriorRing(ST_GeometryN(g, 1)), 3), ST_PointN(ST_ExteriorRing(ST_GeometryN(g, 1)), 4)), 0.5), "
+        "0.00001)) AS p FROM mapcartacomp.f_grade_celula('5KME5725N9425') g) s, "
+        "mapcartacomp.f_grade_celulas(s.p, 5000) c"
+    )
     assert [r[0] for r in cur.fetchall()] == ["5KME5725N9425", "5KME5730N9425"]
 
 

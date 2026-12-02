@@ -69,8 +69,9 @@ def test_varias_pessoas_na_mesma_folha_por_proporcao(amb):
     aq = cen.passagem("aquisicao", "concluida")
     le_a = _cq(cen, ex, a)
     cen.cur.execute(
-        "INSERT INTO mapcartacomp.carga_trabalho (uuid, id_lote_etapa, id_atividade, responsavel, concluido, geom) "
-        "SELECT %s, %s, %s, 't_caio', true, geom FROM mapcartacomp.carga_trabalho WHERE id_lote_etapa = %s LIMIT 1",
+        "INSERT INTO mapcartacomp.carga_trabalho (uuid, id_lote_etapa, id_atividade, responsavel, concluido, "
+        "geocodigo, geom) SELECT %s, %s, %s, 't_caio', true, geocodigo, geom FROM mapcartacomp.carga_trabalho "
+        "WHERE id_lote_etapa = %s LIMIT 1",
         (str(uuid.uuid4()), aq, cen.ativ["aquisicao"], le_a),
     )
     b = _outra_folha(cen, "2535")
