@@ -115,7 +115,9 @@ COMMENT ON COLUMN mapcartacomp.atividade.grade_nivel IS
 -- pelo painel (gerente). Padrões de geração (D-73, D-74): aquisição de hidrografia na grade de 5 km, ADE e LML no
 -- sub-nível de 2,5 km; CQ por área na grade de 5 km, uma atividade por medida (D-83). Acurácia temporal entra no
 -- catálogo de CQ como elemento local, fora do núcleo da GCQ (é do DF). Configurável depois; aqui é só o ponto de partida.
-INSERT INTO mapcartacomp.tema (nome) VALUES ('Hidrografia'), ('Áreas densamente edificadas'), ('LML')
+-- Nomes das classes da EDGV 3.0 (D-186): num banco criado antes, a 008 renomeia.
+INSERT INTO mapcartacomp.tema (nome) VALUES ('Hidrografia'), ('Área Densamente Edificada'),
+    ('Posição Geográfica de Localidade'), ('Nome Local')
 ON CONFLICT (nome) DO NOTHING;
 
 DO $$
@@ -147,17 +149,19 @@ BEGIN
         ('Hidrografia', 'envio_gcq', 'Envio à GCQ BC100 - Hidrografia', 'nenhuma', NULL, NULL),
         ('Hidrografia', 'revisao', 'Revisão pontual BC100 - Hidrografia - nomes de insumo', 'grade', 5000, NULL),
         ('Hidrografia', 'revisao', 'Revisão pontual BC100 - Hidrografia - corte de massa d''água', 'manual', NULL, NULL),
-        ('Áreas densamente edificadas', 'aquisicao', 'Aquisição BC100 - Áreas densamente edificadas', 'grade', 2500,
+        ('Área Densamente Edificada', 'aquisicao', 'Aquisição BC100 - Área Densamente Edificada', 'grade', 2500,
          NULL),
-        ('Áreas densamente edificadas', 'cq', 'CQ BC100 - Áreas densamente edificadas - Omissão', 'amostra_area', 5000,
+        ('Área Densamente Edificada', 'cq', 'CQ BC100 - Área Densamente Edificada - Omissão', 'amostra_area', 5000,
          'Omissão'),
-        ('Áreas densamente edificadas', 'cq', 'CQ BC100 - Áreas densamente edificadas - Acurácia Temporal',
+        ('Área Densamente Edificada', 'cq', 'CQ BC100 - Área Densamente Edificada - Acurácia Temporal',
          'amostra_area', 5000, 'Acurácia Temporal'),
-        ('Áreas densamente edificadas', 'cq', 'CQ BC100 - Áreas densamente edificadas - Comissão', 'amostra_area',
+        ('Área Densamente Edificada', 'cq', 'CQ BC100 - Área Densamente Edificada - Comissão', 'amostra_area',
          5000, 'Comissão'),
-        ('Áreas densamente edificadas', 'cq', 'CQ BC100 - Áreas densamente edificadas - Consistência Topológica',
+        ('Área Densamente Edificada', 'cq', 'CQ BC100 - Área Densamente Edificada - Consistência Topológica',
          'amostra_area', 5000, 'Consistência Topológica'),
-        ('LML', 'aquisicao', 'Aquisição BC100 - LML', 'grade', 2500, NULL)
+        ('Posição Geográfica de Localidade', 'aquisicao', 'Aquisição BC100 - Posição Geográfica de Localidade', 'grade',
+         2500, NULL),
+        ('Nome Local', 'aquisicao', 'Aquisição BC100 - Nome Local', 'grade', 2500, NULL)
       ) a (tema, fase, nome, geracao, grade, medida)
       JOIN mapcartacomp.tema t ON t.nome = a.tema
       LEFT JOIN mapcartctrl.t_qua_medidadequalidade m ON m.nome = a.medida
