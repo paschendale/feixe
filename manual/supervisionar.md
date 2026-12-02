@@ -40,7 +40,7 @@ A observação é opcional (menos ao encerrar antes do fim do fluxo), e toda dec
 
 ## Controle de qualidade
 
-Ao abrir uma etapa de controle de qualidade, o Feixe cria os planos com o padrão do fluxo e sorteia as amostras, sem repetir células sorteadas em passagens anteriores. Dá para trocar os parâmetros enquanto nada foi avaliado.
+Ao abrir uma etapa de controle de qualidade, o Feixe cria os planos com o padrão do fluxo e sorteia as amostras, sem repetir células sorteadas em passagens anteriores. Dá para trocar os parâmetros enquanto nada foi avaliado. Num elemento de grade filtrada, se o lote não tem nenhuma feição da camada, ou se o Feixe não consegue ler a camada na base cartográfica, o plano não sai e o aviso diz o motivo; os outros elementos saem normalmente.
 
 Para distribuir as amostras, escolha os avaliadores e o peso de cada um (em porcentagem ou em número de amostras). O Feixe lembra a equipe do último controle de qualidade e oferece reutilizá-la. As amostras de todos os lotes escolhidos são somadas e repartidas, cada pessoa com uma fatia de cada elemento, e quem fez a aquisição de um lote fica de fora das amostras desse lote.
 

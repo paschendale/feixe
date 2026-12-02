@@ -313,3 +313,65 @@ def test_andamento_do_plano_e_amostras_sem_avaliador_no_painel(amb):
                for x in s["amostras_sem_avaliador"])  # fmt: skip
     aval = next(x for x in s["pessoas"] if x["conta"] == "t_aval")
     assert aval["por_grupo"] == {item["chave"]: 17} and aval["grupos"] == [item["chave"]]
+
+
+def _base_de_teste(cen, ativ, pontos):
+    """Base cartográfica de teste com uma camada de pontos nos centroides de `pontos` células da folha 2534 e a
+    atividade na grade filtrada por ela. Volta os geocódigos das células com ponto."""
+    cen.cur.execute("CREATE SCHEMA feixe_teste_base")
+    cen.cur.execute("CREATE TABLE feixe_teste_base.loc_teste_p (id serial PRIMARY KEY, geom geometry(Point, 4674))")
+    cen.cur.execute(
+        "INSERT INTO feixe_teste_base.loc_teste_p (geom) SELECT ST_Centroid(c.geom) "
+        "FROM mapcartctrl.v_articulacao_scn_100000 a, mapcartacomp.f_grade_celulas(a.geom, 5000) c "
+        "WHERE a.cd_mi = '2534' ORDER BY c.geocodigo LIMIT %s RETURNING ST_AsText(geom)",
+        (pontos,),
+    )
+    cen.cur.execute(
+        "SELECT c.geocodigo FROM mapcartctrl.v_articulacao_scn_100000 a, mapcartacomp.f_grade_celulas(a.geom, 5000) c "
+        "WHERE a.cd_mi = '2534' ORDER BY c.geocodigo LIMIT %s",
+        (pontos,),
+    )
+    com_ponto = [r[0] for r in cen.cur.fetchall()]
+    cen.cur.execute(
+        "INSERT INTO mapcartacomp.base_cartografica (cod_projeto, uf, esquema) VALUES (5, 'DF', 'feixe_teste_base') "
+        "ON CONFLICT (cod_projeto, uf) DO UPDATE SET esquema = EXCLUDED.esquema"
+    )
+    cen.cur.execute("UPDATE mapcartacomp.atividade SET universo = 'grade_filtrada' WHERE id = %s", (ativ,))
+    cen.cur.execute(
+        "INSERT INTO mapcartacomp.atividade_camada (id_atividade, camada) VALUES (%s, 'loc_teste_p')", (ativ,)
+    )
+    return com_ponto
+
+
+def test_grade_filtrada_sorteia_so_celulas_com_feicao(amb):
+    """D-187: na grade filtrada, o universo são as células com centroide na folha que contêm feições das camadas."""
+    cen, ex = amb
+    le = cen.passagem("cq")
+    comissao, omissao = cen.ativ_cq["Comissão"], cen.ativ_cq["Omissão"]
+    com_ponto = _base_de_teste(cen, comissao, 25)
+    r = dq.criar_plano(ex, "DF", le, comissao, "II", "4,0", semente=7)
+    assert r["N"] == 25 and set(r["geocodigos"]) <= set(com_ponto)
+    assert "que contêm feições de loc_teste_p" in r["universo"]
+    completa = dq.criar_plano(ex, "DF", le, omissao, "II", "4,0", previa=True, semente=7)
+    assert completa["N"] > 100 and "feições" not in completa["universo"]  # a grade completa não muda
+
+
+def test_grade_filtrada_sem_base_ou_sem_feicao_avisa(amb):
+    cen, ex = amb
+    le = cen.passagem("cq")
+    comissao = cen.ativ_cq["Comissão"]
+    _base_de_teste(cen, comissao, 0)
+    with pytest.raises(ErroDados) as e:
+        dq.criar_plano(ex, "DF", le, comissao, "II", "4,0", previa=True)
+    assert "nenhuma célula do lote tem feições de loc_teste_p" in e.value.mensagem
+    cen.cur.execute("DELETE FROM mapcartacomp.base_cartografica WHERE cod_projeto = 5 AND uf = 'DF'")
+    with pytest.raises(ErroDados) as e:
+        dq.criar_plano(ex, "DF", le, comissao, "II", "4,0", previa=True)
+    assert "base cartográfica" in e.value.mensagem
+    # Ao abrir a etapa, o plano filtrado sem base vira aviso; os outros saem.
+    _padrao(cen)
+    geradas, avisos = dq.gerar_padrao(
+        ex, [{"id": le, "folha_revisao": "2534-1", "etapa": "Etapa cq"}], semente=lambda le_, a: 7
+    )
+    assert any("base cartográfica" in a["aviso"] for a in avisos)
+    assert geradas and geradas[0]["planos"] == len(cen.ativ_cq) - 1

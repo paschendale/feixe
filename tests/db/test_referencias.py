@@ -105,3 +105,26 @@ def test_temas(amb):
         "nome": "Vegetação nativa",
         "ativo": False,
     }
+
+
+def test_cq_de_localidade_e_grade_filtrada(amb):
+    """009 (D-187): CQ de localidade com as 4 medidas da proposta do DF, na grade de 2,5 km; CQ de ADE na de 2,5 km."""
+    _, ex = amb
+    linhas = ex.todos(
+        "SELECT a.nome, a.grade_nivel, a.universo, array_agg(c.camada) AS camadas FROM mapcartacomp.atividade a "
+        "LEFT JOIN mapcartacomp.atividade_camada c ON c.id_atividade = a.id "
+        "WHERE a.nome LIKE 'CQ BC100 - Posição Geográfica de Localidade - %%' "
+        "OR a.nome LIKE 'CQ BC100 - Área Densamente Edificada - %%' GROUP BY 1, 2, 3"
+    )
+    por = {r["nome"].split(" - ", 1)[1]: r for r in linhas}
+    loc = "Posição Geográfica de Localidade - "
+    assert {k for k in por if k.startswith(loc)} == {
+        loc + m for m in ("Comissão", "Omissão", "Acurácia Posicional", "Acurácia Temática")
+    }
+    assert por[loc + "Omissão"]["universo"] == "grade_completa"
+    assert por[loc + "Comissão"]["universo"] == por[loc + "Acurácia Temática"]["universo"] == "grade_filtrada"
+    assert all(r["grade_nivel"] == 2500 for r in linhas)
+    assert list(por[loc + "Comissão"]["camadas"]) == ["lml_posic_geo_localidade_p"]
+    ade = "Área Densamente Edificada - "
+    assert por[ade + "Comissão"]["universo"] == "grade_filtrada"
+    assert por[ade + "Omissão"]["universo"] == "grade_completa"

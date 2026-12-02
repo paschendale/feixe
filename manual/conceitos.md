@@ -30,6 +30,7 @@ Além da etapa local, cada lote tem um status comum a todas as equipes, derivado
 O controle de qualidade segue a amostragem por área do manual de avaliação da qualidade de dados geoespaciais:
 
 - O **plano** de cada elemento de qualidade (comissão, omissão, nome geográfico, classificação, consistência topológica…) calcula o tamanho da amostra pelo número de células do lote, pelo nível de inspeção e pelo limite de qualidade aceitável, e sorteia as células.
+- Cada elemento sorteia na **grade completa** (todas as células do lote) ou na **grade filtrada** (só as células que contêm feições das camadas avaliadas, como os pontos de localidade). Omissão usa a grade completa, porque o que falta adquirir pode estar em qualquer célula; comissão e os elementos de acurácia costumam usar a grade filtrada. O plano mostra qual universo foi usado.
 - Cada amostra é avaliada como **conforme** ou **não conforme**. Os problemas encontrados viram **ocorrências**, pontos no mapa com uma anotação.
 - O **resultado** do plano compara as não conformidades com o número de aceitação, e o nível de conformidade é comparado com a fração crítica.
 - Quem executou recebe as ocorrências do seu trabalho e dá **ciência**: é retorno, não correção. A revisão seguinte é feita por outra pessoa, que não vê as ocorrências anteriores, salvo se o supervisor incluí-las.
