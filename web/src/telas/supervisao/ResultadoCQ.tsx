@@ -23,30 +23,48 @@ export const RESULTADO: Record<ResultadoCQ, { rotulo: string; tom: Tom }> = {
   sem_planos: { rotulo: 'Sem planos', tom: 'neutro' },
 }
 
-// Destaque pela fração crítica (D-62), a régua da supervisão: vermelho acima dela; amarelo no limite, com não
-// conformes mas ainda dentro (com amostras pequenas um só não conforme já passa da fração, então "um a mais e passa"
-// pintaria de amarelo quase toda folha limpa); sem destaque sem não conformes ou sem fração crítica gravada.
+// Destaque pelo Ac (D-193), a régua que aprova ou reprova: vermelho quando os não conformes passaram do aceito,
+// âmbar no limite (um não conforme a mais reprovaria). Plano sem Ac (convertido sem a régua) cai na fração crítica
+// (D-62), como antes. Sem não conformes, sem destaque.
 export type Faixa = 'acima' | 'no_limite'
 export const FAIXA: Record<Faixa, { rotulo: string; tom: Tom; texto: string; fundo: string }> = {
-  acima: { rotulo: 'Acima da fração crítica', tom: 'perigo', texto: 'text-perigo', fundo: 'bg-perigo-suave' },
-  no_limite: { rotulo: 'No limite da fração crítica', tom: 'alerta', texto: 'text-alerta', fundo: 'bg-alerta-suave' },
+  acima: { rotulo: 'Passou do aceito', tom: 'perigo', texto: 'text-perigo', fundo: 'bg-perigo-suave' },
+  no_limite: { rotulo: 'No limite', tom: 'alerta', texto: 'text-alerta', fundo: 'bg-alerta-suave' },
 }
 
 export function faixaPlano(p: ResultadoPlano): Faixa | null {
+  if (p.nao_conformes <= 0) return null
+  if (p.ac != null) return p.nao_conformes > p.ac ? 'acima' : p.nao_conformes === p.ac ? 'no_limite' : null
   const { observado, fracao_critica: fc } = p.conformidade
-  if (observado == null || fc == null || observado <= 0) return null
+  if (observado == null || fc == null) return null
   return observado > fc ? 'acima' : 'no_limite'
+}
+
+// A régua de um plano em uma linha: "N=112 células · nível II, letra F · 20 amostras · LQA 4%".
+export function reguaPlano(p: ResultadoPlano) {
+  const partes = [
+    p.N != null && `N=${num(p.N)} ${p.N === 1 ? 'célula' : 'células'}`,
+    (p.nivel || p.letra) && [p.nivel && `nível ${p.nivel}`, p.letra && `letra ${p.letra}`].filter(Boolean).join(', '),
+    `${num(p.n)} ${p.n === 1 ? 'amostra' : 'amostras'}`,
+    p.lqa != null && `LQA ${pc(p.lqa)}`,
+  ]
+  return partes.filter(Boolean).join(' · ')
+}
+
+// A conta do resultado: "2 não conformes em 20 > Ac 1 (reprova a partir de 2)".
+export function contaPlano(p: ResultadoPlano) {
+  if (p.ac == null) return 'o plano não tem Ac: o Feixe não tem a régua'
+  const nc = `${num(p.nao_conformes)} ${p.nao_conformes === 1 ? 'não conforme' : 'não conformes'}`
+  const em = p.faltam ? `${nc} em ${num(p.avaliadas)} de ${num(p.amostras)} avaliadas` : `${nc} em ${num(p.amostras)}`
+  if (p.nao_conformes > p.ac) return `${em} > Ac ${p.ac} (reprova a partir de ${p.ac + 1})`
+  if (p.nao_conformes === p.ac && p.ac > 0) return `${em} ≤ Ac ${p.ac} (um a mais reprovaria)`
+  return `${em} ≤ Ac ${p.ac}`
 }
 
 // A pior faixa entre os planos (elementos) de uma folha.
 export function faixaFolha(planos: ResultadoPlano[]): Faixa | null {
   const faixas = planos.map(faixaPlano)
   return faixas.includes('acima') ? 'acima' : faixas.includes('no_limite') ? 'no_limite' : null
-}
-
-export function SeloFaixa({ faixa }: { faixa: Faixa | null }) {
-  if (!faixa) return null
-  return <Selo tom={FAIXA[faixa].tom}>{FAIXA[faixa].rotulo}</Selo>
 }
 
 export function SeloResultado({ resultado }: { resultado: ResultadoCQ }) {
@@ -97,10 +115,12 @@ export function ElementoCQ({ p, compacto = false }: { p: ResultadoPlano; compact
         <span className={cn('font-medium', faixa && FAIXA[faixa].texto)}>
           {p.frase}
         </span>
+        <span className="text-texto-2">{contaPlano(p)}</span>
+        <span className="text-muted-foreground">{reguaPlano(p)}</span>
         <span className="text-muted-foreground">
           {c.observado == null
             ? 'nenhuma amostra avaliada ainda'
-            : `${pc(c.observado)} de não conformes nas ${num(p.avaliadas)} avaliadas · fração crítica ${c.fracao_critica == null ? 'não gravada no plano' : pc(c.fracao_critica)}${faixa === 'acima' ? ' · acima' : faixa === 'no_limite' ? ' · no limite' : c.situacao === 'dentro' ? ' · dentro' : ''}`}
+            : `${pc(c.observado)} de não conformes nas ${num(p.avaliadas)} avaliadas · fração crítica ${c.fracao_critica == null ? 'não gravada no plano' : pc(c.fracao_critica)}${c.situacao === 'acima' ? ' · acima' : c.situacao === 'dentro' ? ' · dentro' : ''}`}
         </span>
       </div>
     </div>

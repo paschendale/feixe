@@ -4,16 +4,16 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Bloco, Campo, Carregando, Conteudo, Espera, Nota, RotuloEstavel, Selo, TituloBloco, Vazio } from '@/components/ds'
-import type { DecisaoCQ, GrupoEsperando, ResultadoAvanco } from '@/lib/api'
+import type { DecisaoCQ, GrupoEsperando, ResultadoAvanco, ResultadoPlano } from '@/lib/api'
 import { textoAndamento, useAndamento } from '@/lib/andamento'
 import { useAvisar } from '@/lib/avisos'
-import { contarLotes, diaMes, num, plural, soFolhas } from '@/lib/formato'
+import { contarLotes, diaMes, lista, num, plural, soFolhas } from '@/lib/formato'
 import { href } from '@/lib/rotas'
 import { enviar } from '@/lib/useApi'
 import { cn } from '@/lib/utils'
 import { Distribuir } from '../folhas/Distribuir'
 import { comCargas, resumoPreparo } from '../folhas/preparo'
-import { DecidirCQ, ElementoCQ, FAIXA, faixaFolha, RESULTADO, SeloFaixa, SeloResultado } from './ResultadoCQ'
+import { contaPlano, DecidirCQ, ElementoCQ, FAIXA, faixaFolha, faixaPlano, RESULTADO, SeloResultado } from './ResultadoCQ'
 
 const VISIVEIS = 12
 
@@ -32,6 +32,50 @@ function resumirRecusas(erros: { id_lote: number; erro: string }[], nome: (id: n
   return [...porMotivo]
     .map(([motivo, ids]) => `${contarLotes(ids.map((id) => ({ tipo: tipo(id) })))} não ${ids.length === 1 ? 'abriu' : 'abriram'}: ${motivo} (${ids.slice(0, 4).map(nome).join(', ')}${ids.length > 4 ? ', …' : ''})`)
     .join(' · ')
+}
+
+// Um elemento na linha da folha (D-193): não conformes contra o Ac do plano, vermelho quando passou do aceito, âmbar
+// no limite; o nome e a conta inteira no title.
+function ChipElemento({ p }: { p: ResultadoPlano }) {
+  const faixa = faixaPlano(p)
+  const nome = p.elemento ?? p.atividade
+  return (
+    <span title={`${p.frase}\n${contaPlano(p)}`} className={cn('flex min-w-0 flex-col rounded-md px-2 py-1 text-nota', faixa ? `${FAIXA[faixa].fundo} ${FAIXA[faixa].texto}` : 'bg-preenchimento-2')}>
+      <span className={cn('truncate text-legenda', !faixa && 'text-muted-foreground')}>{nome}</span>
+      <span className="tab truncate">
+        <b>{num(p.nao_conformes)}</b> de {num(p.faltam ? p.avaliadas : p.amostras)} · até {p.ac ?? '—'}
+      </span>
+    </span>
+  )
+}
+
+// O veredito da folha em palavras: onde passou do aceito (e quanto), onde está no limite, ou que está dentro.
+function veredito(planos: ResultadoPlano[]) {
+  const nome = (p: ResultadoPlano) => p.elemento ?? p.atividade
+  const acima = planos.filter((p) => faixaPlano(p) === 'acima').sort((a, b) => excesso(b) - excesso(a))
+  if (acima.length) return `Passou do aceito em ${lista(acima.map((p) => `${nome(p)} (${num(p.nao_conformes)})`))}`
+  const limite = planos.filter((p) => faixaPlano(p) === 'no_limite')
+  if (limite.length) return `No limite em ${lista(limite.map(nome))}`
+  if (planos.some((p) => p.ac == null && p.nao_conformes > 0)) return 'Sem Ac no plano: confira os não conformes'
+  return planos.some((p) => p.nao_conformes > 0) ? 'Dentro do aceito' : 'Sem não conformes'
+}
+
+const excesso = (p: ResultadoPlano) => (p.ac == null ? 0 : p.nao_conformes - p.ac)
+
+// Reprovadas: as que mais passaram do aceito primeiro; aprovadas: as no limite primeiro. Empate: a ordem de antes.
+function ordenar(folhas: GrupoEsperando['folhas']) {
+  const peso = (f: GrupoEsperando['folhas'][number]) => {
+    const ps = f.cq?.planos ?? []
+    const mais = Math.max(0, ...ps.map(excesso))
+    return mais > 0 ? 1000 + mais : ps.some((p) => faixaPlano(p) === 'no_limite') ? 1 : 0
+  }
+  return folhas.map((f, i) => ({ f, i, w: peso(f) })).sort((a, b) => b.w - a.w || a.i - b.i).map((x) => x.f)
+}
+
+// O LQA dos planos do grupo, quando é um só: " (LQA 4%)".
+function lqas(g: GrupoEsperando) {
+  const vs = [...new Set(g.folhas.flatMap((f) => f.cq?.planos ?? []).map((p) => p.lqa).filter((x): x is number => x != null))]
+  return vs.length === 1 ? ` (LQA ${vs[0].toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%)` : ''
 }
 
 // Folhas com o CQ avaliado (D4), agrupadas pelo resultado: por folha, a frase por elemento e, no detalhe, o nível de
@@ -66,16 +110,16 @@ function GrupoCQ({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar:
       />
       <p className="text-nota text-texto-2">
         {reprovadas
-          ? 'Os não conformes passaram do aceito em pelo menos um elemento. O caminho sugerido é uma nova revisão por outra pessoa; aprovar mesmo assim pede a sua confirmação.'
+          ? `Em cada ${soFolhas(g.folhas) ? 'folha' : 'lote'}, pelo menos um elemento passou do aceito: mais não conformes do que o Ac do plano${lqas(g)}. Os que mais passaram vêm primeiro. O caminho sugerido é uma nova revisão por outra pessoa; aprovar mesmo assim pede a sua confirmação.`
           : r === 'aprovado'
-            ? `Todos os elementos ficaram dentro do aceito. O caminho sugerido é aprovar${g.proxima ? ` e abrir ${g.proxima}` : ''}.`
+            ? `Nenhum elemento passou do aceito (Ac do plano${lqas(g)}). Os que estão no limite, onde um não conforme a mais reprovaria, vêm primeiro. O caminho sugerido é aprovar${g.proxima ? ` e abrir ${g.proxima}` : ''}.`
             : 'Os planos não têm Ac (convertidos do DF): o Feixe não tem a régua. Confira os não conformes e decida.'}
       </p>
       <ul className="flex flex-col">
-        {g.folhas.map((f) => {
+        {ordenar(g.folhas).map((f) => {
           const faixa = f.cq ? faixaFolha(f.cq.planos) : null
           return (
-          <li key={f.id_lote} className={cn('border-t border-linha py-2 first:border-0', faixa && `-mx-2 rounded-md border-transparent px-2 ${FAIXA[faixa].fundo}`)}>
+          <li key={f.id_lote} className="border-t border-linha py-2 first:border-0">
             <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-3">
               <label className={cn('tab inline-flex w-[104px] cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1', marcadas.has(f.id_lote) ? 'bg-primary-suave text-primary' : 'bg-preenchimento-2 hover:bg-preenchimento')}>
                 <input
@@ -92,12 +136,12 @@ function GrupoCQ({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar:
                 />
                 {f.folha_revisao}
               </label>
-              <span className={cn('truncate text-nota', faixa ? FAIXA[faixa].texto : 'text-texto-2')} title={f.cq?.frase}>
-                {f.cq?.frase}
+              <span className="grid min-w-0 grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-1.5" title={f.cq?.frase}>
+                {f.cq?.planos.map((p) => (
+                  <ChipElemento key={p.id} p={p} />
+                ))}
               </span>
-              <span className="min-w-0">
-                <SeloFaixa faixa={faixa} />
-              </span>
+              <span className={cn('w-[230px] text-nota font-medium', faixa ? FAIXA[faixa].texto : 'text-texto-2')}>{f.cq ? veredito(f.cq.planos) : null}</span>
               <button className="px-1 text-nota font-medium text-primary hover:underline" aria-expanded={detalhe === f.id_lote} onClick={() => setDetalhe(detalhe === f.id_lote ? null : f.id_lote)}>
                 <RotuloEstavel ocupado={detalhe === f.id_lote} rotulo="Ver detalhe" rotuloOcupado="Fechar detalhe" />
               </button>

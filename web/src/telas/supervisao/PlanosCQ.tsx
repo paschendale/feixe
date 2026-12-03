@@ -4,12 +4,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Barra, Campo, Colunas, COR, LinkSeta, Nota, RotuloEstavel, Tabela } from '@/components/ds'
-import type { PlanoCQ, PlanosCQ as Planos, PreviaCQ } from '@/lib/api'
+import type { PlanoCQ, PlanosCQ as Planos, PreviaCQ, ReguaCQ } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
 import { lista, num, plural } from '@/lib/formato'
 import { enviar, useApi } from '@/lib/useApi'
 import { cn } from '@/lib/utils'
-import { ElementoCQ, SeloResultado } from './ResultadoCQ'
+import { ElementoCQ, RESULTADO, SeloResultado } from './ResultadoCQ'
 
 // Parâmetros dos Quadros 5 e 6 do manual (core/cq/amostragem.py): níveis gerais de inspeção e colunas de LQA.
 export const NIVEIS = ['I', 'II', 'III']
@@ -190,6 +190,41 @@ function Parametros({
   )
 }
 
+// Régua nova do CQ (D-193): o fluxo mudou o LQA ou a fração crítica da etapa depois que os planos desta passagem foram
+// criados. Aplicar recalcula só o Ac (a letra, o n, as amostras e as avaliações ficam) e grava no histórico.
+function ReguaNova({ idLoteEtapa, regua, folha }: { idLoteEtapa: number; regua: NonNullable<Planos['regua_nova']>; folha: boolean }) {
+  const avisar = useAvisar()
+  const [ocupado, setOcupado] = useState(false)
+  const muda = regua.resultado_antes !== regua.resultado_depois
+  const fc = regua.fracao_critica == null ? 'a fração crítica de cada elemento' : `fração crítica de ${pct(regua.fracao_critica)}`
+  async function aplicar() {
+    setOcupado(true)
+    try {
+      await enviar<ReguaCQ>('/api/cq_regua', { lotes_etapas: [idLoteEtapa], previa: false })
+      avisar(`Régua do fluxo aplicada aos planos ${folha ? 'desta folha' : 'deste lote'}. Fica no histórico.`)
+    } catch (e) {
+      avisar((e as Error).message, 'erro')
+    } finally {
+      setOcupado(false)
+    }
+  }
+  return (
+    <Nota
+      tom="alerta"
+      titulo="O fluxo mudou a régua depois que estes planos foram criados"
+      acao={
+        <Button size="sm" disabled={ocupado} onClick={aplicar}>
+          <RotuloEstavel ocupado={ocupado} rotulo={`Aplicar ${pct(regua.lqa)}`} rotuloOcupado="Aplicando…" />
+        </Button>
+      }
+    >
+      A etapa de CQ do fluxo agora usa LQA de {pct(regua.lqa)} e {fc}. Com a régua nova, {regua.frase}
+      {muda ? `, e ${folha ? 'a folha' : 'o lote'} fica ${RESULTADO[regua.resultado_depois].rotulo.toLowerCase()}` : ''}. As amostras e as avaliações não mudam: só o Ac.
+      {regua.aviso && <span className="mt-1 block text-alerta">{regua.aviso}</span>}
+    </Nota>
+  )
+}
+
 // Gaveta da folha, etapa de CQ (D2): os planos de amostragem da passagem e o próximo passo. Os planos saem sozinhos
 // quando a etapa abre com nível e LQA padrão (D-136); sem padrão, aqui se criam. Depois: distribuir as amostras.
 export function PlanosCQ({ idLoteEtapa, folha, distribuir }: { idLoteEtapa: number; folha: boolean; distribuir: () => void }) {
@@ -207,6 +242,7 @@ export function PlanosCQ({ idLoteEtapa, folha, distribuir }: { idLoteEtapa: numb
 
   return (
     <div className="flex flex-col gap-2.5">
+      {aberta && dados.regua_nova && <ReguaNova idLoteEtapa={idLoteEtapa} regua={dados.regua_nova} folha={folha} />}
       <span className="text-nota font-semibold">Planos de amostragem</span>
       {dados.planos.length > 0 && (
         <Tabela solta densa fixa>
@@ -263,7 +299,7 @@ export function PlanosCQ({ idLoteEtapa, folha, distribuir }: { idLoteEtapa: numb
                 : `todas as ${plural(dados.resultado.amostras, 'amostra avaliada', 'amostras avaliadas')}`}
             </span>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-3">
             {dados.planos.map((p) => (
               <ElementoCQ key={p.id} p={p} compacto />
             ))}

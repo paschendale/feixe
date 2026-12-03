@@ -30,6 +30,7 @@ const ACAO: Record<string, string> = {
   gcq_devolvida: 'Devolvida pela GCQ:',
   cq_aprovada: 'Decidiu o CQ:',
   cq_reprovada: 'Decidiu o CQ:',
+  cq_regua: 'Trocou a régua do CQ:',
   importar: 'Convertida:',
 }
 
