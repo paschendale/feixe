@@ -50,7 +50,7 @@ Requisitos: QGIS 3.22 ou mais novo (Windows ou macOS) e usuário e senha do banc
 
 O Feixe avisa quando há versão nova e se atualiza pelo botão **Atualizar o Feixe**, na barra ou no painel. Quando uma versão traz correção indispensável, a anterior fica bloqueada até atualizar, sem perder o que ainda não foi enviado.
 
-O passo a passo completo, com a senha mestra do QGIS, a instalação pelo arquivo zip e a atualização, está no [manual](https://paschendale.github.io/feixe/instalar.html).
+O passo a passo completo, com a senha mestra do QGIS, a instalação pelo arquivo zip e a atualização, está no [manual](https://paschendale.github.io/feixe/instalar.html). A versão de testes (homologação) tem um guia passo a passo próprio, para quem executa: [Instalar a versão de testes](https://paschendale.github.io/feixe/homologacao.html).
 
 ## Segurança e privacidade
 
