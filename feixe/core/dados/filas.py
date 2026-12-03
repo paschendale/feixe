@@ -177,7 +177,7 @@ def _perfis_da_fase(fase: Optional[str]) -> tuple:
     return papeis.perfis_que_cobrem("V" if fase == "cq" else "O")
 
 
-def sugestao(ex: Executor, uf: str, id_lotes: List[int]) -> Dict:
+def sugestao(ex: Executor, uf: str, id_lotes: List[int], lote_etapas: Optional[List[int]] = None) -> Dict:
     """Para cada folha, a passagem aberta com cargas a atribuir e a pessoa sugerida: entre as de perfil da fase no
     projeto (pela hierarquia, O, V ou S na produção e V ou S no CQ; sem ninguém com esse perfil, toda a equipe), quem
     tem menos nas mãos (sem carga primeiro, depois a fila mais curta), uma folha por pessoa neste lote antes de repetir
@@ -202,6 +202,10 @@ def sugestao(ex: Executor, uf: str, id_lotes: List[int]) -> Dict:
         "WHERE l.id = ANY(%s) AND l.uf = %s ORDER BY t.nome, folha_revisao",
         (list(id_lotes), uf),
     )
+    # Logo depois de abrir etapas (Esperando você), só as que acabaram de abrir: um lote com outra passagem aberta (um
+    # CQ antigo, vindo da conversão do DF) não entra junto com amostras que não são desta decisão.
+    if lote_etapas is not None:
+        folhas = [f for f in folhas if f["id_lote_etapa"] in set(lote_etapas)]
     filas = {
         r["responsavel"]: r["n"]
         for r in ex.todos(

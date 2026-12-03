@@ -222,6 +222,11 @@ def test_nova_revisao_abre_a_revisao_seguinte_com_cargas(amb, expor):
 
     (s,) = dfi.sugestao(ex, "DF", [cen.lote])["folhas"]
     assert "t_apm_a" in s["anteriores"]
+    # Logo depois da decisão, o Distribuir pede só a passagem que abriu: outra passagem aberta do lote fica de fora.
+    assert [f["id_lote_etapa"] for f in dfi.sugestao(ex, "DF", [cen.lote], [d["id_lote_etapa_nova"]])["folhas"]] == [
+        d["id_lote_etapa_nova"]
+    ]
+    assert dfi.sugestao(ex, "DF", [cen.lote], [-1])["folhas"] == []
     if s.get("sugerida"):
         assert s["sugerida"] != "t_apm_a"
 
