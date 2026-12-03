@@ -150,7 +150,8 @@ def test_camadas_barra_e_painel_da_correcao(ws, corr):
         prox = lq.proxima_ocorrencia(ex)
         prox_carga = lc.proxima(ex, None, fora)
     (corr_plano,) = [p for p in plano if p["tipo"] == "correcao"]
-    assert corr_plano == {"tipo": "correcao", "rotulo": "Correção · Hidrografia", "atividades": [300], "cargas": False}
+    assert corr_plano == {"tipo": "correcao", "chave": "a-300", "rotulo": "Correção · Hidrografia", "atividades": [300],
+                          "cargas": False}  # fmt: skip
     assert {r["uuid"] for r in pendentes} == {corr["r1"], corr["r2"]}
     assert [r["uuid"] for r in tratadas] == [corr["r1_tratada"]]
     assert estado["correcao"] == 3 and estado["correcao_pendentes"] == 2

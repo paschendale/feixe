@@ -1,11 +1,12 @@
-"""Barra do Feixe dentro do QGIS: guia o usuário na ordem do trabalho, só com ícones.
+"""Barra do Feixe dentro do QGIS: guia o usuário na ordem do trabalho, com ícones e um só texto, a atividade ativa.
 
 Da esquerda para a direita: 1. conectar (o ponto diz o estado da conexão; a dica diz conta e modo), 2. carregar
 camadas (o clique carrega; a seta troca o modo de trabalho: Executar, Avaliar ou Supervisionar), 3. abrir o Feixe no
-navegador (o ícone tem a seta de link externo), 4. próxima carga, 5. pular carga, 6. concluir carga. Depois, só para
-quem tem amostras de CQ (D3c): próxima amostra, conforme, não conforme e registrar ocorrência; só com ocorrência
-esperando a ciência, Ciente; e, só para quem está com uma folha na correção de inspeção (D5), próxima ocorrência e
-tratada. Tudo o mais vive no painel web; a barra é Qt puro e deve continuar pequena.
+navegador (o ícone tem a seta de link externo), 4. a atividade ativa (o único botão com texto: o nome da atividade, o
+lote e o andamento; o clique abre a lista para trocar, D-195), 5. próxima carga, 6. pular carga, 7. concluir carga.
+Depois, só para quem tem amostras de CQ (D3c): próxima amostra, conforme, não conforme e registrar ocorrência; só
+com ocorrência esperando a ciência, Ciente; e, só para quem está com uma folha na correção de inspeção (D5), próxima
+ocorrência e tratada. Tudo o mais vive no painel web; a barra é Qt puro e deve continuar pequena.
 
 Toda ação tem nome próprio (objectName) e é registrada no QGIS pelo plugin, com atalho padrão que a pessoa troca em
 Configurações > Atalhos de teclado. A dica de cada botão mostra o atalho em uso.
@@ -109,6 +110,9 @@ class BarraFeixe(QToolBar):
     proxima_ocorrencia = pyqtSignal()
     tratada = pyqtSignal()
     atualizar = pyqtSignal()
+    atividade = pyqtSignal(str)  # a chave do subgrupo escolhido no seletor (D-195)
+    listar_atividades = pyqtSignal()  # o seletor vai abrir: o plugin preenche (`preencher_atividades`)
+    trocar_atividade = pyqtSignal()  # o atalho e o menu Complementos: o plugin garante o modo e abre o seletor
 
     # Atalhos padrão (livres no QGIS 3.40: o QGIS não usa Alt+Shift). Configuráveis no QGIS.
     ATALHOS: Dict[str, str] = {
@@ -119,6 +123,7 @@ class BarraFeixe(QToolBar):
         "modo_cq": "Alt+Shift+Q",
         "modo_supervisao": "Alt+Shift+S",
         "abrir": "Alt+Shift+F",
+        "atividade": "Alt+Shift+A",
         "proxima": "Alt+Shift+N",
         "pular": "Alt+Shift+P",
         "concluir": "Alt+Shift+C",
@@ -188,7 +193,28 @@ class BarraFeixe(QToolBar):
         self.acao_atualizar.setVisible(False)
         self.separador_execucao = self.addSeparator()
 
-        # 4 e 5. Ações de alta frequência (B2). As de CQ entram na fase D, antes da âncora.
+        # 4. A atividade ativa (D-195): texto, para quem está trabalhando ver sem passar o mouse o que está fazendo.
+        # "Próxima carga" só anda nela. O clique abre a lista das atividades com o que falta em cada uma.
+        self.acao_atividade = self._acao(
+            "atividade", "atividade", "Trocar de atividade",
+            "Mostra as suas atividades com o que falta em cada uma. Próxima carga, Pular e Concluir andam só na "
+            "atividade escolhida, e ela é a única ligada em Feixe › Execução. Ligar outro subgrupo na árvore de "
+            "camadas também troca.", self.trocar_atividade,
+        )  # fmt: skip
+        self.menu_atividade = QMenu(self)
+        self.menu_atividade.setToolTipsVisible(True)
+        self.menu_atividade.aboutToShow.connect(self.listar_atividades)
+        self.bt_atividade = QToolButton(self)
+        self.bt_atividade.setObjectName("FeixeAtividade")
+        self.bt_atividade.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.bt_atividade.setPopupMode(QToolButton.InstantPopup)
+        self.bt_atividade.setMenu(self.menu_atividade)
+        self.bt_atividade.setStyleSheet("QToolButton#FeixeAtividade { font-weight: bold; padding: 0 6px; }")
+        self.acao_bt_atividade = self.addWidget(self.bt_atividade)
+        self._texto_atividade = ""
+        self.mostrar_atividade(None)
+
+        # 5 a 7. Ações de alta frequência (B2). As de CQ entram na fase D, antes da âncora.
         self.acao_proxima = self._acao(
             "proxima", "proxima", "Próxima carga",
             "Vai para a sua carga pendente mais próxima da atual: ela vira a carga atual (contorno magenta em Minhas "
@@ -292,8 +318,8 @@ class BarraFeixe(QToolBar):
     def todas_acoes(self) -> List[QAction]:
         """Para o plugin registrar no QGIS (atalhos configuráveis) e no menu Complementos > Feixe."""
         return [self.acao_conta, self.acao_verificar, self.acao_camadas, *self.acoes_modo.values(),
-                self.acao_painel, self.acao_atualizar, self.acao_proxima, self.acao_pular, self.acao_concluir,
-                *self.acoes_cq.values()]  # fmt: skip
+                self.acao_painel, self.acao_atualizar, self.acao_atividade, self.acao_proxima, self.acao_pular,
+                self.acao_concluir, *self.acoes_cq.values()]  # fmt: skip
 
     def mostrar_atualizacao(self, estado: Optional[str], versao: Optional[str] = None) -> None:
         """Versão nova: mostra Atualizar. Versão obrigatória: desliga todos os botões, menos Atualizar e o painel (que
@@ -319,9 +345,42 @@ class BarraFeixe(QToolBar):
         execucao = {"proxima": self.acao_proxima, "pular": self.acao_pular, "concluir": self.acao_concluir}
         for chave, a in execucao.items():
             a.setVisible(vis[chave])
+        self.acao_bt_atividade.setVisible(vis["proxima"] and bool(self._texto_atividade))
         self.separador_execucao.setVisible(any(vis.values()))
         self.separador_cq.setVisible(any(vis[c] for c in self.acoes_cq) and any(vis[c] for c in execucao))
         return vis
+
+    def mostrar_atividade(self, rotulo: Optional[str], texto: str = "") -> None:
+        """O botão da atividade ativa (`regras.texto_atividade`); sem atividade, some. A visibilidade acompanha o modo
+        Executar (`mostrar_cq`)."""
+        self._texto_atividade = texto if rotulo else ""
+        self.bt_atividade.setText(self._texto_atividade)
+        dica = ""
+        if rotulo:
+            texto_dica = "Próxima carga, Pular e Concluir andam só nesta atividade. Clique para ver as outras e trocar."
+            dica = _dica(f"Atividade: {rotulo}", texto_dica, self.acao_atividade.shortcut().toString())
+        self.bt_atividade.setToolTip(dica)
+        if not rotulo:
+            self.acao_bt_atividade.setVisible(False)
+
+    def preencher_atividades(self, itens: List[Dict]) -> None:
+        """O seletor: uma linha por subgrupo da Execução ({chave, texto, ativa}), a ativa marcada."""
+        self.menu_atividade.clear()
+        grupo = QActionGroup(self.menu_atividade)
+        grupo.setExclusive(True)
+        for it in itens:
+            a = self.menu_atividade.addAction(it["texto"])
+            a.setCheckable(True)
+            a.setChecked(bool(it.get("ativa")))
+            grupo.addAction(a)
+            a.triggered.connect(lambda _=False, c=it["chave"]: self.atividade.emit(c))
+        if not itens:
+            self.menu_atividade.addAction("Nenhuma atividade com cargas abertas").setEnabled(False)
+
+    def abrir_seletor(self) -> None:
+        """O atalho de Trocar de atividade: abre a lista embaixo do botão."""
+        if self.acao_bt_atividade.isVisible():
+            self.bt_atividade.showMenu()
 
     def mostrar_modo(self, chave: Optional[str]) -> None:
         """Marca no menu o modo ligado (None: grupo Feixe ausente)."""

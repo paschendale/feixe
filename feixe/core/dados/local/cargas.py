@@ -24,7 +24,7 @@ FOLHA_NA_CORRECAO = (
 _CAMPOS = (
     "c.id, c.uuid, c.id_lote_etapa, le.id_lote, "
     f"{rotulo()} AS folha_revisao, t.nome AS tema, fe.nome AS etapa, "
-    "at.nome AS atividade, c.geocodigo, c.concluido, c.concluido_em, le.situacao AS situacao_etapa, "
+    "c.id_atividade, at.nome AS atividade, c.geocodigo, c.concluido, c.concluido_em, le.situacao AS situacao_etapa, "
     "c.xmin, c.ymin, c.xmax, c.ymax"
 )
 # Referências com LEFT JOIN: offline, uma referência que ainda não veio no pull não pode sumir com a carga.
@@ -154,11 +154,13 @@ def proxima(
     referencia: Optional[int] = None,
     excluir: Optional[List[int]] = None,
     id_lote: Optional[int] = None,
+    atividades: Optional[List[int]] = None,
 ) -> Optional[Dict]:
     """Minha próxima carga pendente, com a ordenação da B2: primeiro as da mesma passagem da
     referência (a carga atual ou, sem ela, a última que concluí), depois a menor distância entre centroides (em graus,
     como o ST_Distance em 4674), depois folha e id. Só passagens abertas; `excluir` deixa de fora as puladas (D-102);
-    `id_lote` restringe a uma folha. Nenhuma pendente: None."""
+    `id_lote` restringe a uma folha; `atividades`, à atividade ativa (D-195: nunca pula para outra). Nenhuma
+    pendente: None."""
     if referencia is not None:
         r = ex.um("SELECT id_lote_etapa, cx, cy FROM carga_trabalho WHERE id = ?", (referencia,))
     else:
@@ -179,6 +181,9 @@ def proxima(
     if id_lote is not None:
         sql += " AND le.id_lote = ?"
         params.append(id_lote)
+    if atividades is not None:
+        sql += f" AND c.id_atividade IN ({', '.join('?' * len(atividades)) or 'NULL'})"
+        params.extend(int(i) for i in atividades)
     candidatas = [c for c in ex.todos(sql, tuple(params)) if c["id"] not in fora]
     if not candidatas:
         return None

@@ -28,7 +28,7 @@ GRUPOS: List[Tuple[str, List[str]]] = [
     ("Conexão", ["conectar", "verificar"]),
     ("Camadas e modos", ["camadas", "modo_execucao", "modo_cq", "modo_supervisao"]),
     ("Painel", ["abrir"]),
-    ("Execução", ["proxima", "concluir", "pular"]),
+    ("Execução", ["atividade", "proxima", "concluir", "pular"]),
     ("Controle de qualidade", ["proxima_amostra", "conforme", "nao_conforme", "ocorrencia"]),
     ("Ciência e correção", ["ciente", "proxima_ocorrencia", "tratada"]),
 ]

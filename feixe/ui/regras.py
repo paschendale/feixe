@@ -3,7 +3,7 @@ o texto da barra de status e as mensagens depois de avaliar, registrar ocorrênc
 
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 # Ações da barra (e do menu Complementos > Feixe) que só aparecem para quem tem o que fazer com elas.
 ACOES_AVALIADOR = ("proxima_amostra", "conforme", "nao_conforme", "ocorrencia")
@@ -41,6 +41,54 @@ def texto_status(progresso: Optional[Dict], cq: bool = False) -> str:
     if cq:
         return f"Feixe · CQ {p['folha_revisao']} · {p['concluidas']}/{p['total']} amostras"
     return f"Feixe · {p['folha_revisao']} · {p['concluidas']}/{p['total']}"
+
+
+# --- atividade ativa (D-195) ------------------------------------------------------------------------------------------
+LIMITE_ATIVIDADE = 48  # caracteres do nome da atividade no botão da barra; o nome inteiro fica na dica
+
+
+def _curto(texto: str, limite: int = LIMITE_ATIVIDADE) -> str:
+    return texto if len(texto) <= limite else texto[: limite - 1].rstrip(" -·") + "…"
+
+
+def texto_pendentes(p: Optional[Dict]) -> str:
+    """O que falta: "37 cargas", "12 ocorrências", "3 cargas e 12 ocorrências" ou "nada pendente"."""
+    p = p or {}
+    partes = []
+    for chave, um, varios in (("cargas", "carga", "cargas"), ("ocorrencias", "ocorrência", "ocorrências")):
+        n = p.get(chave) or 0
+        if n:
+            partes.append(f"{n} {um if n == 1 else varios}")
+    return " e ".join(partes) or "nada pendente"
+
+
+def texto_atividade(rotulo: Optional[str], progresso: Optional[Dict] = None, pendentes: Optional[Dict] = None) -> str:
+    """O botão da atividade ativa na barra: "Aquisição BC100 - Hidrografia · 2534-3 · 12/40" com a carga atual nela;
+    sem carga atual, o que falta ("· 37 cargas"). Sem atividade: vazio (o botão some)."""
+    if not rotulo:
+        return ""
+    nome = _curto(rotulo)
+    if progresso:
+        if "tratadas" in progresso:
+            return f"{nome} · {progresso['folha_revisao']} · {progresso['tratadas']}/{progresso['total']} tratadas"
+        return f"{nome} · {progresso['folha_revisao']} · {progresso['concluidas']}/{progresso['total']}"
+    return f"{nome} · {texto_pendentes(pendentes)}"
+
+
+def item_atividade(rotulo: str, pendentes: Optional[Dict]) -> str:
+    """Uma linha do seletor: "Revisão pontual BC100 - Hidrografia — 12 cargas"."""
+    return f"{rotulo} — {texto_pendentes(pendentes)}"
+
+
+def mensagem_fim_da_atividade(rotulo: str, outras: List[Dict]) -> str:
+    """Próxima carga sem pendente na atividade ativa: diz que acabou ali e onde ainda há trabalho, sem trocar
+    sozinho (quem escolhe a atividade é a pessoa, pelo que o supervisor combinou)."""
+    texto = f"Acabaram as suas cargas em {rotulo}."
+    com_trabalho = [o for o in outras if (o.get("pendentes") or {}).get("total")]
+    if not com_trabalho:
+        return texto
+    lista = "; ".join(f"{o['rotulo']} ({texto_pendentes(o['pendentes'])})" for o in com_trabalho)
+    return f"{texto} Você ainda tem trabalho em: {lista}. Troque de atividade na barra do Feixe."
 
 
 STATUS = {1: "conforme", 0: "não conforme"}

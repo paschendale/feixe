@@ -25,9 +25,10 @@ def _em(ids: List[int]) -> str:
 
 
 def execucao(ex) -> List[Dict]:
-    """Subgrupos da execução. Os de CQ trazem `elementos` (uma camada de amostras e uma de ocorrências por atividade,
-    pelo elemento de qualidade); os de produção, `expor_ocorrencias` (tenho carga numa passagem aberta planejada com
-    "incluir correções a serem feitas": a camada Correções a fazer)."""
+    """Subgrupos da execução, cada um com `pendentes` (cargas e ocorrências por tratar, D-195). Os de CQ trazem
+    `elementos` (uma camada de amostras e uma de ocorrências por atividade, pelo elemento de qualidade); os de
+    produção, `expor_ocorrencias` (tenho carga numa passagem aberta planejada com "incluir correções a serem feitas":
+    a camada Correções a fazer)."""
     grupos = _agrupar(
         ex.todos(
             "SELECT DISTINCT t.id AS id_tema, t.nome AS tema, fe.fase, f.ordem AS ordem_fase, a.id AS id_atividade, "
@@ -74,38 +75,114 @@ def execucao(ex) -> List[Dict]:
             )
         else:
             g["expor_ocorrencias"] = any(i in expostas for i in g["atividades"])
+    falta = pendentes_por_atividade(ex)
+    for g in grupos:
+        g["pendentes"] = somar_pendentes(falta, g["atividades"])
     return grupos
+
+
+def somar_pendentes(falta: Dict[int, Dict[str, int]], atividades: List[int]) -> Dict[str, int]:
+    """O que falta num subgrupo (a soma das atividades dele), de `pendentes_por_atividade`."""
+    cargas = sum((falta.get(i) or {}).get("cargas", 0) for i in atividades)
+    ocorrencias = sum((falta.get(i) or {}).get("ocorrencias", 0) for i in atividades)
+    return {"cargas": cargas, "ocorrencias": ocorrencias, "total": cargas + ocorrencias}
 
 
 def plano_execucao(grupos: List[Dict]) -> List[Dict]:
     """O que a Execução monta, subgrupo por subgrupo, na ordem dos grupos.
 
-    - Produção: Minhas cargas e Minhas folhas (e Correções a fazer, com `expor_ocorrencias`). Com um grupo só, sem
-      subgrupo intermediário e sem filtro de atividade (`rotulo` e `atividades` None), como no D-102.
+    - Produção: Minhas cargas e Minhas folhas (e Correções a fazer, com `expor_ocorrencias`), sempre num subgrupo com o
+      nome da atividade, mesmo com uma atividade só: quem trabalha vê na árvore o que está fazendo (D-195; antes, no
+      D-102, uma atividade só ficava sem subgrupo).
     - CQ (D3c): sempre num subgrupo "CQ · tema", com Ocorrências e Amostras por elemento (uma atividade por medida) e
       Minhas folhas; só o primeiro elemento vem ligado.
     - Correção de inspeção (D5): sempre num subgrupo "Correção · tema", com Ocorrências pendentes (ligada),
       Ocorrências tratadas (desligada), Minhas cargas só se há cargas pela grade além da carga da folha (`cargas`), e
       Minhas folhas.
-    - Ninguém com carga aberta: Minhas cargas e Minhas folhas vazias, para a barra ter onde mostrar a próxima.
+    - Ninguém com carga aberta: Minhas cargas e Minhas folhas vazias, sem subgrupo, para a barra ter onde mostrar a
+      próxima.
+
+    `chave` identifica o subgrupo entre uma montagem e outra (a atividade ativa, D-195).
     """
     if not grupos:
-        return [{"tipo": "producao", "rotulo": None, "atividades": None, "correcoes": False}]
-    varios = len(grupos) > 1
+        return [{"tipo": "producao", "chave": None, "rotulo": None, "atividades": None, "correcoes": False}]
     plano = []
     for g in grupos:
+        base = {"chave": g["chave"], "rotulo": g["rotulo"], "atividades": g["atividades"]}
         if g.get("fase") == "correcao_inspecao":
-            plano.append({"tipo": "correcao", "rotulo": f"Correção · {g['tema']}", "atividades": g["atividades"],
-                          "cargas": bool(g.get("cargas"))})  # fmt: skip
+            plano.append(dict(base, tipo="correcao", rotulo=f"Correção · {g['tema']}", cargas=bool(g.get("cargas"))))
         elif g.get("fase") == "cq":
             elementos = [dict(e, visivel=i == 0) for i, e in enumerate(g.get("elementos") or [])]
-            plano.append({"tipo": "cq", "rotulo": g["rotulo"], "atividades": g["atividades"], "elementos": elementos})
+            plano.append(dict(base, tipo="cq", elementos=elementos))
         else:
-            plano.append(
-                {"tipo": "producao", "rotulo": g["rotulo"] if varios else None,
-                 "atividades": g["atividades"] if varios else None, "correcoes": bool(g.get("expor_ocorrencias"))}
-            )  # fmt: skip
+            plano.append(dict(base, tipo="producao", correcoes=bool(g.get("expor_ocorrencias"))))
     return plano
+
+
+# --- atividade ativa (D-195) ------------------------------------------------------------------------------------------
+# Na Execução, um subgrupo ligado por vez: a atividade ativa. "Próxima carga" só anda nela, e a barra diz qual é.
+
+
+def escolher_ativa(chaves: List[str], preferidas: List[Optional[str]], pendentes: Dict[str, int]) -> Optional[str]:
+    """A atividade ativa ao montar: a primeira das `preferidas` que ainda existe (a que estava ativa, a da carga
+    atual); senão a primeira com pendência, na ordem dos subgrupos; senão a primeira. Nenhum subgrupo: None."""
+    for p in preferidas:
+        if p in chaves:
+            return p
+    for c in chaves:
+        if pendentes.get(c):
+            return c
+    return chaves[0] if chaves else None
+
+
+def pendentes_por_atividade(ex) -> Dict[int, Dict[str, int]]:
+    """id_atividade -> o que falta nela: `cargas` (de produção, sem as de CQ e sem a carga da folha na correção, que
+    andam por outras ações) e `ocorrencias` (por tratar, nas minhas folhas na correção de inspeção). Só passagens
+    abertas. O seletor de atividade da barra mostra isso ao lado do nome."""
+    saida: Dict[int, Dict[str, int]] = {}
+    for r in ex.todos(
+        "SELECT c.id_atividade, count(*) AS n FROM carga_trabalho c JOIN lote_etapa le ON le.id = c.id_lote_etapa "
+        f"WHERE c.responsavel = ? AND NOT c.concluido AND c.id_cq_plano IS NULL AND le.situacao IN {SQL_ABERTAS} "
+        f"AND NOT {carga_da_folha()} GROUP BY c.id_atividade",
+        (ex.usuario,),
+    ):
+        saida.setdefault(r["id_atividade"], {"cargas": 0, "ocorrencias": 0})["cargas"] = int(r["n"])
+    for r in ex.todos(
+        "SELECT c.id_atividade, count(DISTINCT i.uuid) AS n FROM carga_trabalho c "
+        "JOIN lote_etapa le ON le.id = c.id_lote_etapa JOIN fluxo_etapa fe ON fe.id = le.id_fluxo_etapa "
+        "JOIN cq_inspecao i ON i.id_lote = le.id_lote AND NOT i.tratado "
+        f"WHERE c.responsavel = ? AND fe.fase = 'correcao_inspecao' AND le.situacao IN {SQL_ABERTAS} "
+        "GROUP BY c.id_atividade",
+        (ex.usuario,),
+    ):
+        saida.setdefault(r["id_atividade"], {"cargas": 0, "ocorrencias": 0})["ocorrencias"] = int(r["n"])
+    return saida
+
+
+def lotes_da_correcao(ex, atividades: List[int]) -> List[int]:
+    """As minhas folhas na correção de inspeção aberta pelas atividades do subgrupo: "Próxima ocorrência" fica nelas
+    quando a atividade ativa é uma correção (D-195)."""
+    return [
+        r["id_lote"]
+        for r in ex.todos(
+            "SELECT DISTINCT le.id_lote FROM carga_trabalho c JOIN lote_etapa le ON le.id = c.id_lote_etapa "
+            "JOIN fluxo_etapa fe ON fe.id = le.id_fluxo_etapa "
+            f"WHERE c.responsavel = ? AND fe.fase = 'correcao_inspecao' AND le.situacao IN {SQL_ABERTAS} "
+            f"AND c.id_atividade IN ({_em(atividades)})",
+            (ex.usuario,),
+        )
+    ]
+
+
+def atividade_da_correcao(ex, id_lote: int) -> Optional[int]:
+    """A atividade da minha carga na passagem de correção aberta da folha (para ativar o subgrupo dela)."""
+    r = ex.um(
+        "SELECT c.id_atividade FROM carga_trabalho c JOIN lote_etapa le ON le.id = c.id_lote_etapa "
+        "JOIN fluxo_etapa fe ON fe.id = le.id_fluxo_etapa WHERE c.responsavel = ? AND le.id_lote = ? "
+        f"AND fe.fase = 'correcao_inspecao' AND le.situacao IN {SQL_ABERTAS} ORDER BY c.id LIMIT 1",
+        (ex.usuario, id_lote),
+    )
+    return r["id_atividade"] if r else None
 
 
 # --- filtros das camadas do CQ (SQLite, `subsetString` do OGR) -------------------------------------------------------
