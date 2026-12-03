@@ -1165,7 +1165,8 @@ def main(argv=None) -> int:
             cfg = json.load(f)
     import psycopg2
 
-    ggc, ccar = psycopg2.connect(a.ggc), psycopg2.connect(a.ccar)
+    ccar = psycopg2.connect(a.ccar)
+    ggc = None if a.so_equipes else psycopg2.connect(a.ggc)
     try:
         if a.so_equipes:
             rel = Relatorio()
@@ -1178,7 +1179,8 @@ def main(argv=None) -> int:
         else:
             ccar.commit()
     finally:
-        ggc.close()
+        if ggc is not None:
+            ggc.close()
         ccar.close()
     texto = rel.texto() + ("\n(ensaio: nada foi gravado)\n" if a.ensaio else "")
     sys.stdout.write(texto)
