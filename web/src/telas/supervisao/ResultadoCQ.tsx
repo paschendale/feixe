@@ -129,18 +129,26 @@ export function DecidirCQ({
   const [expor, setExpor] = useState(false)
   const [ocupado, setOcupado] = useState(false)
   const aberto = lotes.length > 0 && decisao !== null
+  // A prévia depende do que foi escolhido, não da identidade do array: quem chama passa `[...marcadas]`, um array novo
+  // a cada render, e cada evento SSE (`lote`) re-renderiza a tela. Sem a chave, a prévia zerava e voltava ao banco em
+  // laço: o diálogo piscava e o botão de confirmar ficava desabilitado quase o tempo todo.
+  const chave = aberto ? `${decisao}:${[...lotes].sort((a, b) => a - b).join(',')}` : ''
 
   useEffect(() => {
-    if (!aberto) return
+    if (!chave) return
+    let valida = true
     setItens(null)
     setObs(observacao)
     setForcar(false)
     setExpor(false)
     enviar<{ itens: ItemDecisaoCQ[] }>('/api/lotes/cq_decisao', { lotes, decisao, previa: true })
-      .then((r) => setItens(r.itens))
-      .catch((e) => avisar((e as Error).message, 'erro'))
+      .then((r) => valida && setItens(r.itens))
+      .catch((e) => valida && avisar((e as Error).message, 'erro'))
+    return () => {
+      valida = false
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lotes, decisao])
+  }, [chave])
 
   const validos = (itens ?? []).filter((i) => !i.erro)
   const recusados = (itens ?? []).filter((i) => i.erro)
