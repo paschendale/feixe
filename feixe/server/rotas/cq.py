@@ -277,6 +277,28 @@ def registrar(r, ctx) -> None:
         with ctx.tx() as ex:
             return 200, dq.planos(ex, uf_de(ctx.eu()), inteiro(req.params["id"]))
 
+    @r.rota("POST", "/api/cq_regua", exige=("supervisor",))
+    def _regua(req):
+        # Régua nova do CQ (D-193): prévia por padrão. Com `lqa` no corpo, a régua dada (a do fluxo ainda não salvo);
+        # sem ele, o padrão atual da etapa de cada passagem.
+        previa = campo(req, "previa", _bool, padrao=True)
+        id_fe = campo(req, "id_fluxo_etapa", int, padrao=None)
+        ids = campo(req, "lotes_etapas", padrao=None)
+        if id_fe is None and not ids:
+            raise ErroApi(400, "informe a etapa do fluxo ou as passagens")
+        corpo = req.corpo if isinstance(req.corpo, dict) else {}
+        padrao = None
+        if "lqa" in corpo:
+            padrao = {"lqa": corpo.get("lqa"), "fracao_critica": corpo.get("fracao_critica")}
+        with ctx.tx() as ex:
+            res = dq.regua(
+                ex, uf_de(ctx.eu()), ids_le=[inteiro(i) for i in ids or []], id_fluxo_etapa=id_fe, padrao=padrao,
+                previa=previa,
+            )  # fmt: skip
+        if not previa and res["mudam"]:
+            ctx.publicar("lote", {"cq_regua": [i["id_lote_etapa"] for i in res["itens"] if i["muda"]]})
+        return 200, res
+
     @r.rota("POST", "/api/lote_etapas/{id}/cq_plano", exige=("supervisor",))
     def _plano(req):
         id_le = inteiro(req.params["id"])

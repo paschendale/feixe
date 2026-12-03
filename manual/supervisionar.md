@@ -9,7 +9,7 @@ O trabalho do supervisor acontece quase todo no painel, em **Supervisão**. O QG
 
 ## Preparar
 
-- **Fluxos.** Em Supervisão › Fluxos, monte o fluxo de cada tema: as etapas, em ordem, cada uma ligada a uma atividade do catálogo. Na etapa de controle de qualidade ficam o padrão do plano (nível de inspeção, limite de qualidade aceitável e fração crítica).
+- **Fluxos.** Em Supervisão › Fluxos, monte o fluxo de cada tema: as etapas, em ordem, cada uma ligada a uma atividade do catálogo. Na etapa de controle de qualidade ficam o padrão do plano (nível de inspeção, limite de qualidade aceitável e fração crítica). Trocar o limite de qualidade aceitável ou a fração crítica de uma etapa que já tem folhas em controle de qualidade mostra, antes de salvar, o que muda em cada uma (o número de aceitação e o resultado) e deixa escolher entre aplicar a régua nova a elas ou só aos próximos controles. As amostras e as avaliações ficam como estão: só o número de aceitação é recalculado. Se a régua nova não for aplicada na hora, a gaveta de cada folha avisa e oferece **Aplicar**. As folhas com o controle de qualidade já decidido não mudam.
 - **Catálogo.** Temas, atividades (com o tamanho da célula) e elementos de controle de qualidade são nacionais; o Catálogo mostra o que existe.
 
 ## Criar lotes
@@ -32,7 +32,7 @@ Um lote criado por engano pode ser excluído enquanto não tem trabalho feito (p
 **Esperando você** junta tudo o que espera uma decisão sua: lotes que terminaram uma etapa, controles de qualidade avaliados, amostras sem avaliador. Para cada grupo:
 
 - **Abrir a próxima etapa**: o lote anda no fluxo, com as cargas geradas, e já pode ser distribuído.
-- No controle de qualidade, o resultado por elemento ("Comissão: 3 não conformes, aceita até 2") e o nível de conformidade (percentual de não conformes contra a fração crítica). A folha acima da fração crítica em algum elemento aparece em vermelho, com o selo "Acima da fração crítica"; a que tem não conformes mas ainda está dentro, em amarelo, com "No limite da fração crítica". **Aprovar** abre a etapa seguinte; **Nova revisão** abre a próxima revisão com outra pessoa e, se quiser, com as correções a fazer à vista.
+- No controle de qualidade, as folhas vêm agrupadas pelo resultado. Cada linha mostra, por elemento, os não conformes contra o número de aceitação do plano ("2 de 20 · até 2") e o veredito em palavras ("Passou do aceito em Omissão (3)", "No limite em Comissão", "Sem não conformes"). O elemento que passou do aceito fica em vermelho; o que está no limite, onde um não conforme a mais reprovaria, em âmbar. As que mais passaram do aceito vêm primeiro, e entre as aprovadas, as que estão no limite. **Ver detalhe** mostra, por elemento, a conta ("2 não conformes em 20 > Ac 1, reprova a partir de 2"), a régua do plano (população N, nível, letra-código, tamanho da amostra e limite de qualidade aceitável) e o nível de conformidade contra a fração crítica, no velocímetro. **Aprovar** abre a etapa seguinte; **Nova revisão** abre a próxima revisão com outra pessoa e, se quiser, com as correções a fazer à vista.
 - **Encerrar**, quando o lote chegou ao fim do fluxo.
 - **Encerrar sem as próximas**, quando as etapas que faltam não fazem falta naqueles lotes (por exemplo, uma revisão pontual de algo que eles não têm). A confirmação mostra as etapas que ficam puladas e pede o motivo, que vai para o histórico. Abrir outra etapa depois, pela gaveta, reabre o lote.
 

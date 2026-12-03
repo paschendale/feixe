@@ -309,9 +309,17 @@ def planos(ex: Executor, uf: str, id_le: int) -> Dict:
          "por_feicao": a["geracao"] in FORA_DA_AREA}
         for a in _atividades(ex, [id_le]) if a["id"] not in com_plano
     ]  # fmt: skip
+    # Régua nova (D-193): o fluxo mudou o LQA ou a fração crítica da etapa depois que os planos foram criados.
+    nova = None
+    if aberta and feitos and p["lqa"] is not None:
+        it = regua(ex, uf, [id_le])["itens"][0]
+        if it["muda"]:
+            nova = {"lqa": _num(p["lqa"]), "fracao_critica": _num(p["fracao_critica"]), "frase": it["frase"],
+                    "resultado_antes": it["resultado_antes"], "resultado_depois": it["resultado_depois"],
+                    "aviso": it["aviso"]}  # fmt: skip
     return {
         "id_lote_etapa": p["id"], "folha_revisao": p["folha_revisao"], "etapa": p["etapa"],
-        "situacao": p["situacao"], "tipo": p["tipo"],
+        "situacao": p["situacao"], "tipo": p["tipo"], "regua_nova": nova,
         "padrao": {"nivel": p["nivel_inspecao"], "lqa": _num(p["lqa"]), "fracao_critica": _num(p["fracao_critica"])},
         "planos": feitos, "sem_plano": sem_plano, "resultado": {k: v for k, v in resumo_passagem(feitos).items()
                                                                 if k != "planos"},
@@ -557,6 +565,7 @@ def gerar_padrao(
 _COLUNAS_RESULTADO = (
     "SELECT p.id, p.id_lote_etapa, le.uf, p.id_atividade, a.nome AS atividade, m.nome::text AS elemento, "
     "p.tamanho_amostra_n AS n, p.numero_aceitacao_ac AS ac, p.fracao_critica::float8 AS fracao_critica, p.resultado, "
+    'p.tamanho_lote_n AS "N", p.letra_codigo AS letra, p.nivel_inspecao AS nivel, p.lqa::float8 AS lqa, '
     "count(c.id) AS amostras, count(am.id) FILTER (WHERE am.status IS NOT NULL) AS avaliadas, "
     "count(am.id) FILTER (WHERE am.status = 0) AS nao_conformes, "
     "count(c.id) FILTER (WHERE c.responsavel IS NULL AND am.status IS NULL) AS sem_avaliador, "
@@ -661,6 +670,186 @@ def plano(ex: Executor, uf: str, id_plano: int) -> Dict:
     if not r or r["uf"] != uf:
         raise ErroDados("plano de CQ não encontrado na sua unidade", 404)
     return {**resultado_plano(_enxuto(r)), "folha_revisao": r["folha_revisao"], "etapa": r["etapa"]}
+
+
+# --- Régua do CQ (D-193) ---------------------------------------------------------------------------------------------
+# A régua de um plano é o LQA (que dá o Ac pela letra-código, Quadro 6) e a fração crítica (a leitura do velocímetro).
+# Os dois são gravados ao criar o plano. Quando a GGC troca o padrão da etapa de CQ no fluxo, as passagens abertas
+# podem adotar a régua nova: só o Ac, o LQA e a fração crítica mudam; a letra, o n, as amostras e as avaliações ficam
+# (o n é sempre o da linha da letra, Quadro 9). O resultado do plano é recalculado pelo banco (t10_resultado).
+
+
+def _resultado_simulado(f: Dict, ac: Optional[int]) -> str:
+    """O mesmo cálculo de `f_cq_plano_resultado`, para a prévia."""
+    if not f["amostras"] or f["avaliadas"] < f["amostras"] or ac is None:
+        return "pendente"
+    return "reprovado" if f["nao_conformes"] > ac else "aprovado"
+
+
+def _regua_lqa(valor) -> Decimal:
+    try:
+        return am.normalizar_lqa(valor)
+    except am.ErroAmostragem as e:
+        raise ErroDados(str(e), 400) from None
+
+
+def _pc_ou(x) -> str:
+    return "a do elemento" if x is None else _pc(float(x))
+
+
+def regua(
+    ex: Executor,
+    uf: str,
+    ids_le: Optional[List[int]] = None,
+    id_fluxo_etapa: Optional[int] = None,
+    padrao: Optional[Dict] = None,
+    previa: bool = True,
+) -> Dict:
+    """Prévia (ou aplicação) da régua nova nos planos das passagens de CQ abertas: as passagens dadas, ou todas as
+    abertas da etapa do fluxo. `padrao` = {"lqa", "fracao_critica"} a adotar (fração nula = a de cada elemento); sem
+    ele, o padrão atual da etapa de cada passagem. Volta, por passagem, o resultado antes e depois e o que muda em cada
+    plano; `muda` diz se há algo a gravar. Aplicar grava só as passagens que mudam, com uma linha no histórico."""
+    if id_fluxo_etapa is not None:
+        etapa = ex.um(
+            "SELECT fe.id, f.uf, fe.fase FROM mapcartacomp.fluxo_etapa fe "
+            "JOIN mapcartacomp.fluxo f ON f.id = fe.id_fluxo WHERE fe.id = %s",
+            (id_fluxo_etapa,),
+        )
+        if not etapa or etapa["uf"] != uf:
+            raise ErroDados("etapa não encontrada na sua unidade", 404)
+        if etapa["fase"] != "cq":
+            raise ErroDados("régua do CQ só em etapa de CQ", 400)
+        ids_le = [
+            r["id"]
+            for r in ex.todos(
+                "SELECT le.id FROM mapcartacomp.lote_etapa le WHERE le.id_fluxo_etapa = %s AND le.uf = %s "
+                "AND le.situacao = ANY(%s) AND EXISTS (SELECT 1 FROM mapcartacomp.cq_plano p "
+                "WHERE p.id_lote_etapa = le.id)",
+                (id_fluxo_etapa, uf, list(ABERTAS)),
+            )
+        ]
+    ids_le = sorted(set(ids_le or []))
+    if padrao is not None:
+        lqa_dado = None if padrao.get("lqa") in (None, "") else _regua_lqa(padrao["lqa"])
+        fc_dada = _fracao(padrao.get("fracao_critica"))
+    ps = {p["id"]: p for p in _passagens(ex, ids_le, travar=not previa)}
+    for le in ids_le:
+        p = ps.get(le)
+        if not p or p["uf"] != uf:
+            raise ErroDados("passagem não encontrada na sua unidade", 404)
+        if p["fase"] != "cq":
+            raise ErroDados(f"{p['folha_revisao']}, {p['etapa']}: régua do CQ só em etapa de CQ", 400)
+    elementos = {}
+    for a in _atividades(ex, ids_le):
+        elementos[(a["id_lote_etapa"], a["id"])] = a["fracao_elemento"]
+    planos_ = {}
+    if ids_le:
+        for r in ex.todos(_COLUNAS_RESULTADO + "WHERE p.id_lote_etapa = ANY(%s)" + _AGRUPAR_RESULTADO, (ids_le,)):
+            planos_.setdefault(r["id_lote_etapa"], []).append(r)
+    itens = []
+    for le in ids_le:
+        p = ps[le]
+        ident = {"id_lote_etapa": le, "id_lote": p["id_lote"], "folha_revisao": p["folha_revisao"],
+                 "etapa": p["etapa"]}  # fmt: skip
+        if p["situacao"] not in ABERTAS:
+            itens.append({**ident, "muda": False, "erro": "o CQ já foi decidido; o plano fica como está"})
+            continue
+        if padrao is not None:
+            lqa_novo, fc_etapa = lqa_dado, fc_dada
+        else:
+            lqa_novo = None if p["lqa"] is None else _regua_lqa(p["lqa"])
+            fc_etapa = p["fracao_critica"]
+        linhas, antes, depois, avisos = [], [], [], []
+        for f in planos_.get(le, []):
+            nome = f["elemento"] or f["atividade"]
+            fc_elem = elementos.get((le, f["id_atividade"]))
+            fc_novo = fc_etapa if fc_etapa is not None else fc_elem
+            ac_novo, lqa_plano = f["ac"], f["lqa"]
+            if lqa_novo is not None and f["letra"]:
+                try:
+                    ac_novo = am.plano(f["letra"], lqa_novo).ac
+                    lqa_plano = float(lqa_novo)
+                except am.ErroAmostragem as e:
+                    avisos.append(f"{nome}: {e}")
+            elif lqa_novo is not None:
+                avisos.append(f"{nome}: o plano não tem letra-código; o Ac fica como está")
+            fc_n = None if fc_novo is None else float(fc_novo)
+            muda = ac_novo != f["ac"] or lqa_plano != f["lqa"] or fc_n != f["fracao_critica"]
+            r_antes = f["resultado"]
+            r_depois = _resultado_simulado(f, ac_novo)
+            antes.append({**f, "resultado": r_antes})
+            depois.append({**f, "resultado": r_depois, "ac": ac_novo, "lqa": lqa_plano, "fracao_critica": fc_n})
+            linhas.append({
+                "id": f["id"], "elemento": nome, "letra": f["letra"], "n": f["n"], "N": f["N"],
+                "nao_conformes": f["nao_conformes"], "avaliadas": f["avaliadas"], "amostras": f["amostras"],
+                "ac_antes": f["ac"], "ac_depois": ac_novo, "lqa_antes": f["lqa"], "lqa_depois": lqa_plano,
+                "fracao_antes": f["fracao_critica"], "fracao_depois": fc_n,
+                "resultado_antes": r_antes, "resultado_depois": r_depois, "muda": muda,
+            })  # fmt: skip
+        r_antes = resumo_passagem([resultado_plano(x) for x in antes])["resultado"]
+        r_depois = resumo_passagem([resultado_plano(x) for x in depois])["resultado"]
+        mudam = [x for x in linhas if x["muda"]]
+        itens.append({
+            **ident, "planos": linhas, "muda": bool(mudam), "resultado_antes": r_antes, "resultado_depois": r_depois,
+            "frase": _frase_regua(mudam), "aviso": "; ".join(avisos) or None, "erro": None,
+        })  # fmt: skip
+    if not previa:
+        for it in itens:
+            if not it["muda"]:
+                continue
+            for x in it["planos"]:
+                if x["muda"]:
+                    ex.executar(
+                        "UPDATE mapcartacomp.cq_plano SET lqa = %s, numero_aceitacao_ac = %s, fracao_critica = %s, "
+                        "atualizado_em = now(), atualizado_por = current_user WHERE id = %s",
+                        (
+                            None if x["lqa_depois"] is None else Decimal(str(x["lqa_depois"])), x["ac_depois"],
+                            None if x["fracao_depois"] is None else Decimal(str(x["fracao_depois"])), x["id"],
+                        ),
+                    )  # fmt: skip
+            ex.executar(
+                "INSERT INTO mapcartacomp.lote_etapa_hist (uuid, id_lote_etapa, acao, observacao) "
+                "VALUES (%s, %s, 'cq_regua', %s)",
+                (novo_uuid(), it["id_lote_etapa"], _historico_regua(it)),
+            )
+    return {
+        "itens": itens,
+        "mudam": sum(1 for i in itens if i["muda"]),
+        "mudam_resultado": sum(1 for i in itens if i["muda"] and i["resultado_antes"] != i["resultado_depois"]),
+        "previa": previa,
+    }
+
+
+_ROTULO = {"aprovado": "aprovada", "reprovado": "reprovada", "pendente": "em avaliação", "sem_ac": "sem Ac",
+           "sem_planos": "sem planos"}  # fmt: skip
+
+
+def _frase_regua(mudam: List[Dict]) -> str:
+    """O que muda, elemento a elemento, só onde há não conforme ou o resultado muda; os outros num resumo."""
+    principais = [x for x in mudam if x["nao_conformes"] or x["resultado_antes"] != x["resultado_depois"]]
+    partes = []
+    for x in principais:
+        nc = f"{x['nao_conformes']} {'não conforme' if x['nao_conformes'] == 1 else 'não conformes'}"
+        if x["ac_antes"] == x["ac_depois"]:
+            partes.append(f"{x['elemento']}: aceita até {x['ac_depois']}, como antes ({nc})")
+        elif x["ac_antes"] is None:
+            partes.append(f"{x['elemento']}: sem Ac → aceita até {x['ac_depois']} ({nc})")
+        else:
+            partes.append(f"{x['elemento']}: aceita até {x['ac_antes']} → {x['ac_depois']} ({nc})")
+    resto = len(mudam) - len(principais)
+    if resto:
+        partes.append(f"{'mais 1 elemento' if resto == 1 else f'mais {resto} elementos'} sem não conformes")
+    return "; ".join(partes)
+
+
+def _historico_regua(it: Dict) -> str:
+    x = next(p for p in it["planos"] if p["muda"])
+    lqa = f"LQA {_pc_ou(x['lqa_antes'])} → {_pc_ou(x['lqa_depois'])}"
+    fc = f"fração crítica {_pc_ou(x['fracao_antes'])} → {_pc_ou(x['fracao_depois'])}"
+    res = ""
+    if it["resultado_antes"] != it["resultado_depois"]:
+        res = f" Resultado: {_ROTULO[it['resultado_antes']]} → {_ROTULO[it['resultado_depois']]}."
+    return f"Régua do CQ trocada ({lqa}, {fc}). {it['frase']}.{res}"
 
 
 # --- Ocorrências da folha (supervisão, D3a; base do D4 e do D5) ----------------------------------------------------

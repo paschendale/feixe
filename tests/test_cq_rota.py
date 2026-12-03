@@ -73,3 +73,32 @@ def test_recusas_e_papeis(montar):
     r, _ = montar({**SUP, "papeis": ["avaliador"]})
     assert r.despachar("GET", "/api/lote_etapas/7/cq_planos", {}, None)[0] == 403
     assert r.despachar("POST", "/api/lote_etapas/7/cq_plano", {}, {"id_atividade": 3})[0] == 403
+
+
+def test_regua_previa_e_aplicacao(monkeypatch):
+    chamadas, eventos = [], []
+
+    def regua(ex, uf, ids_le=None, id_fluxo_etapa=None, padrao=None, previa=True):
+        chamadas.append((uf, ids_le, id_fluxo_etapa, padrao, previa))
+        return {"itens": [{"id_lote_etapa": 7, "muda": True}], "mudam": 1, "mudam_resultado": 1, "previa": previa}
+
+    monkeypatch.setattr(dq, "regua", regua)
+
+    @contextmanager
+    def tx():
+        yield object()
+
+    ctx = Contexto(transacao=tx, publicar=lambda e, d: eventos.append((e, d)))
+    ctx._eu = SUP
+    r = criar_roteador(ctx)
+    # Do editor de fluxo, com a régua ainda não salva: prévia, sem publicar.
+    corpo = {"id_fluxo_etapa": 3, "lqa": 4, "fracao_critica": None}
+    assert r.despachar("POST", "/api/cq_regua", {}, corpo)[0] == 200 and eventos == []
+    # Da gaveta: a passagem, com o padrão atual da etapa; aplicar publica o lote.
+    assert r.despachar("POST", "/api/cq_regua", {}, {"lotes_etapas": [7], "previa": False})[0] == 200
+    assert chamadas == [
+        ("DF", [], 3, {"lqa": 4, "fracao_critica": None}, True),
+        ("DF", [7], None, None, False),
+    ]
+    assert eventos == [("lote", {"cq_regua": [7]})]
+    assert r.despachar("POST", "/api/cq_regua", {}, {"previa": True})[0] == 400

@@ -245,6 +245,11 @@ export type ResultadoPlano = {
   n: number
   ac: number | null
   fracao_critica: number | null
+  // A régua do plano (D-193): população N, nível, letra-código e LQA, para a conta do Ac ficar à vista.
+  N?: number | null
+  nivel?: string | null
+  letra?: string | null
+  lqa?: number | null
   resultado: string
   amostras: number
   avaliadas: number
@@ -283,7 +288,25 @@ export type PlanosCQ = {
   planos: PlanoCQ[]
   sem_plano: AtividadeSemPlano[]
   resultado: ResultadoPassagemCQ
+  // O fluxo mudou o LQA ou a fração crítica da etapa depois que os planos foram criados (D-193).
+  regua_nova: { lqa: number; fracao_critica: number | null; frase: string; resultado_antes: ResultadoCQ; resultado_depois: ResultadoCQ; aviso: string | null } | null
 }
+
+// Régua nova do CQ (POST /api/cq_regua, D-193): por passagem aberta, o Ac antes e depois e o resultado.
+export type ItemReguaCQ = {
+  id_lote_etapa: number
+  id_lote: number
+  folha_revisao: string
+  etapa: string
+  muda: boolean
+  resultado_antes?: ResultadoCQ
+  resultado_depois?: ResultadoCQ
+  frase?: string
+  aviso?: string | null
+  erro: string | null
+  planos?: { id: number; elemento: string; letra: string | null; n: number; nao_conformes: number; ac_antes: number | null; ac_depois: number | null; muda: boolean }[]
+}
+export type ReguaCQ = { itens: ItemReguaCQ[]; mudam: number; mudam_resultado: number; previa: boolean }
 
 // Prévia (ou plano gravado) devolvida por POST /api/lote_etapas/{id}/cq_plano.
 export type PreviaCQ = {

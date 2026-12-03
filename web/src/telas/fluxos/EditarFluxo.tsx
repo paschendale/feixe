@@ -5,10 +5,11 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
-import type { Catalogo, EtapaFluxo, FluxoCompleto } from '@/lib/api'
+import type { Catalogo, EtapaFluxo, FluxoCompleto, ItemReguaCQ, ReguaCQ } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
 import { enviar } from '@/lib/useApi'
 import { LQAS, NIVEIS, pct } from '../supervisao/PlanosCQ'
+import { SeloResultado } from '../supervisao/ResultadoCQ'
 
 // Editor das etapas de um fluxo da unidade: ordem, fase, nome, obrigatória, repetível, conta revisão, o padrão dos planos
 // de CQ (nível de inspeção, LQA e fração crítica, só CQ, D-135) e as atividades de cada etapa (do catálogo, do projeto,
@@ -18,6 +19,7 @@ export function EditarFluxo({ fluxo, catalogo, fechar }: { fluxo: FluxoCompleto 
   const [nome, setNome] = useState('')
   const [etapas, setEtapas] = useState<EtapaFluxo[]>([])
   const [ocupado, setOcupado] = useState(false)
+  const [confirmar, setConfirmar] = useState<Confirmacao | null>(null)
   useEffect(() => {
     if (fluxo) {
       setNome(fluxo.nome)
@@ -36,7 +38,38 @@ export function EditarFluxo({ fluxo, catalogo, fechar }: { fluxo: FluxoCompleto 
   const ativs = (fase: string) =>
     catalogo.atividades.filter((a) => a.ativo && a.cod_projeto === fluxo.cod_projeto && a.id_tema === fluxo.id_tema && a.fase === fase)
 
+  // Régua do CQ trocada (D-193): etapas de CQ já gravadas cujo LQA ou fração crítica mudou. Ao salvar, a prévia mostra
+  // as folhas em CQ abertas que mudam, e o supervisor escolhe aplicar a elas ou só aos próximos CQs.
+  const original = (id?: number) => fluxo.etapas.find((x) => x.id === id)
+  const reguaMudou = (e: EtapaFluxo) => {
+    const o = original(e.id)
+    return !!o && e.fase === 'cq' && e.lqa != null && (o.lqa !== e.lqa || (o.fracao_critica ?? null) !== (e.fracao_critica ?? null))
+  }
+
   async function salvar() {
+    const mudadas = etapas.filter(reguaMudou)
+    if (mudadas.length && !confirmar) {
+      setOcupado(true)
+      try {
+        const previas = await Promise.all(
+          mudadas.map((e) => enviar<ReguaCQ>('/api/cq_regua', { id_fluxo_etapa: e.id, lqa: e.lqa, fracao_critica: e.fracao_critica, previa: true })),
+        )
+        const itens = previas.flatMap((r) => r.itens.filter((i) => i.muda || i.aviso))
+        if (itens.length) {
+          setConfirmar({ itens, etapas: mudadas.map((e) => e.id!), de: mudadas.map((e) => original(e.id)!), para: mudadas })
+          return
+        }
+      } catch (e) {
+        avisar((e as Error).message, 'erro')
+        return
+      } finally {
+        setOcupado(false)
+      }
+    }
+    await gravar(false)
+  }
+
+  async function gravar(aplicar: boolean) {
     setOcupado(true)
     try {
       await enviar(
@@ -50,7 +83,12 @@ export function EditarFluxo({ fluxo, catalogo, fechar }: { fluxo: FluxoCompleto 
         },
         'PUT',
       )
-      avisar(`Fluxo salvo: ${nome}`)
+      let aplicadas = 0
+      if (aplicar && confirmar) {
+        for (const id of confirmar.etapas) aplicadas += (await enviar<ReguaCQ>('/api/cq_regua', { id_fluxo_etapa: id, previa: false })).mudam
+      }
+      avisar(`Fluxo salvo: ${nome}${aplicadas ? `. Régua nova aplicada ${aplicadas === 1 ? 'a 1 lote em CQ' : `a ${aplicadas} lotes em CQ`}.` : ''}`)
+      setConfirmar(null)
       fechar()
     } catch (e) {
       avisar((e as Error).message, 'erro')
@@ -149,6 +187,11 @@ export function EditarFluxo({ fluxo, catalogo, fechar }: { fluxo: FluxoCompleto 
                           : 'Sem nível e LQA, a etapa abre sem amostras e o supervisor cria os planos na gaveta de cada lote.'}{' '}
                         Fração crítica vazia: a de cada elemento.
                       </span>
+                      {reguaMudou(e) && (
+                        <span className="text-rodape font-medium text-alerta">
+                          A régua mudou ({regua(original(e.id)!)} → {regua(e)}). Ao salvar, o Feixe mostra os lotes em CQ com a régua antiga e o que muda neles antes de gravar.
+                        </span>
+                      )}
                     </div>
                   )}
                   <div className="flex flex-wrap gap-x-4 gap-y-1">
@@ -197,6 +240,72 @@ export function EditarFluxo({ fluxo, catalogo, fechar }: { fluxo: FluxoCompleto 
           </Button>
           <Button onClick={salvar} disabled={ocupado || !nome.trim()}>
             <RotuloEstavel ocupado={ocupado} rotulo="Salvar fluxo" rotuloOcupado="Salvando…" />
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+      <AplicarRegua confirmacao={confirmar} ocupado={ocupado} gravar={gravar} voltar={() => setConfirmar(null)} />
+    </Dialog>
+  )
+}
+
+type Confirmacao = { itens: ItemReguaCQ[]; etapas: number[]; de: EtapaFluxo[]; para: EtapaFluxo[] }
+
+const regua = (e: EtapaFluxo) => `LQA ${pct(e.lqa)}, fração crítica ${e.fracao_critica == null ? 'a do elemento' : pct(e.fracao_critica)}`
+
+// Confirmação da régua nova (D-193), no formato da decisão do CQ: por lote em CQ aberto, o resultado antes e depois e o
+// Ac que muda. Aplicar recalcula só o Ac; as amostras e as avaliações ficam. Sem aplicar, a régua vale para os próximos.
+function AplicarRegua({ confirmacao, ocupado, gravar, voltar }: { confirmacao: Confirmacao | null; ocupado: boolean; gravar: (aplicar: boolean) => void; voltar: () => void }) {
+  const [aplicar, setAplicar] = useState(true)
+  useEffect(() => setAplicar(true), [confirmacao])
+  const itens = confirmacao?.itens ?? []
+  const n = itens.filter((i) => i.muda).length
+  const mudamResultado = itens.filter((i) => i.muda && i.resultado_antes !== i.resultado_depois).length
+  const lotes = (k: number) => (k === 1 ? '1 lote' : `${k} lotes`)
+  return (
+    <Dialog open={!!confirmacao} onOpenChange={(v) => !v && voltar()}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Régua nova do CQ</DialogTitle>
+          <DialogDescription>
+            {confirmacao && confirmacao.para.map((e, k) => `${e.nome}: ${regua(confirmacao.de[k])} → ${regua(e)}.`).join(' ')} {lotes(n)} em CQ {n === 1 ? 'tem' : 'têm'} planos com a régua antiga
+            {mudamResultado ? `, e ${lotes(mudamResultado)} ${mudamResultado === 1 ? 'muda' : 'mudam'} de resultado` : ''}. As amostras e as avaliações ficam como estão; só o Ac de cada plano é recalculado pela letra-código. Lotes com o CQ já decidido não mudam.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex max-h-[50vh] flex-col gap-2.5 overflow-auto">
+          {itens.map((i) => (
+            <div key={i.id_lote_etapa} className="flex flex-col gap-1 rounded-xl bg-preenchimento-2 px-4 py-3">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                <b className="tab">{i.folha_revisao}</b>
+                {i.resultado_antes && <SeloResultado resultado={i.resultado_antes} />}
+                {i.resultado_depois && i.resultado_depois !== i.resultado_antes && (
+                  <>
+                    <span aria-hidden className="text-terciario">
+                      →
+                    </span>
+                    <span className={aplicar ? undefined : 'opacity-50'}>
+                      <SeloResultado resultado={i.resultado_depois} />
+                    </span>
+                  </>
+                )}
+              </div>
+              {i.frase && <span className="text-nota text-texto-2">{i.frase}</span>}
+              {i.aviso && <span className="text-rodape text-alerta">{i.aviso}</span>}
+            </div>
+          ))}
+        </div>
+        <label className="flex items-start gap-2">
+          <input type="checkbox" className="mt-1" checked={aplicar} onChange={(e) => setAplicar(e.target.checked)} />
+          <span>
+            Aplicar também {n === 1 ? 'ao lote' : `aos ${n} lotes`} em CQ
+            <span className="block text-rodape text-muted-foreground">Cada um ganha no histórico a régua antes e depois e o resultado. Sem isso, a régua nova vale só para os próximos CQs, e a gaveta de cada lote oferece aplicar depois.</span>
+          </span>
+        </label>
+        <DialogFooter>
+          <Button variant="outline" onClick={voltar}>
+            Voltar
+          </Button>
+          <Button disabled={ocupado} onClick={() => gravar(aplicar)}>
+            <RotuloEstavel ocupado={ocupado} rotulo={aplicar ? `Salvar e aplicar a ${lotes(n)}` : 'Salvar só para os próximos CQs'} rotuloOcupado="Salvando…" />
           </Button>
         </DialogFooter>
       </DialogContent>
