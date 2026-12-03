@@ -3,8 +3,9 @@ import { Pie, PieChart } from 'recharts'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
-import { COR, RotuloEstavel, Selo, type Tom } from '@/components/ds'
+import { COR, Espera, RotuloEstavel, Selo, type Tom } from '@/components/ds'
 import type { DecisaoCQ, ItemDecisaoCQ, ResultadoCQ, ResultadoDecisaoCQ, ResultadoPlano } from '@/lib/api'
+import { textoAndamento, useAndamento } from '@/lib/andamento'
 import { useAvisar } from '@/lib/avisos'
 import { lista, num, plural } from '@/lib/formato'
 import { enviar } from '@/lib/useApi'
@@ -128,6 +129,7 @@ export function DecidirCQ({
   const [forcar, setForcar] = useState(false)
   const [expor, setExpor] = useState(false)
   const [ocupado, setOcupado] = useState(false)
+  const { andamento, comecar, terminar } = useAndamento()
   const aberto = lotes.length > 0 && decisao !== null
   // A prévia depende do que foi escolhido, não da identidade do array: quem chama passa `[...marcadas]`, um array novo
   // a cada render, e cada evento SSE (`lote`) re-renderiza a tela. Sem a chave, a prévia zerava e voltava ao banco em
@@ -159,8 +161,9 @@ export function DecidirCQ({
 
   async function confirmar() {
     setOcupado(true)
+    const pedido = comecar()
     try {
-      const r = await enviar<ResultadoDecisaoCQ>('/api/lotes/cq_decisao', { lotes: validos.map((i) => i.id_lote), decisao, observacao: obs, previa: false, forcar, expor_ocorrencias: expor })
+      const r = await enviar<ResultadoDecisaoCQ>('/api/lotes/cq_decisao', { lotes: validos.map((i) => i.id_lote), decisao, observacao: obs, previa: false, forcar, expor_ocorrencias: expor, pedido })
       const feito = aprovar ? 'aprovado' : 'com nova revisão'
       const etapas = lista([...new Set(r.abertas.map((a) => a.etapa))])
       avisar([r.decididas.length && `${plural(r.decididas.length, `lote ${feito}`, `lotes ${aprovar ? 'aprovados' : 'com nova revisão'}`)} no CQ.`, r.abertas.length && `${etapas} aberta.`, resumoPreparo(r.preparo)].filter(Boolean).join(' '))
@@ -171,13 +174,15 @@ export function DecidirCQ({
       avisar((e as Error).message, 'erro')
     } finally {
       setOcupado(false)
+      terminar()
     }
   }
 
+  const espera = textoAndamento(andamento, validos.length, aprovar ? 'Aprovando' : 'Abrindo a nova revisão', ['lote', 'lotes'])
   const rotulo = aprovar ? `Aprovar ${plural(validos.length, 'lote', 'lotes')}` : `Abrir nova revisão em ${plural(validos.length, 'lote', 'lotes')}`
   return (
-    <Dialog open={aberto} onOpenChange={(v) => !v && fechar()}>
-      <DialogContent className="max-w-2xl">
+    <Dialog open={aberto} onOpenChange={(v) => !v && !ocupado && fechar()}>
+      <DialogContent className="max-w-2xl" travado={ocupado}>
         <DialogHeader>
           <DialogTitle>{aprovar ? 'Aprovar no CQ' : 'Nova revisão'}</DialogTitle>
           <DialogDescription>
@@ -186,7 +191,11 @@ export function DecidirCQ({
               : `Conclui o CQ como reprovada e abre ${destino.length ? lista(destino) : 'a revisão'} na revisão seguinte, com as cargas pela grade. A distribuição sugere outra pessoa que não quem fez a revisão avaliada.`}
           </DialogDescription>
         </DialogHeader>
-        {!itens && <div className="grid min-h-[200px] place-items-center rounded-xl bg-preenchimento-2 text-muted-foreground">Conferindo os lotes…</div>}
+        {!itens && (
+          <div className="flex min-h-[200px] flex-col justify-center">
+            <Espera titulo={`Conferindo ${plural(lotes.length, 'lote', 'lotes')}…`}>O que acontece em cada um aparece aqui, com o resultado do CQ.</Espera>
+          </div>
+        )}
         {itens && (
           <div className="flex max-h-[50vh] min-h-[200px] flex-col gap-2.5 overflow-auto">
             {validos.map((i) => (
@@ -233,8 +242,13 @@ export function DecidirCQ({
             )}
           </div>
         )}
+        {ocupado && (
+          <Espera titulo={espera.titulo} feitos={espera.feitos} total={espera.total}>
+            Cada lote é gravado no banco e, no fim, as cargas da etapa nova saem pela grade: com muitos lotes, pode levar alguns minutos. Esta janela fecha sozinha quando terminar, e a distribuição abre em seguida.
+          </Espera>
+        )}
         {/* Enquanto confere, o campo já está lá: o diálogo não cresce quando a prévia chega. */}
-        {(!itens || validos.length > 0) && (
+        {!ocupado && (!itens || validos.length > 0) && (
           <div className="flex flex-col gap-2.5">
             {pedeConfirmacao && (
               <label className="flex items-start gap-2 rounded-xl bg-alerta-suave px-4 py-3 text-nota text-foreground">
@@ -260,7 +274,7 @@ export function DecidirCQ({
           </div>
         )}
         <DialogFooter>
-          <Button variant="outline" onClick={() => fechar()}>
+          <Button variant="outline" disabled={ocupado} onClick={() => fechar()}>
             Cancelar
           </Button>
           <Button disabled={!validos.length || ocupado || (pedeConfirmacao && !forcar)} onClick={confirmar}>
