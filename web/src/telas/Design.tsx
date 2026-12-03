@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Play } from 'lucide-react'
-import { Anel, Barra, BarrasDia, Bloco, COR, Campo, Colunas, Conteudo, Fichas, Legenda, LinhaLista, LinkSeta, Lista, Metrica, Nota, Ponto, Rotulo, Segmentado, Selo, Tabela, TituloBloco, Vazio } from '@/components/ds'
+import { Anel, Barra, BarrasDia, Bloco, COR, Campo, Colunas, Conteudo, Espera, Fichas, Legenda, LinhaLista, LinkSeta, Lista, Metrica, Nota, Ponto, Rotulo, Segmentado, Selo, Tabela, TituloBloco, Vazio } from '@/components/ds'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -218,7 +218,7 @@ export default function Design() {
         </Tabela>
       </Exemplo>
 
-      <Exemplo titulo="Mensagens" uso="Nota dentro da tela (o que aconteceu, o que falta); Vazio quando não há o que mostrar; Ponto para estados com cor; avisos passageiros pelo useAvisar.">
+      <Exemplo titulo="Mensagens" uso="Nota dentro da tela (o que aconteceu, o que falta); Espera enquanto o Feixe grava no banco (ação em lote: diz o que faz e, quando sabe, quantos de quantos); Vazio quando não há o que mostrar; Ponto para estados com cor; avisos passageiros pelo useAvisar.">
         <div className="flex flex-col gap-3">
           <Nota titulo="Uma alteração sua não ficou na CCAR" tom="alerta" acao={<Button variant="outline" size="sm">Ver</Button>}>
             A carga 2568-1 · 3417 foi concluída por outra pessoa antes da sua sincronização.
@@ -226,6 +226,9 @@ export default function Design() {
           <Nota tom="info">As cargas saem sozinhas quando a etapa abre.</Nota>
           <Nota tom="sucesso">Lote distribuído para 3 pessoas.</Nota>
           <Nota tom="perigo">Sem conexão com a CCAR.</Nota>
+          <Espera titulo="Abrindo a nova revisão: 4 de 12 lotes (última: 2534-3)…" feitos={4} total={12}>
+            Com muitos lotes, pode levar alguns minutos. Esta janela fecha sozinha quando terminar.
+          </Espera>
           <Bloco>
             <TituloBloco titulo="Equipe" sub="16 pessoas com carga" acao={<LinkSeta href="#/design">Abrir Equipe</LinkSeta>} />
             <Vazio>Nenhuma carga com você agora. O supervisor atribui as cargas.</Vazio>

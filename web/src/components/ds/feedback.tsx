@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { AlertTriangle, CheckCircle2, Info, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Info, LoaderCircle, XCircle } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { TOM, type Tom } from './cores'
 
@@ -67,5 +67,27 @@ export function Carregando({ erro }: { erro?: string | null }) {
     <p className="text-muted-foreground" role="status">
       Carregando…
     </p>
+  )
+}
+
+// Espera: o Feixe está trabalhando no banco e a pessoa precisa saber que algo acontece (ações em lote que levam de
+// segundos a minutos). Ícone girando, o que está sendo feito e, quando se sabe, quantos de quantos, com a barra.
+export function Espera({ titulo, children, feitos, total, className }: { titulo: ReactNode; children?: ReactNode; feitos?: number; total?: number; className?: string }) {
+  const pct = total ? Math.min(100, Math.round(((feitos ?? 0) / total) * 100)) : null
+  return (
+    <div role="status" aria-live="polite" className={cn('flex flex-col gap-2 rounded-xl bg-primary-suave px-4 py-3 text-nota', className)}>
+      <div className="flex items-start gap-3">
+        <LoaderCircle className="mt-px size-4 shrink-0 animate-spin text-primary" aria-hidden />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-foreground">
+          <b className="font-semibold">{titulo}</b>
+          {children && <div className="text-texto-2">{children}</div>}
+        </div>
+      </div>
+      {pct != null && (
+        <div className="ml-7 h-1.5 overflow-hidden rounded-full bg-preenchimento" aria-hidden>
+          <div className="h-full rounded-full bg-primary transition-[width] duration-300" style={{ width: `${Math.max(pct, 4)}%` }} />
+        </div>
+      )}
+    </div>
   )
 }
