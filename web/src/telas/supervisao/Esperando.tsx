@@ -371,7 +371,7 @@ function Grupo({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: (
 
 // Supervisão › Esperando você: folhas que terminaram a etapa atual e só andam quando o supervisor abrir a próxima.
 // Agrupadas pela decisão; marque as que vão juntas e decida de uma vez, com uma observação só.
-export default function Esperando({ grupos, atualizando = false, recarregar }: { grupos: GrupoEsperando[] | null; atualizando?: boolean; recarregar: () => void }) {
+export default function Esperando({ grupos, erro, atualizando = false, recarregar }: { grupos: GrupoEsperando[] | null; erro?: string | null; atualizando?: boolean; recarregar: () => void }) {
   const [distribuir, setDistribuir] = useState<Distribuicao>({ lotes: [], etapas: [] })
   // Depois de uma decisão, a lista relê o banco: até chegar, os lotes que andaram ainda aparecem. O aviso só entra se a
   // leitura passar de meio segundo, para não piscar a cada evento.
@@ -384,7 +384,7 @@ export default function Esperando({ grupos, atualizando = false, recarregar }: {
   if (!grupos)
     return (
       <Conteudo largura={1240}>
-        <Carregando />
+        <Carregando erro={erro} />
       </Conteudo>
     )
   const todos = grupos.flatMap((g) => g.folhas)

@@ -64,7 +64,8 @@ export function Carregando({ erro }: { erro?: string | null }) {
   return erro ? (
     <Nota tom="perigo">{erro}</Nota>
   ) : (
-    <p className="text-muted-foreground" role="status">
+    <p className="inline-flex items-center gap-1.5 text-muted-foreground" role="status">
+      <LoaderCircle className="size-3.5 animate-spin" aria-hidden />
       Carregando…
     </p>
   )
