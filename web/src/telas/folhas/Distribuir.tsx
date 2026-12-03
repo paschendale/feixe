@@ -9,6 +9,7 @@ import { contarLotes, nomeCompleto, nomeCurto, num, oLote, plural } from '@/lib/
 import { enviar } from '@/lib/useApi'
 import { cn } from '@/lib/utils'
 import { DistribuirCQ } from './DistribuirCQ'
+import { EscolhaSubEquipe, subEquipeDoCorpo } from './EscolhaSubEquipe'
 
 type Destino = { tipo: 'agora' } | { tipo: 'fila'; posicao: number } | { tipo: 'ja' } | { tipo: 'fica' } | null
 type Folha = SugestaoDistribuicao['folhas'][number]
@@ -39,6 +40,8 @@ export function Distribuir({ lotes, etapas, fechar }: { lotes: number[]; etapas?
   // A sugestão que falhou não fica "Montando…" para sempre: mostra o erro e deixa tentar de novo.
   const [erro, setErro] = useState<string | null>(null)
   const [tentativa, setTentativa] = useState(0)
+  // Sub-equipe da sugestão (D-198): '' = a de cada etapa, '0' = toda a equipe, ou um id.
+  const [sub, setSub] = useState('')
 
   useEffect(() => {
     setDados(null)
@@ -46,7 +49,7 @@ export function Distribuir({ lotes, etapas, fechar }: { lotes: number[]; etapas?
     setCqAgora(false)
     if (!lotes.length) return
     let vivo = true
-    enviar<SugestaoDistribuicao>('/api/distribuir/sugestao', { lotes, lote_etapas: etapas })
+    enviar<SugestaoDistribuicao>('/api/distribuir/sugestao', { lotes, lote_etapas: etapas, sub_equipe: subEquipeDoCorpo(sub) })
       .then((d) => {
         if (!vivo) return
         setDados(d)
@@ -57,7 +60,7 @@ export function Distribuir({ lotes, etapas, fechar }: { lotes: number[]; etapas?
       vivo = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lotes.join(','), etapas?.join(','), tentativa])
+  }, [lotes.join(','), etapas?.join(','), tentativa, sub])
 
   const pessoa = useMemo(() => new Map((dados?.pessoas ?? []).map((p) => [p.conta, p])), [dados])
   // CQ (D-147): as amostras se repartem por proporção entre avaliadores, num diálogo próprio (`DistribuirCQ`). Aqui
@@ -122,7 +125,7 @@ export function Distribuir({ lotes, etapas, fechar }: { lotes: number[]; etapas?
   }
 
   // Fechado (sem folhas), o diálogo do CQ fecha junto: ele abre a partir de `dados`, que é de antes de fechar.
-  if (lotes.length && dados && lotesCq.length && (cqAgora || !daProducao.length)) return <DistribuirCQ lotes={lotesCq} fechar={fechar} />
+  if (lotes.length && dados && lotesCq.length && (cqAgora || !daProducao.length)) return <DistribuirCQ lotes={lotesCq} fechar={fechar} subInicial={sub} />
 
   return (
     <Dialog open={lotes.length > 0} onOpenChange={(v) => !v && !ocupado && fechar(false)}>
@@ -136,6 +139,7 @@ export function Distribuir({ lotes, etapas, fechar }: { lotes: number[]; etapas?
             {comAlguem > 0 && ' Lote que já está com alguém fica com a pessoa; escolha outra para redistribuir: as cargas pendentes saem de quem estava (as concluídas continuam dela).'}
           </DialogDescription>
         </DialogHeader>
+        <EscolhaSubEquipe valor={sub} mudar={setSub} disabled={ocupado} />
         {/* Enquanto a sugestão chega, o espaço da tabela já fica reservado (uma linha por folha): o diálogo não salta. */}
         {!dados && erro && (
           <Nota tom="perigo" titulo="Não deu para montar a sugestão" acao={<Button size="sm" variant="outline" onClick={() => setTentativa((n) => n + 1)}>Tentar de novo</Button>}>
@@ -198,7 +202,7 @@ export function Distribuir({ lotes, etapas, fechar }: { lotes: number[]; etapas?
                           })()}
                         </Select>
                         {c && f.sub_equipe && !f.sub_equipe.contas.includes(c) && (
-                          <span className="mt-0.5 block text-rodape text-alerta">Fora da sub-equipe {f.sub_equipe.nome}, que faz esta etapa.</span>
+                          <span className="mt-0.5 block text-rodape text-alerta">Fora da sub-equipe {f.sub_equipe.nome}{sub === "" ? ", que faz esta etapa" : ""}.</span>
                         )}
                         {c && f.anteriores.includes(c) && <span className="mt-0.5 block text-rodape text-alerta">Esta pessoa trabalhou na etapa anterior {f.tipo === 'folha' ? 'desta folha' : 'deste lote'}: a revisão deixa de ser às cegas.</span>}
                       </td>

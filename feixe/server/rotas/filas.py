@@ -11,6 +11,13 @@ from ..api import ErroApi, campo, inteiro
 from .lotes import uf_de
 
 
+def _sub_equipe(v) -> int:
+    """Sub-equipe escolhida no diálogo de distribuir (D-198): 0 = toda a equipe, um id = essa."""
+    if isinstance(v, bool) or int(v) < 0:
+        raise ValueError(v)
+    return int(v)
+
+
 def registrar(r, ctx) -> None:
     @r.rota("GET", "/api/filas", exige=("supervisor",))
     def _lista(req):
@@ -60,7 +67,8 @@ def registrar(r, ctx) -> None:
     def _sugestao(req):
         with ctx.tx() as ex:
             return 200, dfi.sugestao(ex, uf_de(ctx.eu()), campo(req, "lotes", lambda v: [int(x) for x in v]),
-                                     campo(req, "lote_etapas", lambda v: [int(x) for x in v], padrao=None))  # fmt: skip
+                                     campo(req, "lote_etapas", lambda v: [int(x) for x in v], padrao=None),
+                                     campo(req, "sub_equipe", _sub_equipe, padrao=None))  # fmt: skip
 
     @r.rota("POST", "/api/distribuir", exige=("supervisor",))
     def _distribuir(req):
@@ -109,7 +117,8 @@ def registrar(r, ctx) -> None:
     @r.rota("POST", "/api/distribuir_cq/sugestao", exige=("supervisor",))
     def _sugestao_cq(req):
         with ctx.tx() as ex:
-            return 200, dcq.sugestao(ex, uf_de(ctx.eu()), campo(req, "lotes", lambda v: [int(x) for x in v]))
+            return 200, dcq.sugestao(ex, uf_de(ctx.eu()), campo(req, "lotes", lambda v: [int(x) for x in v]),
+                                     campo(req, "sub_equipe", _sub_equipe, padrao=None))  # fmt: skip
 
     @r.rota("POST", "/api/distribuir_cq", exige=("supervisor",))
     def _distribuir_cq(req):

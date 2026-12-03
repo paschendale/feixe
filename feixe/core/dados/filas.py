@@ -188,13 +188,20 @@ def _perfis_da_fase(fase: Optional[str]) -> tuple:
     return papeis.perfis_que_cobrem("V" if fase == "cq" else "O")
 
 
-def sugestao(ex: Executor, uf: str, id_lotes: List[int], lote_etapas: Optional[List[int]] = None) -> Dict:
+def sugestao(
+    ex: Executor,
+    uf: str,
+    id_lotes: List[int],
+    lote_etapas: Optional[List[int]] = None,
+    sub_equipe: Optional[int] = None,
+) -> Dict:
     """Para cada folha, a passagem aberta com cargas a atribuir e a pessoa sugerida: da sub-equipe da etapa, se ela
     tem uma (D-194; `sub_equipe` volta com o nome e as contas, para o diálogo pôr essas pessoas primeiro), repetindo
     gente dela antes de sair dela; senão, entre as de perfil da fase no projeto (pela hierarquia, O, V ou S na
     produção e V ou S no CQ; sem ninguém com esse perfil, toda a equipe). Ganha quem tem menos nas mãos (sem carga
     primeiro, depois a fila mais curta), uma folha por pessoa neste lote antes de repetir alguém, e nunca quem já
-    trabalhou numa passagem anterior da folha, se houver outra pessoa (a revisão é às cegas)."""
+    trabalhou numa passagem anterior da folha, se houver outra pessoa (a revisão é às cegas). `sub_equipe` troca a
+    sub-equipe das etapas pela que o supervisor escolheu no diálogo (D-198): 0 = toda a equipe, um id = essa."""
     folhas = ex.todos(
         "SELECT l.id AS id_lote, l.tipo, l.cod_projeto, le.id AS id_lote_etapa, "
         "mapcartacomp.f_rotulo(l.tipo, l.nome, le.revisao) AS folha_revisao, t.nome AS tema, fe.nome AS etapa, "
@@ -235,7 +242,10 @@ def sugestao(ex: Executor, uf: str, id_lotes: List[int], lote_etapas: Optional[L
             for p in equipes[f["cod_projeto"]]:
                 pessoas.setdefault(p["conta"], {**p, "na_fila": filas.get(p["conta"], 0)})
     neste = dict.fromkeys(pessoas, 0)
-    subs = dse.membros(ex, [f["id_sub_equipe"] for f in folhas])
+    subs = dse.escolher(ex, uf, [f["id_sub_equipe"] for f in folhas], sub_equipe)
+    if sub_equipe:
+        for f in folhas:
+            f["id_sub_equipe"] = sub_equipe
     # Nome de quem tem cargas e saiu da equipe (perdeu o perfil): o diálogo mostra de quem a folha sai.
     contas = {x.rsplit("|", 1)[0] for f in folhas for x in (f["com"] or [])}
     nomes = {c: p["nome"] for c, p in pessoas.items()}
