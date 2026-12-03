@@ -93,7 +93,6 @@ export type Eu = {
   papel: Papel | null
   papel_rotulo: string
   gerente: boolean
-  equipe: string | null
 }
 
 export type Carga = {
@@ -510,6 +509,8 @@ export type FolhaDistribuir = {
   anteriores: string[]
   com: { conta: string; nome: string; pendentes: number }[]
   sugerida: string | null
+  // Sub-equipe da etapa (D-194): essas pessoas vêm primeiro na escolha; nula = toda a equipe.
+  sub_equipe: { id: number; nome: string; contas: string[] } | null
 }
 export type PessoaDistribuir = { conta: string; nome: string; perfis: string | null; pendentes: number; na_fila: number }
 export type SugestaoDistribuicao = { folhas: FolhaDistribuir[]; pessoas: PessoaDistribuir[] }
@@ -521,11 +522,12 @@ export type SugestaoDistribuicaoCQ = {
   fora: { id_lote: number; folha_revisao?: string; motivo: string }[]
   elementos: ElementoDistribuirCQ[]
   total: number
-  origem: 'atual' | 'ultima' | 'igual'
+  origem: 'atual' | 'ultima' | 'igual' | 'sub_equipe' | 'nenhuma'
   origem_folha: string | null
   sem_perfil_v: boolean
+  sub_equipe: string | null
   // nao_avalia: as folhas desta seleção que a pessoa executou (ela fica só fora delas)
-  pessoas: { conta: string; nome: string; pendentes: number; motivo: string | null; com: number; peso: number; nao_avalia: string[] }[]
+  pessoas: { conta: string; nome: string; pendentes: number; motivo: string | null; com: number; peso: number; nao_avalia: string[]; na_sub_equipe: boolean }[]
 }
 export type ResultadoDistribuicaoCQ = {
   previa: boolean
@@ -631,6 +633,9 @@ export type EtapaFluxo = {
   lqa: number | null
   passagens?: number
   atividades: { id: number; nome: string; geracao?: string }[]
+  // Sub-equipe que faz a etapa (D-194): a sugestão de quem recebe sai dela primeiro. Nula = toda a equipe.
+  id_sub_equipe?: number | null
+  sub_equipe?: string | null
 }
 
 export type FluxoCompleto = {
@@ -657,7 +662,13 @@ export type EstadoLote = {
 
 export type Historico = { em: string; acao: string; observacao: string | null; por: string; por_nome: string; etapa: string; instancia: number }
 
-export type Pessoa = { conta: string; nome: string; perfis: string; pendentes: number; folhas: number; ultima: string | null }
+export type Pessoa = { conta: string; nome: string; perfis: string; pendentes: number; folhas: number; ultima: string | null; fora_da_equipe?: boolean }
+// Sub-equipes da unidade (D-194): pessoas que fazem certas etapas dos fluxos; prioridade ao distribuir, nunca filtro.
+export type EtapaSubEquipe = { id: number; id_sub_equipe: number | null; nome: string; fase: string; ordem: number; id_fluxo: number; fluxo: string; ativo: boolean; abertas: number }
+export type SubEquipe = { id: number; nome: string; pessoas: { conta: string; nome: string; fora_da_equipe: boolean }[]; etapas: EtapaSubEquipe[] }
+export type ListaSubEquipes = { itens: SubEquipe[]; sem_sub_equipe: EtapaSubEquipe[] }
+// Equipe › Tirar da equipe / Trazer de volta (D-194): as folhas que esperavam na fila da pessoa saem da fila.
+export type ResultadoFora = { conta: string; fora_da_equipe: boolean; pendentes: number; folhas: number; sairam_da_fila: { id_lote_etapa: number; folha_revisao: string }[] }
 // Equipe › Passar pendentes: cargas que foram na hora, as que ficaram a atribuir e as folhas que entraram na fila.
 export type ResultadoPassar = {
   agora: number

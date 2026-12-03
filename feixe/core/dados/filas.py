@@ -16,6 +16,7 @@ from typing import Dict, List, Optional
 from .. import papeis
 from . import ErroDados, Executor, novo_uuid
 from . import cargas as dc
+from . import sub_equipes as dse
 
 _ABERTAS = "('pendente', 'em_andamento')"
 
@@ -66,6 +67,7 @@ def _conferir(ex: Executor, uf: str, responsavel: str, id_lote_etapa: int) -> Di
     if not p["cargas"]:
         raise ErroDados(f"o lote {p['folha']} ainda não tem cargas: gere as cargas antes de pôr na fila")
     if responsavel not in {r["conta"] for r in dc.equipe(ex, uf, p["cod_projeto"])}:
+        dc.recusar_fora_da_equipe(ex, responsavel)
         raise ErroDados(
             f"{responsavel} não pode receber cargas deste lote (conta ativa, lotação {uf} e perfil O, V ou S)"
         )
@@ -74,8 +76,16 @@ def _conferir(ex: Executor, uf: str, responsavel: str, id_lote_etapa: int) -> Di
 
 def adicionar(ex: Executor, uf: str, responsavel: str, id_lote_etapa: int, puxar_agora: bool = True) -> Dict:
     """Põe a folha (passagem aberta e com cargas, da UF) no fim da fila da pessoa. Se a pessoa está sem carga pendente,
-    a fila anda na hora: volta em `atribuida` o que ela recebeu (com `puxar_agora`; senão, quem chama puxa depois)."""
+    a fila anda na hora: volta em `atribuida` o que ela recebeu (com `puxar_agora`; senão, quem chama puxa depois).
+    Pessoa de fora da sub-equipe da etapa entra do mesmo jeito; `fora_da_sub_equipe` traz o nome dela para o aviso."""
     p = _conferir(ex, uf, responsavel, id_lote_etapa)
+    sub = ex.um(
+        "SELECT s.nome, EXISTS (SELECT 1 FROM mapcartacomp.sub_equipe_pessoa sp WHERE sp.id_sub_equipe = s.id "
+        " AND sp.usuario = %s) AS dela FROM mapcartacomp.lote_etapa le "
+        "JOIN mapcartacomp.fluxo_etapa fe ON fe.id = le.id_fluxo_etapa "
+        "JOIN mapcartacomp.sub_equipe s ON s.id = fe.id_sub_equipe WHERE le.id = %s",
+        (responsavel, id_lote_etapa),
+    )
     ja = ex.um(
         "SELECT f.responsavel, coalesce(u.nom_usuario::text, f.responsavel) AS nome FROM mapcartacomp.fila_folha f "
         "LEFT JOIN mapcartctrl.t_usuario u ON u.nom_contausuario = f.responsavel "
@@ -96,6 +106,7 @@ def adicionar(ex: Executor, uf: str, responsavel: str, id_lote_etapa: int, puxar
     )
     # Quem está sem carga pendente não vai concluir nada para a fila andar: recebe já a primeira folha da fila.
     item["atribuida"] = puxar(ex, responsavel) if puxar_agora else None
+    item["fora_da_sub_equipe"] = sub["nome"] if sub and not sub["dela"] else None
     return item
 
 
@@ -178,14 +189,16 @@ def _perfis_da_fase(fase: Optional[str]) -> tuple:
 
 
 def sugestao(ex: Executor, uf: str, id_lotes: List[int], lote_etapas: Optional[List[int]] = None) -> Dict:
-    """Para cada folha, a passagem aberta com cargas a atribuir e a pessoa sugerida: entre as de perfil da fase no
-    projeto (pela hierarquia, O, V ou S na produção e V ou S no CQ; sem ninguém com esse perfil, toda a equipe), quem
-    tem menos nas mãos (sem carga primeiro, depois a fila mais curta), uma folha por pessoa neste lote antes de repetir
-    alguém, e nunca quem já trabalhou numa passagem anterior da folha, se houver outra pessoa (a revisão é às cegas)."""
+    """Para cada folha, a passagem aberta com cargas a atribuir e a pessoa sugerida: da sub-equipe da etapa, se ela
+    tem uma (D-194; `sub_equipe` volta com o nome e as contas, para o diálogo pôr essas pessoas primeiro), repetindo
+    gente dela antes de sair dela; senão, entre as de perfil da fase no projeto (pela hierarquia, O, V ou S na
+    produção e V ou S no CQ; sem ninguém com esse perfil, toda a equipe). Ganha quem tem menos nas mãos (sem carga
+    primeiro, depois a fila mais curta), uma folha por pessoa neste lote antes de repetir alguém, e nunca quem já
+    trabalhou numa passagem anterior da folha, se houver outra pessoa (a revisão é às cegas)."""
     folhas = ex.todos(
         "SELECT l.id AS id_lote, l.tipo, l.cod_projeto, le.id AS id_lote_etapa, "
         "mapcartacomp.f_rotulo(l.tipo, l.nome, le.revisao) AS folha_revisao, t.nome AS tema, fe.nome AS etapa, "
-        "fe.fase, (SELECT count(*) FROM mapcartacomp.carga_trabalho c WHERE c.id_lote_etapa = le.id "
+        "fe.fase, fe.id_sub_equipe, (SELECT count(*) FROM mapcartacomp.carga_trabalho c WHERE c.id_lote_etapa = le.id "
         " AND c.responsavel IS NULL AND NOT c.concluido) AS a_atribuir, "
         "(SELECT count(*) FROM mapcartacomp.carga_trabalho c WHERE c.id_lote_etapa = le.id) AS cargas, "
         "(SELECT f.responsavel FROM mapcartacomp.fila_folha f WHERE f.id_lote_etapa = le.id "
@@ -222,6 +235,7 @@ def sugestao(ex: Executor, uf: str, id_lotes: List[int], lote_etapas: Optional[L
             for p in equipes[f["cod_projeto"]]:
                 pessoas.setdefault(p["conta"], {**p, "na_fila": filas.get(p["conta"], 0)})
     neste = dict.fromkeys(pessoas, 0)
+    subs = dse.membros(ex, [f["id_sub_equipe"] for f in folhas])
     # Nome de quem tem cargas e saiu da equipe (perdeu o perfil): o diálogo mostra de quem a folha sai.
     contas = {x.rsplit("|", 1)[0] for f in folhas for x in (f["com"] or [])}
     nomes = {c: p["nome"] for c, p in pessoas.items()}
@@ -238,13 +252,19 @@ def sugestao(ex: Executor, uf: str, id_lotes: List[int], lote_etapas: Optional[L
         com = [x.rsplit("|", 1) for x in (f["com"] or [])]
         f["com"] = [{"conta": c, "nome": nomes.get(c, c), "pendentes": int(n)} for c, n in com]
         f["sugerida"] = None
+        sub = subs.get(f.pop("id_sub_equipe"))
+        f["sub_equipe"] = sub
         if not f["a_atribuir"] or f["na_fila_de"] or f["com"]:
             f["sugerida"] = f["na_fila_de"]
             continue
         equipe = equipes[f["cod_projeto"]]
         perfis = _perfis_da_fase(f["fase"])
         pool = [p for p in equipe if any(f":{x}" in (p["perfis"] or "") for x in perfis)] or equipe
-        livres = [p for p in pool if p["conta"] not in f["anteriores"]] or pool
+        # Sub-equipe da etapa primeiro (D-194), repetindo gente dela antes de sair; a revisão às cegas vale mais do que
+        # a sub-equipe: quem fez a passagem anterior só recebe se ninguém mais da unidade puder.
+        da_sub = [p for p in pool if sub and p["conta"] in sub["contas"]]
+        cegos = [p for p in pool if p["conta"] not in f["anteriores"]]
+        livres = [p for p in da_sub if p["conta"] not in f["anteriores"]] or cegos or da_sub or pool
         if not livres:
             continue
 

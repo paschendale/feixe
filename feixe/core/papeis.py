@@ -55,7 +55,7 @@ SQL_PERFIS = (
     "JOIN mapcartctrl.t_projeto pr ON pr.cod_projeto = p.cd_projeto "
     "WHERE p.cd_usuario = %s ORDER BY pr.nom_projeto"
 )
-SQL_FEIXE = "SELECT equipe, gerente, ativo FROM mapcartacomp.usuario_feixe WHERE usuario = %s"
+SQL_FEIXE = "SELECT gerente, ativo FROM mapcartacomp.usuario_feixe WHERE usuario = %s"
 
 
 def elegivel(conta: Optional[Dict]) -> bool:
@@ -141,7 +141,6 @@ def montar(conta: str, usuario: Optional[Dict], perfis: List[Dict], feixe: Optio
         "papel": papel,
         "papel_rotulo": ROTULO.get(papel, "Sem papel"),
         "gerente": gerente,
-        "equipe": (feixe or {}).get("equipe") if feixe_ativo else None,
     }
 
 

@@ -22,7 +22,7 @@ export default function Filas() {
   const { eu } = useSessao()
   const { painel, lotes } = usePainel()
   const { dados: filas, erro, recarregar } = useApi<TFilas>('/api/filas', ['fila', 'lote', 'carga'])
-  const { dados: equipe } = useApi<{ itens: Pessoa[] }>('/api/equipe', ['carga', 'fila'])
+  const { dados: equipe } = useApi<{ itens: Pessoa[] }>('/api/equipe', ['carga', 'fila', 'equipe'])
   const [ocupado, setOcupado] = useState(false)
 
   if (!filas || !equipe || !painel.dados || !lotes.dados)
@@ -64,12 +64,14 @@ export default function Filas() {
 
   const adicionar = (pessoa: Pessoa, c: Candidata) =>
     rodar(
-      () => enviar<{ atribuida: { folha_revisao: string; atribuidas: number } | null }>('/api/filas', { responsavel: pessoa.conta, id_lote_etapa: c.id_lote_etapa }),
+      () => enviar<{ atribuida: { folha_revisao: string; atribuidas: number } | null; fora_da_sub_equipe: string | null }>('/api/filas', { responsavel: pessoa.conta, id_lote_etapa: c.id_lote_etapa }),
       (r) => {
-        const a = (r as { atribuida: { folha_revisao: string; atribuidas: number } | null }).atribuida
+        const { atribuida: a, fora_da_sub_equipe: sub } = r as { atribuida: { folha_revisao: string; atribuidas: number } | null; fora_da_sub_equipe: string | null }
+        // Fora da sub-equipe da etapa (D-194) entra do mesmo jeito: só o aviso.
+        const aviso = sub ? ` ${nomeCurto(pessoa.nome)} não é da sub-equipe ${sub}, que faz esta etapa.` : ''
         return a
-          ? `${nomeCurto(pessoa.nome)} estava sem carga: ${c.tipo === 'folha' ? 'a' : 'o'} ${a.folha_revisao} já foi ${c.tipo === 'folha' ? 'atribuída' : 'atribuído'} (${num(a.atribuidas)} cargas).`
-          : `${c.rotulo.split(' · ')[0]} na fila de ${nomeCurto(pessoa.nome)}.`
+          ? `${nomeCurto(pessoa.nome)} estava sem carga: ${c.tipo === 'folha' ? 'a' : 'o'} ${a.folha_revisao} já foi ${c.tipo === 'folha' ? 'atribuída' : 'atribuído'} (${num(a.atribuidas)} cargas).${aviso}`
+          : `${c.rotulo.split(' · ')[0]} na fila de ${nomeCurto(pessoa.nome)}.${aviso}`
       },
     )
   const mover = (fila: ItemFila[], i: number, d: -1 | 1) => {

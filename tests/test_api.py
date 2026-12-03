@@ -88,7 +88,7 @@ def test_eu_com_consultar_falso():
     assert status == 200
     assert eu["conta"] == "u_7654321" and eu["nome"] == "Beltrano"
     assert eu["uf"] is None and eu["papel"] == "supervisor" and eu["papel_rotulo"] == "Supervisor"
-    assert eu["gerente"] is False and eu["equipe"] is None
+    assert eu["gerente"] is False and "equipe" not in eu
     assert not any("pg_roles" in s or "pg_auth_members" in s or "pg_has_role" in s for s in vistos)
 
 

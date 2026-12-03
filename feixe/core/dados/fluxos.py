@@ -12,6 +12,7 @@ from typing import Dict, List, Optional
 from ..cq import amostragem as am
 from . import ErroDados, Executor, novo_uuid
 from . import cq as dcq
+from . import sub_equipes as dse
 
 ABERTAS = ("pendente", "em_andamento")
 CAMPOS_ETAPA = (
@@ -63,6 +64,7 @@ def listar(ex: Executor, uf: Optional[str]) -> List[Dict]:
     etapas = ex.todos(
         "SELECT fe.id, fe.id_fluxo, fe.ordem, fe.fase, fa.nome AS fase_nome, fe.nome, fe.obrigatoria, fe.repetivel, "
         "fe.conta_revisao, fe.fracao_critica::float8 AS fracao_critica, fe.nivel_inspecao, fe.lqa::float8 AS lqa, "
+        "fe.id_sub_equipe, (SELECT s.nome FROM mapcartacomp.sub_equipe s WHERE s.id = fe.id_sub_equipe) AS sub_equipe, "
         "(SELECT count(*) FROM mapcartacomp.lote_etapa le WHERE le.id_fluxo_etapa = fe.id) AS passagens, "
         "coalesce((SELECT json_agg(json_build_object('id', a.id, 'nome', a.nome, 'geracao', a.geracao) "
         "ORDER BY a.nome) "
@@ -129,7 +131,9 @@ def _padrao_cq(e: Dict, i: int) -> None:
 
 def _gravar_etapas(ex: Executor, id_fluxo: int, etapas: List[Dict]) -> None:
     """Etapas com id são atualizadas, sem id são criadas, e as que sumiram são apagadas (só se não têm passagem).
-    A ordem é a da lista; a unicidade de (fluxo, ordem) é adiada para permitir reordenar."""
+    A ordem é a da lista; a unicidade de (fluxo, ordem) é adiada para permitir reordenar. A sub-equipe da etapa
+    (`id_sub_equipe`, D-194) só muda quando vem na etapa: a cópia de outra unidade não leva a sub-equipe."""
+    uf = ex.um("SELECT uf FROM mapcartacomp.fluxo WHERE id = %s", (id_fluxo,))["uf"]
     ex.executar("SET CONSTRAINTS ALL DEFERRED")
     atuais = {
         r["id"]: r
@@ -168,6 +172,9 @@ def _gravar_etapas(ex: Executor, id_fluxo: int, etapas: List[Dict]) -> None:
                 f"VALUES (%s, {', '.join(['%s'] * len(CAMPOS_ETAPA))}) RETURNING id",
                 (id_fluxo,) + valores,
             )["id"]
+        if "id_sub_equipe" in e:
+            sub = dse.conferir(ex, uf, None if e["id_sub_equipe"] in (None, "") else int(e["id_sub_equipe"]))
+            ex.executar("UPDATE mapcartacomp.fluxo_etapa SET id_sub_equipe = %s WHERE id = %s", (sub, id_etapa))
         ids = sorted(set(e.get("atividades") or []))
         ex.executar(
             "DELETE FROM mapcartacomp.fluxo_etapa_atividade WHERE id_fluxo_etapa = %s AND NOT id_atividade = ANY(%s)",

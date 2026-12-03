@@ -20,6 +20,12 @@ from .lotes import uf_de
 EXECUTORES = ("operador", "avaliador", "supervisor")
 
 
+def _booleano(v) -> bool:
+    if not isinstance(v, bool):
+        raise ValueError(v)
+    return v
+
+
 def _no_qgis(ctx, nome: str, *args) -> None:
     """Ação no QGIS quando ele está lá (no painel de teste, sem QGIS, segue sem ela)."""
     with contextlib.suppress(ErroApi):
@@ -181,9 +187,22 @@ def registrar(r, ctx) -> None:
 
     @r.rota("GET", "/api/equipe", exige=("supervisor",))
     def _equipe(req):
+        # Sem `todos`, só quem pode receber cargas; com `todos=1`, também quem está fora da equipe (D-194), marcado.
         projeto = req.query.get("projeto")
+        todos = req.query.get("todos") in ("1", "true")
         with ctx.tx() as ex:
-            return 200, {"itens": dc.equipe(ex, uf_de(ctx.eu()), inteiro(projeto, "projeto") if projeto else None)}
+            itens = dc.equipe(ex, uf_de(ctx.eu()), inteiro(projeto, "projeto") if projeto else None, com_fora=todos)
+            return 200, {"itens": itens}
+
+    @r.rota("POST", "/api/equipe/fora", exige=("supervisor",))
+    def _fora(req):
+        conta = campo(req, "conta", str)
+        fora = campo(req, "fora", _booleano)
+        with ctx.tx() as ex:
+            res = dc.marcar_fora(ex, uf_de(ctx.eu()), conta, fora)
+        ctx.publicar("fila", {"responsavel": conta})
+        ctx.publicar("equipe", {"conta": conta, "fora_da_equipe": fora})
+        return 200, res
 
     @r.rota("POST", "/api/cargas/descartar", exige=("supervisor",))
     def _descartar(req):

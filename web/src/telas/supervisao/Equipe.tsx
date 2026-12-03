@@ -1,9 +1,10 @@
 import { useState } from 'react'
+import { UserMinus, UserPlus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
-import { Carregando, Colunas, Conteudo, Fichas, NomePessoa, RotuloEstavel, Selo, Tabela } from '@/components/ds'
+import { Carregando, Colunas, Conteudo, Fichas, NomePessoa, RotuloEstavel, Segmentado, Selo, Tabela } from '@/components/ds'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import type { Pessoa, ResultadoPassar } from '@/lib/api'
+import type { ListaSubEquipes, Pessoa, ResultadoFora, ResultadoPassar } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
 import { contarLotes, lista, nomeCompleto, nomeCurto, num, parado, plural, quando } from '@/lib/formato'
 import { href, navegar, useRota } from '@/lib/rotas'
@@ -12,6 +13,7 @@ import { enviar, useApi } from '@/lib/useApi'
 import { cn } from '@/lib/utils'
 import { unidadeDe } from '../inicio/Inicio'
 import { rotuloCurto, usePainel } from '../inicio/ResumoSupervisao'
+import SubEquipes from './SubEquipes'
 
 const PERFIL: Record<string, string> = { O: 'Operador', V: 'Avaliador', S: 'Supervisor', C: 'Consulta', I: 'Consulta' }
 
@@ -19,14 +21,20 @@ const PERFIL: Record<string, string> = { O: 'Operador', V: 'Avaliador', S: 'Supe
 const perfis = (s: string) => [...new Set(s.split(',').map((x) => PERFIL[x.trim().split(':').pop() ?? ''] ?? x.trim()))].join(', ')
 
 // Supervisão › Equipe: quem pode receber cargas, onde está e há quanto tempo não conclui. Quem está sem carga vem
-// primeiro, depois quem está há mais tempo sem concluir.
+// primeiro, depois quem está há mais tempo sem concluir. Quem tem perfil no SGBC mas não trabalha na equipe sai das
+// escolhas por "Tirar da equipe" (D-194) e fica numa lista recolhida embaixo, de onde volta.
 export default function Equipe() {
   const avisar = useAvisar()
   const { eu } = useSessao()
   const rota = useRota()
   const { painel, lotes } = usePainel()
-  const { dados: equipe, erro } = useApi<{ itens: Pessoa[] }>('/api/equipe', ['carga'])
+  const { dados: equipe, erro } = useApi<{ itens: Pessoa[] }>('/api/equipe?todos=1', ['carga', 'equipe', 'fila'])
   const [passar, setPassar] = useState<{ de: string; para: string } | null>(null)
+  // Tirar da equipe: `para` diz o que fazer com as pendentes ('' ficam com a pessoa, '-' a atribuir, ou uma conta).
+  const [tirar, setTirar] = useState<{ conta: string; para: string } | null>(null)
+  const [verFora, setVerFora] = useState(false)
+  const { dados: subs } = useApi<ListaSubEquipes>('/api/sub_equipes', ['equipe', 'fluxo'])
+  const ver = rota.query.get('ver') === 'sub_equipes' ? 'sub_equipes' : 'pessoas'
   const [enviando, setEnviando] = useState(false)
   const p = painel.dados
   const ativa = rota.query.get('grupo') ?? 'todas'
@@ -56,6 +64,36 @@ export default function Equipe() {
     }
   }
 
+  async function marcar(x: Pessoa, fora: boolean, paraPendentes = '') {
+    setEnviando(true)
+    try {
+      const partes: string[] = []
+      if (fora && paraPendentes && x.pendentes > 0) {
+        const para = paraPendentes === '-' ? null : paraPendentes
+        const r = await enviar<ResultadoPassar>('/api/equipe/passar', { de: x.conta, para })
+        const nome = nomeCurto(equipe?.itens.find((y) => y.conta === para)?.nome)
+        if (!para) partes.push(`${plural(r.liberadas, 'carga ficou', 'cargas ficaram')} a atribuir`)
+        else {
+          if (r.agora > 0) partes.push(`${plural(r.agora, 'carga passou', 'cargas passaram')} para ${nome} agora`)
+          if (r.na_fila.length > 0) partes.push(`${lista(r.na_fila.map((f) => f.folha_revisao))} ${r.na_fila.length === 1 ? 'entrou' : 'entraram'} na fila de ${nome}`)
+        }
+      }
+      const r = await enviar<ResultadoFora>('/api/equipe/fora', { conta: x.conta, fora })
+      const quem = nomeCurto(x.nome)
+      if (!fora) avisar(`${quem} voltou para a equipe e pode receber cargas de novo.`)
+      else {
+        if (r.sairam_da_fila.length > 0) partes.push(`${lista(r.sairam_da_fila.map((f) => f.folha_revisao))} ${r.sairam_da_fila.length === 1 ? 'saiu' : 'saíram'} da fila`)
+        if (!paraPendentes && x.pendentes > 0) partes.push(`as ${plural(x.pendentes, 'pendente continua', 'pendentes continuam')} com ${quem}`)
+        avisar(`${quem} saiu da equipe${partes.length ? `: ${partes.join('; ')}` : ''}.`)
+      }
+      setTirar(null)
+    } catch (e) {
+      avisar((e as Error).message, 'erro')
+    } finally {
+      setEnviando(false)
+    }
+  }
+
   if (!equipe || !p)
     return (
       <Conteudo>
@@ -67,10 +105,36 @@ export default function Equipe() {
   const grupo = (c: string) => p.grupos.find((g) => g.chave === c)
   const nomeLote = (id: number) => lotes.dados?.itens.find((l) => l.id === id)?.folha_revisao ?? `#${id}`
   const contar = (ids: number[]) => contarLotes(ids.map((id) => ({ tipo: lotes.dados?.itens.find((l) => l.id === id)?.tipo })))
-  const linhas = equipe.itens
-    .map((x) => ({ ...x, painel: doPainel.get(x.conta) }))
-    .filter((x) => ativa === 'todas' || x.painel?.grupos.includes(ativa))
-    .sort((a, b) => Number(a.pendentes > 0) - Number(b.pendentes > 0) || Number(!a.ultima) - Number(!b.ultima) || (a.ultima ?? '').localeCompare(b.ultima ?? '') || a.nome.localeCompare(b.nome))
+  const naEquipe = equipe.itens.filter((x) => !x.fora_da_equipe)
+  // Pessoas | Sub-equipes (D-194).
+  const abas = (
+    <Segmentado
+      rotulo="Equipe"
+      ativa={ver}
+      escolher={(id) => navegar(`supervisao/equipe${id === 'sub_equipes' ? '?ver=sub_equipes' : ''}`)}
+      opcoes={[
+        { id: 'pessoas', rotulo: 'Pessoas' },
+        { id: 'sub_equipes', rotulo: 'Sub-equipes', contagem: subs ? num(subs.itens.length) : undefined },
+      ]}
+    />
+  )
+  if (ver === 'sub_equipes')
+    return (
+      <Conteudo>
+        {abas}
+        <SubEquipes equipe={naEquipe} />
+      </Conteudo>
+    )
+  // Sub-equipes de cada pessoa, para a coluna da tabela.
+  const subsDe = new Map<string, string[]>()
+  for (const sub of subs?.itens ?? []) for (const x of sub.pessoas) subsDe.set(x.conta, [...(subsDe.get(x.conta) ?? []), sub.nome])
+  const ordenar = (xs: Pessoa[]) =>
+    xs
+      .map((x) => ({ ...x, painel: doPainel.get(x.conta) }))
+      .filter((x) => ativa === 'todas' || x.painel?.grupos.includes(ativa))
+      .sort((a, b) => Number(a.pendentes > 0) - Number(b.pendentes > 0) || Number(!a.ultima) - Number(!b.ultima) || (a.ultima ?? '').localeCompare(b.ultima ?? '') || a.nome.localeCompare(b.nome))
+  const linhas = ordenar(naEquipe)
+  const foraLinhas = ordenar(equipe.itens.filter((x) => x.fora_da_equipe))
   const semCarga = linhas.filter((x) => !x.pendentes)
   const paradas = linhas.filter((x) => x.pendentes && parado(x.ultima))
   // "Dar cargas" leva à produção com cargas a atribuir; para quem só avalia (perfil V), às amostras sem avaliador.
@@ -88,8 +152,176 @@ export default function Equipe() {
     return g.fase === 'cq' && por?.[c] ? `${rotuloCurto(g)} (${plural(por[c], 'amostra', 'amostras')})` : rotuloCurto(g)
   }
 
+  type Linha = (typeof linhas)[number]
+
+  // Passar pendentes: os destinos são só quem está na equipe.
+  const popoverPassar = (x: Linha) => (
+    <Popover open={passar?.de === x.conta} onOpenChange={(v) => setPassar(v ? { de: x.conta, para: '' } : null)}>
+      <PopoverTrigger asChild>
+        <Button size="sm" variant="outline" className="min-w-0 flex-1">
+          Passar pendentes…
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent>
+        <div className="flex flex-col gap-1">
+          <p className="font-semibold">Passar as {plural(x.pendentes, 'pendente', 'pendentes')}</p>
+          <p className="text-nota text-muted-foreground">Um lote por pessoa: o que não couber agora entra na fila de quem recebe. As concluídas ficam com {nomeCurto(x.nome)}.</p>
+        </div>
+        <Select value={passar?.para ?? ''} onChange={(e) => passar && setPassar({ ...passar, para: e.target.value })} aria-label="Para quem">
+          <option value="">Para quem?</option>
+          <option value="-">Ninguém (a atribuir)</option>
+          {naEquipe
+            .filter((y) => y.conta !== x.conta)
+            .map((y) => (
+              <option key={y.conta} value={y.conta} title={nomeCompleto(y.nome, y.conta)}>
+                {y.nome}
+              </option>
+            ))}
+        </Select>
+        <div className="flex justify-end gap-2">
+          <Button size="sm" variant="ghost" onClick={() => setPassar(null)}>
+            Cancelar
+          </Button>
+          <Button size="sm" disabled={!passar?.para || enviando} onClick={aplicar}>
+            <RotuloEstavel ocupado={enviando} rotulo="Passar" rotuloOcupado="Passando…" />
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+
+  // Tirar da equipe: some das escolhas de quem recebe cargas e amostras; acesso, cargas e histórico ficam.
+  const popoverTirar = (x: Linha) => (
+    <Popover open={tirar?.conta === x.conta} onOpenChange={(v) => setTirar(v ? { conta: x.conta, para: '' } : null)}>
+      <PopoverTrigger asChild>
+        <Button size="icon-sm" variant="ghost" aria-label={`Tirar ${nomeCurto(x.nome)} da equipe`} title="Tirar da equipe">
+          <UserMinus />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent>
+        <div className="flex flex-col gap-1">
+          <p className="font-semibold">Tirar {nomeCurto(x.nome)} da equipe</p>
+          <p className="text-nota text-muted-foreground">
+            Sai das escolhas de quem recebe cargas e amostras{subsDe.get(x.conta) ? ` e das sugestões das sub-equipes (${subsDe.get(x.conta)!.join(', ')})` : ''}, e as folhas na fila dele saem da fila. Continua usando o Feixe com o perfil do SGBC, e o que fez fica no histórico. Volta quando você quiser, pela lista de quem está fora.
+          </p>
+        </div>
+        {x.pendentes > 0 && (
+          <Select value={tirar?.para ?? ''} onChange={(e) => tirar && setTirar({ ...tirar, para: e.target.value })} aria-label="As pendentes">
+            <option value="">{`As ${plural(x.pendentes, 'pendente continua', 'pendentes continuam')} com ${nomeCurto(x.nome)}`}</option>
+            <option value="-">Pendentes ficam a atribuir</option>
+            {naEquipe
+              .filter((y) => y.conta !== x.conta)
+              .map((y) => (
+                <option key={y.conta} value={y.conta} title={nomeCompleto(y.nome, y.conta)}>
+                  Passar as pendentes para {y.nome}
+                </option>
+              ))}
+          </Select>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button size="sm" variant="ghost" onClick={() => setTirar(null)}>
+            Cancelar
+          </Button>
+          <Button size="sm" disabled={enviando} onClick={() => marcar(x, true, tirar?.para ?? '')}>
+            <RotuloEstavel ocupado={enviando} rotulo="Tirar da equipe" rotuloOcupado="Tirando…" />
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+
+  const linha = (x: Linha, fora: boolean) => {
+    const alerta = !fora && x.pendentes > 0 && parado(x.ultima)
+    const onde = x.painel?.grupos.map((c) => ondeDe(c, x.painel?.por_grupo)) ?? []
+    const destino = destinoDe(x)
+    const folhas = x.painel?.lotes ?? []
+    const textoOnde = `${lista(onde)}${folhas.length > 0 ? ` · ${folhas.length <= 2 ? lista(folhas.map(nomeLote)) : contar(folhas)}` : ''}`
+    const trazer = (
+      <Button size="sm" variant="outline" className="min-w-0 flex-1" disabled={enviando} onClick={() => marcar(x, false)}>
+        Trazer de volta
+      </Button>
+    )
+    return (
+      <tr key={x.conta} className={fora ? 'text-muted-foreground' : undefined}>
+        <td className="truncate font-medium" title={nomeCompleto(x.nome, x.conta)}>
+          <NomePessoa nome={x.nome} conta={x.conta} />
+          {x.conta === eu?.conta ? ' (você)' : ''}
+        </td>
+        <td className="truncate text-muted-foreground" title={perfis(x.perfis)}>
+          {perfis(x.perfis)}
+        </td>
+        <td className="truncate" title={subsDe.get(x.conta)?.join(', ')}>
+          {subsDe.get(x.conta) ? <span className={cn(fora && 'line-through')}>{subsDe.get(x.conta)!.join(', ')}</span> : <span className="text-muted-foreground">—</span>}
+        </td>
+        <td className="truncate" title={x.pendentes ? textoOnde : undefined}>
+          {x.pendentes ? (
+            <>
+              {lista(onde)}
+              {folhas.length > 0 && <span className="text-muted-foreground"> · {folhas.length <= 2 ? lista(folhas.map(nomeLote)) : contar(folhas)}</span>}
+            </>
+          ) : fora ? (
+            '—'
+          ) : (
+            <Selo tom="alerta">sem carga</Selo>
+          )}
+        </td>
+        <td className="tab text-right">{num(x.pendentes)}</td>
+        <td className="tab text-right">{num(x.painel?.concluidas_7d ?? 0)}</td>
+        <td className={cn('truncate', alerta && 'font-semibold text-alerta')}>{quando(x.ultima)}</td>
+        <td>
+          <div className="flex items-center justify-end gap-1">
+            {fora ? (
+              <>
+                {x.pendentes > 0 && popoverPassar(x)}
+                {x.pendentes > 0 ? (
+                  <Button size="icon-sm" variant="ghost" disabled={enviando} onClick={() => marcar(x, false)} aria-label={`Trazer ${nomeCurto(x.nome)} de volta`} title="Trazer de volta">
+                    <UserPlus />
+                  </Button>
+                ) : (
+                  trazer
+                )}
+              </>
+            ) : (
+              <>
+                {x.pendentes ? (
+                  popoverPassar(x)
+                ) : destino ? (
+                  <Button size="sm" variant="outline" className="min-w-0 flex-1" asChild>
+                    <a href={href('supervisao/folhas', { grupo: destino.chave, atribuir: 1 })}>{destino.fase === 'cq' ? 'Dar amostras' : 'Dar cargas'}</a>
+                  </Button>
+                ) : (
+                  <span className="flex-1" />
+                )}
+                {popoverTirar(x)}
+              </>
+            )}
+          </div>
+        </td>
+      </tr>
+    )
+  }
+
+  const cabecalho = (
+    <>
+      <Colunas larguras={[undefined, 120, 150, '20%', 90, 110, 130, 216]} />
+      <thead>
+        <tr>
+          <th>Pessoa</th>
+          <th>Perfil no SGBC</th>
+          <th>Sub-equipes</th>
+          <th>Onde está</th>
+          <th className="text-right">Pendentes</th>
+          <th className="text-right whitespace-nowrap">Em 7 dias</th>
+          <th>Última conclusão</th>
+          <th />
+        </tr>
+      </thead>
+    </>
+  )
+
   return (
     <Conteudo>
+      {abas}
       <Fichas
         rotulo="Atividade em produção"
         ativa={ativa}
@@ -124,97 +356,25 @@ export default function Equipe() {
         )}
       </p>
 
-      <Tabela fixa largura={900}>
-          <Colunas larguras={[undefined, 130, '24%', 96, 150, 150, 184]} />
-          <thead>
-            <tr>
-              <th>Pessoa</th>
-              <th>Perfil no SGBC</th>
-              <th>Onde está</th>
-              <th className="text-right">Pendentes</th>
-              <th className="text-right whitespace-nowrap">Concluídas em 7 dias</th>
-              <th>Última conclusão</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {linhas.map((x) => {
-              const alerta = x.pendentes > 0 && parado(x.ultima)
-              const onde = x.painel?.grupos.map((c) => ondeDe(c, x.painel?.por_grupo)) ?? []
-              const destino = destinoDe(x)
-              const folhas = x.painel?.lotes ?? []
-              const textoOnde = `${lista(onde)}${folhas.length > 0 ? ` · ${folhas.length <= 2 ? lista(folhas.map(nomeLote)) : contar(folhas)}` : ''}`
-              return (
-                <tr key={x.conta}>
-                  <td className="truncate font-medium" title={nomeCompleto(x.nome, x.conta)}>
-                    <NomePessoa nome={x.nome} conta={x.conta} />
-                    {x.conta === eu?.conta ? ' (você)' : ''}
-                  </td>
-                  <td className="truncate text-muted-foreground" title={perfis(x.perfis)}>
-                    {perfis(x.perfis)}
-                  </td>
-                  <td className="truncate" title={x.pendentes ? textoOnde : undefined}>
-                    {x.pendentes ? (
-                      <>
-                        {lista(onde)}
-                        {folhas.length > 0 && <span className="text-muted-foreground"> · {folhas.length <= 2 ? lista(folhas.map(nomeLote)) : contar(folhas)}</span>}
-                      </>
-                    ) : (
-                      <Selo tom="alerta">sem carga</Selo>
-                    )}
-                  </td>
-                  <td className="tab text-right">{num(x.pendentes)}</td>
-                  <td className="tab text-right">{num(x.painel?.concluidas_7d ?? 0)}</td>
-                  <td className={cn('truncate', alerta && 'font-semibold text-alerta')}>
-                    {quando(x.ultima)}
-                  </td>
-                  <td className="text-right">
-                    {x.pendentes ? (
-                      <Popover open={passar?.de === x.conta} onOpenChange={(v) => setPassar(v ? { de: x.conta, para: '' } : null)}>
-                        <PopoverTrigger asChild>
-                          <Button size="sm" variant="outline" className="w-full">
-                            Passar pendentes…
-                          </Button>
-                        </PopoverTrigger>
-                        <PopoverContent>
-                          <div className="flex flex-col gap-1">
-                            <p className="font-semibold">Passar as {plural(x.pendentes, 'pendente', 'pendentes')}</p>
-                            <p className="text-nota text-muted-foreground">Um lote por pessoa: o que não couber agora entra na fila de quem recebe. As concluídas ficam com {nomeCurto(x.nome)}.</p>
-                          </div>
-                          <Select value={passar?.para ?? ''} onChange={(e) => passar && setPassar({ ...passar, para: e.target.value })} aria-label="Para quem">
-                            <option value="">Para quem?</option>
-                            <option value="-">Ninguém (a atribuir)</option>
-                            {equipe.itens
-                              .filter((y) => y.conta !== x.conta)
-                              .map((y) => (
-                                <option key={y.conta} value={y.conta} title={nomeCompleto(y.nome, y.conta)}>
-                                  {y.nome}
-                                </option>
-                              ))}
-                          </Select>
-                          <div className="flex justify-end gap-2">
-                            <Button size="sm" variant="ghost" onClick={() => setPassar(null)}>
-                              Cancelar
-                            </Button>
-                            <Button size="sm" disabled={!passar?.para || enviando} onClick={aplicar}>
-                              <RotuloEstavel ocupado={enviando} rotulo="Passar" rotuloOcupado="Passando…" />
-                            </Button>
-                          </div>
-                        </PopoverContent>
-                      </Popover>
-                    ) : destino ? (
-                      <Button size="sm" variant="outline" className="w-full" asChild>
-                        <a href={href('supervisao/folhas', { grupo: destino.chave, atribuir: 1 })}>{destino.fase === 'cq' ? 'Dar amostras' : 'Dar cargas'}</a>
-                      </Button>
-                    ) : null}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
+      <Tabela fixa largura={1060}>
+        {cabecalho}
+        <tbody>{linhas.map((x) => linha(x, false))}</tbody>
       </Tabela>
+      {foraLinhas.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <Button size="sm" variant="ghost" className="w-fit" onClick={() => setVerFora(!verFora)} aria-expanded={verFora}>
+            {verFora ? 'Esconder quem está fora da equipe' : `Mostrar quem está fora da equipe (${num(foraLinhas.length)})`}
+          </Button>
+          {verFora && (
+            <Tabela fixa largura={1060}>
+              {cabecalho}
+              <tbody>{foraLinhas.map((x) => linha(x, true))}</tbody>
+            </Tabela>
+          )}
+        </div>
+      )}
       <p className="text-nota text-muted-foreground">
-        Ordem: quem está sem carga, depois quem está há mais tempo sem concluir e, por último, quem ainda não concluiu nenhuma. Quem pode receber cargas: conta ativa, lotação da UF e perfil de execução (O, V ou S) no SGBC; acertos de perfil se fazem lá. No CQ, as pendentes do avaliador são amostras. "Passar pendentes" muda só as pendentes; as concluídas ficam com quem fez.
+        Ordem: quem está sem carga, depois quem está há mais tempo sem concluir e, por último, quem ainda não concluiu nenhuma. Quem pode receber cargas: conta ativa, lotação da UF e perfil de execução (O, V ou S) no SGBC; acertos de perfil se fazem lá. Quem tem perfil mas não trabalha na equipe sai das escolhas por "Tirar da equipe" e continua usando o Feixe com o que já tem. No CQ, as pendentes do avaliador são amostras. "Passar pendentes" muda só as pendentes; as concluídas ficam com quem fez.
       </p>
     </Conteudo>
   )

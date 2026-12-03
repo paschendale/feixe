@@ -138,7 +138,7 @@ export default function Conflitos() {
   if (pessoa) params.set('pessoa', pessoa)
   if (folha) params.set('folha', folha)
   const { dados, erro, carregando } = useApi<ListaSyncLog>(`/api/sync_log?${params}`, ['sincronizacao'], { manterAnterior: true })
-  const { dados: equipe } = useApi<{ itens: Pessoa[] }>('/api/equipe', ['carga'])
+  const { dados: equipe } = useApi<{ itens: Pessoa[] }>('/api/equipe?todos=1', ['carga', 'equipe'])
 
   const mudar = (novo: Record<string, string | number | null>) => {
     const atual: Record<string, string> = {}
