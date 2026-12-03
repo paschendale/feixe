@@ -179,7 +179,9 @@ export function DecidirCQ({
   }
 
   const espera = textoAndamento(andamento, validos.length, aprovar ? 'Aprovando' : 'Abrindo a nova revisão', ['lote', 'lotes'])
-  const rotulo = aprovar ? `Aprovar ${plural(validos.length, 'lote', 'lotes')}` : `Abrir nova revisão em ${plural(validos.length, 'lote', 'lotes')}`
+  // Enquanto confere, conta os marcados (não "0 lotes"); depois, os que andam.
+  const nRotulo = itens ? validos.length : lotes.length
+  const rotulo = aprovar ? `Aprovar ${plural(nRotulo, 'lote', 'lotes')}` : `Abrir nova revisão em ${plural(nRotulo, 'lote', 'lotes')}`
   return (
     <Dialog open={aberto} onOpenChange={(v) => !v && !ocupado && fechar()}>
       <DialogContent className="max-w-2xl" travado={ocupado}>
