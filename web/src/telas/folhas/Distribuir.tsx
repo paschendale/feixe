@@ -36,19 +36,28 @@ export function Distribuir({ lotes, etapas, fechar }: { lotes: number[]; etapas?
   const [escolha, setEscolha] = useState<Record<number, string>>({})
   const [ocupado, setOcupado] = useState(false)
   const [cqAgora, setCqAgora] = useState(false)
+  // A sugestão que falhou não fica "Montando…" para sempre: mostra o erro e deixa tentar de novo.
+  const [erro, setErro] = useState<string | null>(null)
+  const [tentativa, setTentativa] = useState(0)
 
   useEffect(() => {
     setDados(null)
+    setErro(null)
     setCqAgora(false)
     if (!lotes.length) return
+    let vivo = true
     enviar<SugestaoDistribuicao>('/api/distribuir/sugestao', { lotes, lote_etapas: etapas })
       .then((d) => {
+        if (!vivo) return
         setDados(d)
         setEscolha(Object.fromEntries(d.folhas.map((f) => [f.id_lote_etapa, f.sugerida ?? ''])))
       })
-      .catch((e) => avisar((e as Error).message, 'erro'))
+      .catch((e) => vivo && setErro((e as Error).message))
+    return () => {
+      vivo = false
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lotes.join(','), etapas?.join(',')])
+  }, [lotes.join(','), etapas?.join(','), tentativa])
 
   const pessoa = useMemo(() => new Map((dados?.pessoas ?? []).map((p) => [p.conta, p])), [dados])
   // CQ (D-147): as amostras se repartem por proporção entre avaliadores, num diálogo próprio (`DistribuirCQ`). Aqui
@@ -128,7 +137,12 @@ export function Distribuir({ lotes, etapas, fechar }: { lotes: number[]; etapas?
           </DialogDescription>
         </DialogHeader>
         {/* Enquanto a sugestão chega, o espaço da tabela já fica reservado (uma linha por folha): o diálogo não salta. */}
-        {!dados && (
+        {!dados && erro && (
+          <Nota tom="perigo" titulo="Não deu para montar a sugestão" acao={<Button size="sm" variant="outline" onClick={() => setTentativa((n) => n + 1)}>Tentar de novo</Button>}>
+            {erro}
+          </Nota>
+        )}
+        {!dados && !erro && (
           <div className="flex flex-col justify-center" style={{ height: `min(${37 + 57 * lotes.length}px, 52vh)` }}>
             <Espera titulo="Montando a sugestão…">Quem está com carga, quem está livre e quem fez a etapa anterior de cada lote.</Espera>
           </div>
@@ -207,6 +221,7 @@ export function Distribuir({ lotes, etapas, fechar }: { lotes: number[]; etapas?
             {contarLotes(lotesCq.map((id) => ({ tipo: dados?.folhas.find((f) => f.id_lote === id)?.tipo })))} {lotesCq.length === 1 ? 'está' : 'estão'} no CQ: as amostras se repartem entre avaliadores, à parte.
           </Nota>
         )}
+        {ocupado && <Espera titulo={`Distribuindo ${plural(itens.length, 'lote', 'lotes')}…`}>Gravando quem recebe cada um e andando as filas. A janela fecha sozinha quando terminar.</Espera>}
         <DialogFooter className="items-center gap-3 sm:justify-between">
           <span className="text-nota text-muted-foreground">
             {[nTroca && `${contarLotes(itens.filter((f) => f.com.length > 0))} ${nTroca === 1 ? 'muda' : 'mudam'} de mão`, nAgora && `${plural(nAgora, 'pessoa recebe', 'pessoas recebem')} agora`, nFila && `${contarLotes(distribuiveis.filter((f) => destinos[f.id_lote_etapa]?.tipo === 'fila'))} ${nFila === 1 ? 'vai' : 'vão'} para a fila`, sem && `${plural(sem, 'fica', 'ficam')} a atribuir`].filter(Boolean).join(' · ')}

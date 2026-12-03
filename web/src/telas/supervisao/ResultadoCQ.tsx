@@ -3,7 +3,7 @@ import { Pie, PieChart } from 'recharts'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
-import { COR, Espera, RotuloEstavel, Selo, type Tom } from '@/components/ds'
+import { COR, Espera, Nota, RotuloEstavel, Selo, type Tom } from '@/components/ds'
 import type { DecisaoCQ, ItemDecisaoCQ, ResultadoCQ, ResultadoDecisaoCQ, ResultadoPlano } from '@/lib/api'
 import { textoAndamento, useAndamento } from '@/lib/andamento'
 import { useAvisar } from '@/lib/avisos'
@@ -130,6 +130,9 @@ export function DecidirCQ({
   const [forcar, setForcar] = useState(false)
   const [expor, setExpor] = useState(false)
   const [ocupado, setOcupado] = useState(false)
+  // A prévia que falhou não fica "Conferindo…" para sempre: mostra o erro e deixa tentar de novo.
+  const [erroPrevia, setErroPrevia] = useState<string | null>(null)
+  const [tentativa, setTentativa] = useState(0)
   const { andamento, comecar, terminar } = useAndamento()
   const aberto = lotes.length > 0 && decisao !== null
   // A prévia depende do que foi escolhido, não da identidade do array: quem chama passa `[...marcadas]`, um array novo
@@ -141,17 +144,18 @@ export function DecidirCQ({
     if (!chave) return
     let valida = true
     setItens(null)
+    setErroPrevia(null)
     setObs(observacao)
     setForcar(false)
     setExpor(false)
     enviar<{ itens: ItemDecisaoCQ[] }>('/api/lotes/cq_decisao', { lotes, decisao, previa: true })
       .then((r) => valida && setItens(r.itens))
-      .catch((e) => valida && avisar((e as Error).message, 'erro'))
+      .catch((e) => valida && setErroPrevia((e as Error).message))
     return () => {
       valida = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chave])
+  }, [chave, tentativa])
 
   const validos = (itens ?? []).filter((i) => !i.erro)
   const recusados = (itens ?? []).filter((i) => i.erro)
@@ -195,7 +199,12 @@ export function DecidirCQ({
               : `Conclui o CQ como reprovada e abre ${destino.length ? lista(destino) : 'a revisão'} na revisão seguinte, com as cargas pela grade. A distribuição sugere outra pessoa que não quem fez a revisão avaliada.`}
           </DialogDescription>
         </DialogHeader>
-        {!itens && (
+        {!itens && erroPrevia && (
+          <Nota tom="perigo" titulo="Não deu para conferir os lotes" acao={<Button size="sm" variant="outline" onClick={() => setTentativa((n) => n + 1)}>Tentar de novo</Button>}>
+            {erroPrevia}
+          </Nota>
+        )}
+        {!itens && !erroPrevia && (
           <div className="flex min-h-[200px] flex-col justify-center">
             <Espera titulo={`Conferindo ${plural(lotes.length, 'lote', 'lotes')}…`}>O que acontece em cada um aparece aqui, com o resultado do CQ.</Espera>
           </div>

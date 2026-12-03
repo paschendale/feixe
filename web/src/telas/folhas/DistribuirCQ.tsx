@@ -1,3 +1,4 @@
+import { LoaderCircle } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Colunas, Espera, Nota, RotuloEstavel, Tabela } from '@/components/ds'
 import { Button } from '@/components/ui/button'
@@ -27,6 +28,11 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
   const [previa, setPrevia] = useState<ResultadoDistribuicaoCQ | null>(null)
   const [erroPrevia, setErroPrevia] = useState<string | null>(null)
   const [ocupado, setOcupado] = useState(false)
+  // Sugestão que falhou: o erro e tentar de novo, em vez de "Montando…" para sempre. `calculando`: a prévia da
+  // divisão está sendo refeita (o rodapé não mostra a conta velha, e Distribuir espera a nova).
+  const [erro, setErro] = useState<string | null>(null)
+  const [tentativa, setTentativa] = useState(0)
+  const [calculando, setCalculando] = useState(false)
   const pedido = useRef(0)
   const chave = lotes.join(',')
 
@@ -34,6 +40,7 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
     if (!chave) return
     let vivo = true
     setDados(null)
+    setErro(null)
     setPrevia(null)
     enviar<SugestaoDistribuicaoCQ>('/api/distribuir_cq/sugestao', { lotes: chave.split(',').map(Number) })
       .then((d) => {
@@ -43,12 +50,12 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
         setPergunta(sugeridos.length > 0)
         setPesos(d.origem === 'atual' ? Object.fromEntries(sugeridos.map((p) => [p.conta, p.peso])) : {})
       })
-      .catch((e) => vivo && avisar((e as Error).message, 'erro'))
+      .catch((e) => vivo && setErro((e as Error).message))
     return () => {
       vivo = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chave])
+  }, [chave, tentativa])
 
   const escolhidos = useMemo(() => Object.keys(pesos), [pesos])
   const validos = useMemo(() => Object.fromEntries(Object.entries(pesos).filter(([, p]) => p > 0)), [pesos])
@@ -61,9 +68,11 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
     if (!Object.keys(validos).length) {
       setPrevia(null)
       setErroPrevia(null)
+      setCalculando(false)
       return
     }
     const n = ++pedido.current
+    setCalculando(true)
     const t = window.setTimeout(() => {
       enviar<ResultadoDistribuicaoCQ>('/api/distribuir_cq', { lotes: chave.split(',').map(Number), pesos: validos, previa: true })
         .then((r) => {
@@ -72,6 +81,7 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
           setErroPrevia(null)
         })
         .catch((e) => n === pedido.current && setErroPrevia((e as Error).message))
+        .finally(() => n === pedido.current && setCalculando(false))
     }, 250)
     return () => window.clearTimeout(t)
   }, [dados, total, pergunta, validos, chave])
@@ -129,7 +139,12 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
             As amostras {nFolhas > 1 ? `${soFolhas(dados?.folhas ?? []) ? 'das folhas' : 'dos lotes'} se juntam e ` : ''}se repartem entre os avaliadores que você escolher, na proporção de cada um, com uma fatia de cada elemento para cada pessoa. Quem recebe começa agora, sem fila. Quem executou {nFolhas === 1 ? oLote(dados?.folhas[0]?.tipo) : soFolhas(dados?.folhas ?? []) ? 'a folha' : 'o lote'} não avalia.
           </DialogDescription>
         </DialogHeader>
-        {!dados && (
+        {!dados && erro && (
+          <Nota tom="perigo" titulo="Não deu para montar a sugestão" acao={<Button size="sm" variant="outline" onClick={() => setTentativa((n) => n + 1)}>Tentar de novo</Button>}>
+            {erro}
+          </Nota>
+        )}
+        {!dados && !erro && (
           <div className="flex h-[200px] flex-col justify-center">
             <Espera titulo="Montando a sugestão…">As amostras de cada lote e quem pode avaliar, conforme o perfil no projeto.</Espera>
           </div>
@@ -257,11 +272,14 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
             Ficam sem avaliador: {previa.sem_avaliador.map((x) => `${x.folha_revisao} (${plural(x.amostras, 'amostra', 'amostras')})`).join(', ')}. Todos os escolhidos executaram {previa.sem_avaliador.length === 1 ? 'este lote' : 'estes lotes'}: adicione alguém que possa avaliar.
           </Nota>
         )}
+        {ocupado && <Espera titulo="Distribuindo as amostras…">Gravando o avaliador de cada amostra e começando o CQ. A janela fecha sozinha quando terminar.</Espera>}
         <DialogFooter className="items-center gap-3 sm:justify-between">
-          <span className={cn('text-nota text-muted-foreground', erroPrevia && 'text-alerta')}>
+          <span className={cn('inline-flex items-center gap-1.5 text-nota text-muted-foreground', erroPrevia && !calculando && 'text-alerta')}>
             {pergunta || !dados || !total
               ? ''
-              : (erroPrevia ??
+              : calculando
+                ? (<><LoaderCircle className="size-3.5 animate-spin" aria-hidden />Calculando a divisão…</>)
+                : (erroPrevia ??
                 (!Object.keys(validos).length
                   ? 'Adicione ao menos um avaliador.'
                   : [Math.round(soma) !== total && `Os pesos somam ${num(Math.round(soma))} de ${num(total)}: o Feixe reparte na proporção.`, previa && (previa.movidas ? `${plural(previa.movidas, 'amostra muda', 'amostras mudam')} de mão.` : 'Nada muda com esta divisão.')].filter(Boolean).join(' ')))}
@@ -271,7 +289,7 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
               Depois
             </Button>
             {!pergunta && (
-              <Button onClick={distribuir} disabled={!previa || !previa.movidas || !!erroPrevia || ocupado}>
+              <Button onClick={distribuir} disabled={!previa || !previa.movidas || !!erroPrevia || calculando || ocupado}>
                 <RotuloEstavel ocupado={ocupado} rotulo="Distribuir" rotuloOcupado="Distribuindo…" />
               </Button>
             )}
