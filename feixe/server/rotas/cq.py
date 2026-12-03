@@ -8,6 +8,7 @@ Registrado antes de `fluxos`, porque `POST /api/lote_etapas/{id}/{acao}` (inicia
 
 from __future__ import annotations
 
+import contextlib
 import re
 from typing import Dict
 
@@ -51,11 +52,12 @@ def _mudou_cq(ctx, dados: Dict, progresso=None) -> None:
     _no_qgis(ctx, "cargas_mudaram", progresso, True)
 
 
-def avaliar(ctx, id_amostra: int, status: int, observacao=lq._NADA) -> Dict:
-    """Avaliar a amostra (rota e, no D3c, a barra do Feixe): a carga de CQ conclui e a resposta aponta a próxima."""
+def avaliar(ctx, id_amostra: int, status: int, observacao=lq._NADA, atividades=None) -> Dict:
+    """Avaliar a amostra (rota e, no D3c, a barra do Feixe): a carga de CQ conclui e a resposta aponta a próxima (na
+    barra, só do elemento ativo: `atividades`, D-196)."""
     ctx.exigir_pronto()
     with ctx.local() as ex:
-        r = lq.avaliar(ex, id_amostra, status, observacao)
+        r = lq.avaliar(ex, id_amostra, status, observacao, atividades)
     _publicar(ctx, r)
     _mudou_cq(ctx, {"amostra": id_amostra, "status": status}, r["progresso"])
     return r
@@ -81,10 +83,15 @@ def _zoom_ponto(ctx, x, y) -> Dict:
 
 
 def proxima_amostra(ctx, id_lote=None) -> Dict:
-    """Continuar no QGIS, da Execução › CQ: a próxima amostra pendente (na folha, se dada) vira a carga atual."""
+    """Continuar no QGIS, da Execução › CQ: a próxima amostra pendente (na folha, se dada) vira a carga atual. Sem a
+    folha, só no elemento ativo no QGIS (D-196); com ela, a escolha é da pessoa, e o QGIS passa para o elemento."""
     ctx.exigir_pronto()
+    ativas = None
+    if id_lote is None:
+        with contextlib.suppress(ErroApi):
+            ativas = ctx.qgis("atividades_cq_ativas")
     with ctx.leitura() as ex:
-        r = lq.proxima_amostra(ex, id_lote)
+        r = lq.proxima_amostra(ex, id_lote, None, ativas)
         progresso = lc.progresso(ex, r["carga"]["id_lote_etapa"]) if r else None
     if r:
         _no_qgis(ctx, "focar_amostra", r["carga"], progresso)

@@ -55,7 +55,10 @@ def texto_pendentes(p: Optional[Dict]) -> str:
     """O que falta: "37 cargas", "12 ocorrências", "3 cargas e 12 ocorrências" ou "nada pendente"."""
     p = p or {}
     partes = []
-    for chave, um, varios in (("cargas", "carga", "cargas"), ("ocorrencias", "ocorrência", "ocorrências")):
+    pares = (
+        ("cargas", "carga", "cargas"), ("amostras", "amostra", "amostras"), ("ocorrencias", "ocorrência", "ocorrências")
+    )  # fmt: skip
+    for chave, um, varios in pares:
         n = p.get(chave) or 0
         if n:
             partes.append(f"{n} {um if n == 1 else varios}")
@@ -71,6 +74,8 @@ def texto_atividade(rotulo: Optional[str], progresso: Optional[Dict] = None, pen
     if progresso:
         if "tratadas" in progresso:
             return f"{nome} · {progresso['folha_revisao']} · {progresso['tratadas']}/{progresso['total']} tratadas"
+        if progresso.get("amostras"):
+            return f"{nome} · {progresso['folha_revisao']} · {progresso['concluidas']}/{progresso['total']} amostras"
         return f"{nome} · {progresso['folha_revisao']} · {progresso['concluidas']}/{progresso['total']}"
     return f"{nome} · {texto_pendentes(pendentes)}"
 
@@ -80,15 +85,15 @@ def item_atividade(rotulo: str, pendentes: Optional[Dict]) -> str:
     return f"{rotulo} — {texto_pendentes(pendentes)}"
 
 
-def mensagem_fim_da_atividade(rotulo: str, outras: List[Dict]) -> str:
+def mensagem_fim_da_atividade(rotulo: str, outras: List[Dict], amostras: bool = False) -> str:
     """Próxima carga sem pendente na atividade ativa: diz que acabou ali e onde ainda há trabalho, sem trocar
     sozinho (quem escolhe a atividade é a pessoa, pelo que o supervisor combinou)."""
-    texto = f"Acabaram as suas cargas em {rotulo}."
+    texto = f"Acabaram as suas {'amostras' if amostras else 'cargas'} em {rotulo}."
     com_trabalho = [o for o in outras if (o.get("pendentes") or {}).get("total")]
     if not com_trabalho:
         return texto
     lista = "; ".join(f"{o['rotulo']} ({texto_pendentes(o['pendentes'])})" for o in com_trabalho)
-    return f"{texto} Você ainda tem trabalho em: {lista}. Troque de atividade na barra do Feixe."
+    return f"{texto} Você ainda tem trabalho em: {lista}. Troque na barra do Feixe."
 
 
 STATUS = {1: "conforme", 0: "não conforme"}

@@ -27,11 +27,12 @@ atividade ativa (e desliga o anterior), como escolher no seletor da barra.
   inteira). Só leitura: Tratada e Desfazer são ações da camada e da barra.
 
 Controle de qualidade (só quem avalia), do workspace, um subgrupo "CQ · tema" por tema: por elemento (uma atividade de
-  CQ por medida), Ocorrências - <elemento> (os pontos de `cq_inspecao` nas minhas amostras, pino com a anotação curta)
-  e Amostras - <elemento> (as minhas cargas de CQ com o status da amostra pela view juntada `vw_minhas_amostras_info`:
-  pendente, conforme, não conforme; a amostra atual só com o contorno magenta com halo, como a carga atual). Só o
-  primeiro elemento vem ligado. A avaliação não passa pelo buffer do QGIS: Amostras é só leitura, e Conforme e Não
-  conforme são ações da camada e da barra.
+  CQ por medida), Ocorrências - <elemento> (os pontos de `cq_inspecao` nas minhas amostras, pino com a anotação
+  curta) e Amostras - <elemento> (as minhas cargas de CQ com o status da amostra pela view juntada
+  `vw_minhas_amostras_info`: pendente, conforme, não conforme; a amostra atual só com o contorno magenta com halo,
+  como a carga atual). Um elemento ativo por vez (D-196): só as camadas dele e o subgrupo do tema dele ficam ligados,
+  "Próxima amostra" só anda nele e a barra o mostra. A avaliação não passa pelo buffer do QGIS: Amostras é só
+  leitura, e Conforme e Não conforme são ações da camada e da barra.
 
 Supervisão (só supervisor, e só com a CCAR respondendo), das passagens abertas dos lotes da UF:
 - Cargas por responsável: uma cor bem distinta por pessoa, estável entre uma montagem e outra.
@@ -465,6 +466,7 @@ EXECUCAO, CONTROLE, SUPERVISAO = "Execução", "Controle de qualidade", "Supervi
 _PAPEL = "feixe/papel"  # propriedade da camada (e do subgrupo) que diz o que ela é, sem depender do nome
 # Atividade ativa (D-195): a chave e as atividades de cada subgrupo da Execução, e a chave da ativa no grupo Execução.
 _CHAVE, _ATIVIDADES, _ATIVA = "feixe/chave", "feixe/atividades", "feixe/ativa"
+_ATIVIDADE = "feixe/atividade"  # a atividade (o elemento) das camadas Amostras e Ocorrências do CQ (D-196)
 PAPEL_INFO = "minhas_cargas_info"  # a view juntada a Minhas cargas, no projeto e fora da árvore
 PAPEL_INFO_AMOSTRA, PAPEL_INFO_OCORRENCIA = "amostras_info", "ocorrencias_info"  # as views juntadas do CQ
 _INFOS = {
@@ -608,7 +610,7 @@ def montar(
     projeto = QgsProject.instance()
     raiz = projeto.layerTreeRoot()
     antigo = raiz.findGroup(GRUPO)
-    ativa_antes = chave_ativa()
+    ativa_antes, elemento_antes = chave_ativa(), elemento_ativo()
     if antigo is not None:
         projeto.removeMapLayers([c.layerId() for c in antigo.findLayers()])
         raiz.removeChildNode(antigo)
@@ -668,6 +670,7 @@ def montar(
             for e in spec["elementos"]:
                 oc = _camada_ocorrencias(gpkg, infos, f"Ocorrências - {e['elemento']}", "ocorrencias",
                                          lgrupos.filtro_ocorrencias(e["id_atividade"]))  # fmt: skip
+                oc.setCustomProperty(_ATIVIDADE, int(e["id_atividade"]))
                 por(sub, oc, "ocorrencias", e["visivel"])
                 am = _camada_gpkg(gpkg, "carga_trabalho", f"Amostras - {e['elemento']}",
                                   lgrupos.filtro_amostras(e["id_atividade"]))  # fmt: skip
@@ -676,6 +679,7 @@ def montar(
                 formularios.amostras(am)
                 _esconder_colunas(am)
                 am.setReadOnly(True)  # a avaliação vai pelas ações (camada e barra), nunca pelo buffer do QGIS
+                am.setCustomProperty(_ATIVIDADE, int(e["id_atividade"]))
                 por(sub, am, "amostras", e["visivel"])
             folhas = _camada_gpkg(gpkg, VW_MINHAS_FOLHAS, "Meus lotes", _filtro_minhas_folhas(atividades))
             _estilo_minhas_folhas(folhas)
@@ -701,6 +705,13 @@ def montar(
     pendentes = {g["chave"]: (g.get("pendentes") or {}).get("total", 0) for g in grupos_execucao}
     chaves = [x["chave"] for x in subgrupos_execucao()]
     ativar(lgrupos.escolher_ativa(chaves, [ativa_antes, *(preferidas or [])], pendentes))
+    # O elemento ativo do CQ (D-196): o de antes de recarregar, senão o primeiro com amostra por avaliar.
+    if controle is not None:
+        elementos_falta = [e for g in grupos_execucao for e in g.get("elementos") or []]
+        falta = {f"e-{e['id_atividade']}": e.get("pendentes", 0) for e in elementos_falta}
+        elementos = [x["chave"] for x in elementos_cq()]
+        escolhido = lgrupos.escolher_ativa(elementos, [elemento_antes], falta)
+        ativar_elemento(int(escolhido[2:]) if escolhido else None)
 
     if supervisor:
         sup = grupo.addGroup(SUPERVISAO)
@@ -747,6 +758,7 @@ def montar(
     return {
         "modo": escolhido,
         "ativa": chave_ativa(),
+        "elemento": elemento_ativo(),
         "grupos": {"execucao": [g["rotulo"] for g in grupos_execucao],
                    "supervisao": [g["rotulo"] for g in grupos_supervisao] if supervisor else []},
         "camadas": [{"nome": c.name(), "feicoes": _contar(c)} for c in carregadas],
@@ -831,27 +843,91 @@ def ligar(camada) -> None:
         no.setItemVisibilityChecked(True)
 
 
-def ligar_elemento(camada) -> None:
-    """Deixa ligadas só as camadas do elemento da amostra atual: Amostras e Ocorrências desse elemento ligam, e as dos
-    outros elementos (de todos os temas, no grupo Controle de qualidade) desligam. A mesma célula pode ser sorteada em
-    mais de um elemento, e as hachuras de outra camada por baixo confundiam a amostra atual (D-150). Minhas folhas
-    fica como está."""
-    if camada is None:
-        return
-    raiz = QgsProject.instance().layerTreeRoot()
-    no = raiz.findLayer(camada.id())
-    if no is None:
-        return
-    elemento = camada.name().split(" - ", 1)[-1]
-    meu = no.parent()
-    grupo = raiz.findGroup(GRUPO)
-    controle = grupo.findGroup(CONTROLE) if grupo is not None else None
-    for n in (controle or meu).findLayers():
-        c = n.layer()
-        if c is None or c.customProperty(_PAPEL) not in ("amostras", "ocorrencias"):
+def _controle() -> Optional[QgsLayerTreeGroup]:
+    grupo = QgsProject.instance().layerTreeRoot().findGroup(GRUPO)
+    return grupo.findGroup(CONTROLE) if grupo is not None else None
+
+
+def _atividade_da(camada) -> Optional[int]:
+    v = camada.customProperty(_ATIVIDADE) if isinstance(camada, QgsVectorLayer) else None
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def elementos_cq() -> List[Dict]:
+    """Os elementos do CQ na árvore, na ordem dela: chave (`e-<id>`), a atividade, o rótulo ("CQ · Hidrografia ·
+    Omissão") e se a camada Amostras dele está ligada (com o subgrupo do tema)."""
+    controle = _controle()
+    saida = []
+    for sub in controle.children() if controle is not None else []:
+        if not isinstance(sub, QgsLayerTreeGroup):
             continue
-        n.setItemVisibilityChecked(n.parent() is meu and c.name() in (camada.name(), f"Ocorrências - {elemento}"))
-    meu.setItemVisibilityChecked(True)
+        for no in sub.findLayers():
+            c = no.layer()
+            ida = _atividade_da(c)
+            if ida is None or c.customProperty(_PAPEL) != "amostras":
+                continue
+            elemento = c.name().split(" - ", 1)[-1]
+            saida.append({"chave": f"e-{ida}", "id_atividade": ida, "rotulo": f"{sub.name()} · {elemento}",
+                          "ligado": sub.itemVisibilityChecked() and no.itemVisibilityChecked()})  # fmt: skip
+    return saida
+
+
+def elemento_ativo() -> Optional[int]:
+    controle = _controle()
+    v = controle.customProperty(_ATIVA) if controle is not None else None
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def ativa_cq() -> Optional[Dict]:
+    """O elemento ativo do CQ; None sem o grupo Controle de qualidade."""
+    ida = elemento_ativo()
+    return next((e for e in elementos_cq() if e["id_atividade"] == ida), None)
+
+
+def ativar_elemento(id_atividade: Optional[int]) -> Optional[Dict]:
+    """Faz do elemento o ativo (D-196): Amostras e Ocorrências dele ligam, as dos outros elementos desligam, e só o
+    subgrupo do tema dele fica ligado (e aberto). A mesma célula pode ser sorteada em mais de um elemento, e as
+    hachuras de outra camada por baixo confundiam a amostra atual (D-150). Minhas folhas fica como está. Elemento que
+    não está na árvore: nada muda."""
+    controle = _controle()
+    if controle is None or id_atividade is None:
+        return ativa_cq()
+    if f"e-{int(id_atividade)}" not in [e["chave"] for e in elementos_cq()]:
+        return ativa_cq()
+    controle.setCustomProperty(_ATIVA, int(id_atividade))
+    for sub in controle.children():
+        if not isinstance(sub, QgsLayerTreeGroup):
+            continue
+        meu = False
+        for no in sub.findLayers():
+            c = no.layer()
+            if c is None or c.customProperty(_PAPEL) not in ("amostras", "ocorrencias"):
+                continue
+            ligar = _atividade_da(c) == int(id_atividade)
+            meu = meu or ligar
+            if no.itemVisibilityChecked() != ligar:
+                no.setItemVisibilityChecked(ligar)
+        if sub.itemVisibilityChecked() != meu:
+            sub.setItemVisibilityChecked(meu)
+        sub.setExpanded(meu)
+    return ativa_cq()
+
+
+def ligar_elemento(camada) -> None:
+    """Liga o elemento da camada (Amostras ou Ocorrências): ele passa a ser o ativo (`ativar_elemento`)."""
+    ativar_elemento(_atividade_da(camada))
+
+
+def atividades_cq_ativas() -> Optional[List[int]]:
+    """O elemento que "Próxima amostra" percorre; None sem o grupo do CQ (vale entre todos)."""
+    a = ativa_cq()
+    return [a["id_atividade"]] if a is not None else None
 
 
 def _gpkg_do_grupo() -> Optional[str]:
@@ -954,16 +1030,34 @@ def ativar(chave: Optional[str]) -> Optional[Dict]:
     return ativa()
 
 
-def acompanhar_ativa() -> bool:
-    """A árvore mudou: quem ligou outro subgrupo da Execução escolheu outra atividade, e o anterior desliga (um só
-    ligado). Devolve se a ativa mudou."""
+def acompanhar_ativa() -> Optional[str]:
+    """A árvore mudou: quem ligou outro subgrupo da Execução escolheu outra atividade, e quem ligou as Amostras de
+    outro elemento (ou o subgrupo de outro tema) no Controle de qualidade escolheu outro elemento (D-196); o anterior
+    desliga (um só ligado). Devolve o modo cuja escolha mudou ("execucao" ou "cq") ou None."""
     subs = subgrupos_execucao()
     chave = chave_ativa()
     outros = [s["chave"] for s in subs if s["ligado"] and s["chave"] != chave]
-    if not outros:
-        return False
-    ativar(outros[0])
-    return True
+    if outros:
+        ativar(outros[0])
+        return "execucao"
+    controle = _controle()
+    atual = elemento_ativo()
+    if controle is None or atual is None:
+        return None
+    outro = next((e["id_atividade"] for e in elementos_cq() if e["ligado"] and e["id_atividade"] != atual), None)
+    if outro is None:
+        # Ligou o subgrupo de outro tema (com as camadas dos elementos desligadas): o primeiro elemento dele.
+        for sub in controle.children():
+            if not isinstance(sub, QgsLayerTreeGroup) or not sub.itemVisibilityChecked():
+                continue
+            ids = [_atividade_da(n.layer()) for n in sub.findLayers() if papel(n.layer()) == "amostras"]
+            if ids and atual not in ids:
+                outro = ids[0]
+                break
+    if outro is None:
+        return None
+    ativar_elemento(outro)
+    return "cq"
 
 
 # --- Minhas cargas: seleção e recarga (B2) ----------------------------------------------------------------------------
@@ -1024,7 +1118,9 @@ def amostra_no_ponto(x: float, y: float) -> Optional[int]:
     ponto = QgsGeometry.fromPointXY(QgsPointXY(x, y))
     pedido = QgsFeatureRequest().setFilterRect(QgsRectangle(x, y, x, y))
     achadas = []
-    for camada in camadas_amostras():
+    # Só no elemento ativo (D-196): a mesma célula pode estar sorteada em outro elemento, desligado.
+    ativo = elemento_ativo()
+    for camada in [c for c in camadas_amostras() if ativo is None or _atividade_da(c) == ativo]:
         for f in camada.getFeatures(pedido):
             if f.hasGeometry() and f.geometry().intersects(ponto):
                 achadas.append(int(f["id"]))

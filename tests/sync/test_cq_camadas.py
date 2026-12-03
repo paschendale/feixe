@@ -79,7 +79,8 @@ def test_subgrupos_da_execucao_com_elementos_e_correcoes(ws, cq):  # noqa: F811
         grupos = lg.execucao(ex)
     por_fase = {g["fase"]: g for g in grupos}
     assert por_fase["cq"]["rotulo"] == "CQ · Hidrografia"
-    assert por_fase["cq"]["elementos"] == [{"id_atividade": 200, "elemento": "Omissão"}]
+    # Cada elemento com as amostras por avaliar (o elemento ativo, D-196).
+    assert por_fase["cq"]["elementos"] == [{"id_atividade": 200, "elemento": "Omissão", "pendentes": 2}]
     assert por_fase["aquisicao"]["expor_ocorrencias"] is True
     plano = lg.plano_execucao(grupos)
     assert [p["tipo"] for p in plano] == ["producao", "cq"] and plano[0]["correcoes"]

@@ -66,5 +66,6 @@ def test_somar_pendentes_do_subgrupo():
     from feixe.core.dados.local.grupos import somar_pendentes
 
     falta = {1: {"cargas": 3, "ocorrencias": 0}, 2: {"cargas": 1, "ocorrencias": 4}}
-    assert somar_pendentes(falta, [1, 2, 9]) == {"cargas": 4, "ocorrencias": 4, "total": 8}
-    assert somar_pendentes({}, [1]) == {"cargas": 0, "ocorrencias": 0, "total": 0}
+    assert somar_pendentes(falta, [1, 2, 9]) == {"cargas": 4, "amostras": 0, "ocorrencias": 4, "total": 8}
+    assert somar_pendentes({}, [1]) == {"cargas": 0, "amostras": 0, "ocorrencias": 0, "total": 0}
+    assert somar_pendentes({5: {"amostras": 7}}, [5])["total"] == 7

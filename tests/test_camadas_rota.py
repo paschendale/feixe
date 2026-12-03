@@ -17,7 +17,7 @@ _LINHA = {"id_tema": 1, "tema": "Hidrografia", "fase": "aquisicao", "ordem_fase"
 # Do workspace: as cargas abertas de u_apm são da atividade 100, na passagem 11, com o que falta nela (D-195).
 EXECUCAO = [{"chave": "a-100", "rotulo": "Aquisição BC100 - Hidrografia", "id_tema": 1, "tema": "Hidrografia",
              "fase": "aquisicao", "atividades": [100], "expor_ocorrencias": False,
-             "pendentes": {"cargas": 3, "ocorrencias": 0, "total": 3}}]  # fmt: skip
+             "pendentes": {"cargas": 3, "amostras": 0, "ocorrencias": 0, "total": 3}}]  # fmt: skip
 
 
 class _Ex(Executor):

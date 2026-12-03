@@ -80,6 +80,7 @@ class FeixePlugin:
             "focar_amostra": self.focar_amostra,
             "focar_ocorrencia": self.focar_ocorrencia,
             "atividades_ativas": camadas.atividades_ativas,
+            "atividades_cq_ativas": camadas.atividades_cq_ativas,
         }
         self.barra = None
         self.rotulo_status = None
@@ -95,6 +96,7 @@ class FeixePlugin:
         self.puladas = {}
         self._passagem_atual = (None, None)  # (id_lote_etapa, id_lote) da carga atual
         self._progresso_ativa = {}  # chave do subgrupo -> o último andamento mostrado nele (o botão da atividade)
+        self._progresso_cq = {}  # id do elemento -> o andamento dele na folha da amostra atual (D-196)
         self.sinais = _Sinais()
         self.estado = {"online": False, "usuario": None, "detalhe": "não verificado"}
         # Sincronização (C2, C3): push e pull do workspace da conta. A execução lê e grava no workspace, e uma thread
@@ -233,7 +235,7 @@ class FeixePlugin:
         r = camadas.montar(
             self.amb, config.authcfg_id(self.amb), eu, responsaveis, supervisao, execucao, gpkg, preferidas
         )
-        self._progresso_ativa = {}
+        self._progresso_ativa, self._progresso_cq = {}, {}
         self._atualizar_cq()
         return r
 
@@ -773,8 +775,29 @@ class FeixePlugin:
         subs = camadas.subgrupos_execucao()
         return [dict(s, pendentes=lgrupos.somar_pendentes(falta, s["atividades"])) for s in subs]
 
+    def _elementos(self):
+        """Os elementos do CQ na árvore com as amostras por avaliar de cada um (D-196)."""
+        falta = self._ler(lgrupos.pendentes_por_atividade, {}) or {}
+        return [
+            dict(e, pendentes={"amostras": (falta.get(e["id_atividade"]) or {}).get("amostras", 0)})
+            for e in camadas.elementos_cq()
+        ]
+
     def _mostrar_atividade(self):
+        """O botão de texto da barra: a atividade ativa no modo Executar, o elemento ativo no modo Avaliar."""
         if not self.barra:
+            return
+        if camadas.modo_atual() == "cq":
+            e = camadas.ativa_cq()
+            if e is None:
+                self.barra.mostrar_atividade(None)
+                return
+            progresso = self._progresso_cq.get(e["id_atividade"])
+            pendentes = None
+            if progresso is None:
+                pendentes = next((x["pendentes"] for x in self._elementos() if x["chave"] == e["chave"]), None)
+            texto = regras.texto_atividade(e["rotulo"], progresso, pendentes)
+            self.barra.mostrar_atividade(e["rotulo"], texto, cq=True)
             return
         a = camadas.ativa()
         if a is None:
@@ -788,22 +811,35 @@ class FeixePlugin:
         self.barra.mostrar_atividade(a["rotulo"], regras.texto_atividade(a["rotulo"], progresso, pendentes))
 
     def _listar_atividades(self):
-        ativa = camadas.chave_ativa()
-        self.barra.preencher_atividades([
-            {"chave": s["chave"], "texto": regras.item_atividade(s["rotulo"], s["pendentes"]),
-             "ativa": s["chave"] == ativa}
-            for s in self._atividades()
-        ])  # fmt: skip
+        if camadas.modo_atual() == "cq":
+            ativo = camadas.elemento_ativo()
+            itens = [{"chave": e["chave"], "texto": regras.item_atividade(e["rotulo"], e["pendentes"]),
+                      "ativa": e["id_atividade"] == ativo} for e in self._elementos()]  # fmt: skip
+        else:
+            ativa = camadas.chave_ativa()
+            itens = [{"chave": s["chave"], "texto": regras.item_atividade(s["rotulo"], s["pendentes"]),
+                      "ativa": s["chave"] == ativa} for s in self._atividades()]  # fmt: skip
+        self.barra.preencher_atividades(itens)
 
     def abrir_seletor_atividade(self):
-        """Atalho e menu Complementos: garante as camadas e o modo Executar e abre o seletor na barra."""
-        if not self._para_execucao():
+        """Atalho e menu Complementos: no modo Avaliar, os elementos; senão garante as camadas e o modo Executar. Abre o
+        seletor na barra."""
+        if camadas.modo_atual() != "cq" and not self._para_execucao():
             return
         self._mostrar_barra_cq()
         self.barra.abrir_seletor()
 
     def escolher_atividade(self, chave):
-        """O seletor da barra: a atividade passa a ser a ativa."""
+        """O seletor da barra: a atividade (ou, no CQ, o elemento: chave `e-<id>`) passa a ser a ativa."""
+        if chave.startswith("e-"):
+            if not self._para_cq():
+                return
+            antes = camadas.elemento_ativo()
+            camadas.ativar_elemento(int(chave[2:]))
+            if camadas.elemento_ativo() != antes:
+                self._elemento_mudou()
+            self._mostrar_barra_cq()
+            return
         if not self._para_execucao():
             return
         antes = camadas.chave_ativa()
@@ -811,6 +847,22 @@ class FeixePlugin:
         if camadas.chave_ativa() != antes:
             self._ativa_mudou()
         self._mostrar_barra_cq()
+
+    def _elemento_mudou(self):
+        """Outro elemento no CQ (D-196): a amostra atual de outro elemento deixa de ser a atual (Conforme sem seleção
+        não pode avaliar uma amostra que não está à vista), e a barra diz o que fazer."""
+        e = camadas.ativa_cq()
+        if e is None:
+            return
+        atual = camadas.amostra_atual()
+        carga = self._ler(lc.uma, None, atual) if atual is not None else None
+        if carga is not None and carga.get("id_atividade") != e["id_atividade"]:
+            camadas.definir_amostra_atual(None)
+        n = next((x["pendentes"] for x in self._elementos() if x["chave"] == e["chave"]), None)
+        self.iface.messageBar().pushMessage(
+            "Feixe", f"Elemento: {e['rotulo']} ({regras.texto_pendentes(n)}). Use Próxima amostra para começar.",
+            Qgis.Info, 6,
+        )  # fmt: skip
 
     def _ativa_mudou(self):
         """Outra atividade: a carga atual de outra atividade deixa de ser a atual (Concluir sem seleção não pode
@@ -917,8 +969,11 @@ class FeixePlugin:
         """As ações do avaliador aparecem só com o grupo Controle de qualidade ligado (modo Avaliar, D-148): ao trocar
         o modo pela barra e também ao ligar ou desligar o grupo à mão na árvore de camadas."""
         if self.barra:
-            if camadas.acompanhar_ativa():
+            mudou = camadas.acompanhar_ativa()
+            if mudou == "execucao":
                 self._ativa_mudou()  # ligou outro subgrupo da Execução na árvore: é a atividade ativa agora
+            elif mudou == "cq":
+                self._elemento_mudou()  # ligou as Amostras de outro elemento: é o elemento ativo agora
             self._mostrar_atividade()
             modo = camadas.modo_atual()
             self.barra.mostrar_cq(self._cq or {}, modo)
@@ -940,10 +995,10 @@ class FeixePlugin:
         return True
 
     @staticmethod
-    def _proxima_amostra(ctx, referencia):
+    def _proxima_amostra(ctx, referencia, atividades=None):
         ctx.exigir_pronto()
         with ctx.leitura() as ex:
-            r = lq.proxima(ex, referencia)
+            r = lq.proxima(ex, referencia, atividades)
             progresso = lc.progresso(ex, r["carga"]["id_lote_etapa"]) if r else None
         if r:
             ctx.qgis("focar_amostra", r["carga"], progresso)
@@ -952,12 +1007,32 @@ class FeixePlugin:
     def proxima_amostra(self):
         if not self._para_cq():
             return None
-        r = self._executar(self._proxima_amostra, camadas.amostra_selecionada() or camadas.amostra_atual())
+        ref = camadas.amostra_selecionada() or camadas.amostra_atual()
+        r = self._executar(self._proxima_amostra, ref, camadas.atividades_cq_ativas())
         if r is not None and r["carga"] is None:
-            self.iface.messageBar().pushMessage(
-                "Feixe", f"Nenhuma amostra pendente. {regras.FIM_DAS_AMOSTRAS}", Qgis.Info, 8
-            )
+            fim = self._fim_do_elemento("Nenhuma amostra pendente aqui.")
+            self.iface.messageBar().pushMessage("Feixe", fim, Qgis.Info, 8)
         return r
+
+    def _fim_do_elemento(self, texto):
+        """Sem amostra por avaliar no elemento ativo: diz em que elementos ainda há, sem trocar sozinho (D-196); sem
+        nenhum, o que vem depois (com o supervisor)."""
+        e = camadas.ativa_cq()
+        outros = [dict(x, pendentes=dict(x["pendentes"], total=x["pendentes"]["amostras"])) for x in self._elementos()
+                  if e is None or x["chave"] != e["chave"]]  # fmt: skip
+        if e is None or not any(o["pendentes"]["total"] for o in outros):
+            return f"{texto} {regras.FIM_DAS_AMOSTRAS}"
+        return f"{texto} {regras.mensagem_fim_da_atividade(e['rotulo'], outros, amostras=True)}"
+
+    def _guardar_progresso_cq(self, carga):
+        """O andamento do elemento da amostra na folha dela, para o botão do elemento ativo (D-196)."""
+        ida, le = carga.get("id_atividade"), carga.get("id_lote_etapa")
+        if ida is None or le is None:
+            return
+        p = self._ler(lq.progresso_elemento, None, le, ida)
+        if p is not None:
+            self._progresso_cq[ida] = dict(p, amostras=True)
+        self._mostrar_atividade()
 
     def focar_amostra(self, carga, progresso):
         """Faz dela a amostra atual (contorno magenta em Amostras, com o elemento no rótulo), zoom nela e pisca. Vindo
@@ -965,9 +1040,13 @@ class FeixePlugin:
         self._para_cq()
         camadas.definir_amostra_atual(carga["id"])
         camada = camadas.camada_com_amostra(carga["id"])
-        camadas.ligar_elemento(camada)
+        if carga.get("id_atividade") is not None:
+            camadas.ativar_elemento(carga["id_atividade"])  # a amostra leva o elemento dela junto (D-196)
+        else:
+            camadas.ligar_elemento(camada)
         self._enquadrar(carga, camada)
         self.mostrar_progresso(progresso, True)
+        self._guardar_progresso_cq(carga)
 
     def trabalhar_na_amostra(self, id_carga):
         """Ação da camada Amostras: esta vira a amostra atual."""
@@ -984,7 +1063,7 @@ class FeixePlugin:
             a = lq.amostra_da_carga(ex, id_carga)
         if a is None:
             raise ErroDados("esta carga não é uma amostra de CQ", 404)
-        return rotas_cq.avaliar(ctx, a["id"], status, observacao)
+        return rotas_cq.avaliar(ctx, a["id"], status, observacao, camadas.atividades_cq_ativas())
 
     def avaliar_amostra(self, id_carga=None, status=1, observacao=lq._NADA):
         """Conforme e Não conforme (barra e ação da camada): avalia a amostra atual, ou a selecionada, ou a da ação, e
@@ -1000,8 +1079,14 @@ class FeixePlugin:
         r = self._executar(self._avaliar, int(id_carga), int(status), observacao)
         if r is None:
             return None
-        self.iface.messageBar().pushMessage("Feixe", regras.mensagem_avaliada(r), Qgis.Success, 6)
+        msg = regras.mensagem_avaliada(r)
         prox = r.get("proxima")
+        if not prox and msg.endswith(regras.FIM_DAS_AMOSTRAS):
+            # Acabou o elemento ativo, não necessariamente as amostras: diz onde ainda há (D-196).
+            msg = self._fim_do_elemento(msg[: -len(regras.FIM_DAS_AMOSTRAS)].rstrip())
+        self.iface.messageBar().pushMessage("Feixe", msg, Qgis.Success, 6)
+        if r.get("carga"):
+            self._guardar_progresso_cq(r["carga"])
         if prox and prox.get("carga"):
             self.focar_amostra(prox["carga"], self._ler(lc.progresso, None, prox["carga"]["id_lote_etapa"]))
         else:

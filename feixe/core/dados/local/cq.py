@@ -92,9 +92,10 @@ def amostra_da_carga(ex, id_carga: int) -> Optional[Dict]:
     return _amostra(ex.um(f"SELECT {_AMOSTRA}WHERE c.id = ?", (id_carga,)))
 
 
-def proxima(ex, referencia: Optional[int] = None) -> Optional[Dict]:
+def proxima(ex, referencia: Optional[int] = None, atividades: Optional[List[int]] = None) -> Optional[Dict]:
     """Próxima amostra: a próxima carga de CQ pendente minha, pela mesma ordem de `cargas.proxima` (mesma passagem
-    primeiro, depois a mais perto). As cargas de produção pendentes ficam de fora. Nenhuma: None."""
+    primeiro, depois a mais perto). As cargas de produção pendentes ficam de fora; `atividades`: só o elemento ativo
+    (D-196). Nenhuma: None."""
     producao = [
         r["id"]
         for r in ex.todos(
@@ -102,10 +103,23 @@ def proxima(ex, referencia: Optional[int] = None) -> Optional[Dict]:
             (ex.usuario,),
         )
     ]
-    carga = lc.proxima(ex, referencia, producao)
+    carga = lc.proxima(ex, referencia, producao, None, atividades)
     if carga is None:
         return None
     return {"carga": carga, "amostra": amostra_da_carga(ex, carga["id"])}
+
+
+def progresso_elemento(ex, id_lote_etapa: int, id_atividade: int) -> Optional[Dict]:
+    """Minhas amostras avaliadas / total de um elemento numa passagem de CQ: o "7/20 amostras" do botão do elemento
+    ativo na barra (D-196). O `lc.progresso` conta a passagem inteira, com todos os elementos."""
+    return ex.um(
+        f"SELECT le.id AS id_lote_etapa, {rotulo()} AS folha_revisao, count(c.id) AS total, "
+        "coalesce(sum(CASE WHEN c.concluido THEN 1 ELSE 0 END), 0) AS concluidas "
+        "FROM lote_etapa le JOIN lote l ON l.id = le.id_lote "
+        "JOIN carga_trabalho c ON c.id_lote_etapa = le.id AND c.responsavel = ? AND c.id_atividade = ? "
+        "WHERE le.id = ? GROUP BY le.id, l.tipo, l.nome, le.revisao",
+        (ex.usuario, id_atividade, id_lote_etapa),
+    )
 
 
 def _amostra_para_mudar(ex, id_amostra: int) -> Dict:
@@ -131,9 +145,10 @@ def _texto(v: Any) -> Optional[str]:
     return v or None
 
 
-def avaliar(ex, id_amostra: int, status: int, observacao: Any = _NADA) -> Dict:
+def avaliar(ex, id_amostra: int, status: int, observacao: Any = _NADA, atividades: Optional[List[int]] = None) -> Dict:
     """Avalia (ou troca a avaliação de) uma amostra minha. A carga de CQ conclui na hora, como pelo gatilho do banco;
-    se era a minha última pendente, a fila anda (`fila`). Volta a amostra, a carga, o progresso e a próxima amostra."""
+    se era a minha última pendente, a fila anda (`fila`). Volta a amostra, a carga, o progresso e a próxima amostra
+    (só do elemento ativo, com `atividades`, D-196)."""
     from . import filas
 
     if status not in STATUS:
@@ -159,7 +174,7 @@ def avaliar(ex, id_amostra: int, status: int, observacao: Any = _NADA) -> Dict:
         "carga": lc.uma(ex, linha["id_carga"]),
         "progresso": lc.progresso(ex, linha["id_lote_etapa"]),
         "fila": fila,
-        "proxima": proxima(ex, linha["id_carga"]),
+        "proxima": proxima(ex, linha["id_carga"], atividades),
     }
 
 
@@ -432,9 +447,11 @@ def para_ciencia(ex, dias: int = 30) -> Dict:
     return {"pendentes": pendentes, "cientes": cientes[:50], "dias": dias}
 
 
-def proxima_amostra(ex, id_lote: Optional[int] = None, referencia: Optional[int] = None) -> Optional[Dict]:
-    """A próxima amostra pendente minha, só entre as cargas de CQ (nesta folha, se `id_lote`): o "Continuar no QGIS"
-    da Execução › CQ. Nenhuma: None."""
+def proxima_amostra(
+    ex, id_lote: Optional[int] = None, referencia: Optional[int] = None, atividades: Optional[List[int]] = None
+) -> Optional[Dict]:
+    """A próxima amostra pendente minha, só entre as cargas de CQ (nesta folha, se `id_lote`; neste elemento, se
+    `atividades`): o "Continuar no QGIS" da Execução › CQ. Nenhuma: None."""
     producao = [
         r["id"]
         for r in ex.todos(
@@ -442,7 +459,7 @@ def proxima_amostra(ex, id_lote: Optional[int] = None, referencia: Optional[int]
             (ex.usuario,),
         )
     ]
-    carga = lc.proxima(ex, referencia, producao, id_lote)
+    carga = lc.proxima(ex, referencia, producao, id_lote, atividades)
     if carga is None:
         return None
     return {"carga": carga, "amostra": amostra_da_carga(ex, carga["id"])}
