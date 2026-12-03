@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Colunas, Nota, RotuloEstavel, Tabela } from '@/components/ds'
+import { Colunas, Espera, Nota, RotuloEstavel, Tabela } from '@/components/ds'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -121,15 +121,19 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
   const avaliadas = (dados?.folhas ?? []).reduce((n, f) => n + f.avaliadas, 0)
   const nomes = (ps: Pessoa[]) => lista(ps.map((p) => `${nomeCurto(p.nome)} (${pct(p.peso)}%)`))
   return (
-    <Dialog open={lotes.length > 0} onOpenChange={(v) => !v && fechar(false)}>
-      <DialogContent className="max-w-3xl">
+    <Dialog open={lotes.length > 0} onOpenChange={(v) => !v && !ocupado && fechar(false)}>
+      <DialogContent className="max-w-3xl" travado={ocupado}>
         <DialogHeader>
           <DialogTitle>Distribuir as amostras de {nFolhas === 1 && dados?.folhas[0] ? dados.folhas[0].folha_revisao : dados ? contarLotes(dados.folhas) : plural(nFolhas, 'lote', 'lotes')}</DialogTitle>
           <DialogDescription>
             As amostras {nFolhas > 1 ? `${soFolhas(dados?.folhas ?? []) ? 'das folhas' : 'dos lotes'} se juntam e ` : ''}se repartem entre os avaliadores que você escolher, na proporção de cada um, com uma fatia de cada elemento para cada pessoa. Quem recebe começa agora, sem fila. Quem executou {nFolhas === 1 ? oLote(dados?.folhas[0]?.tipo) : soFolhas(dados?.folhas ?? []) ? 'a folha' : 'o lote'} não avalia.
           </DialogDescription>
         </DialogHeader>
-        {!dados && <div className="grid h-[200px] place-items-center rounded-xl bg-preenchimento-2 text-muted-foreground">Montando a sugestão…</div>}
+        {!dados && (
+          <div className="flex h-[200px] flex-col justify-center">
+            <Espera titulo="Montando a sugestão…">As amostras de cada lote e quem pode avaliar, conforme o perfil no projeto.</Espera>
+          </div>
+        )}
         {dados && !total && <p className="text-muted-foreground">Nenhum destes lotes tem amostras de CQ: os planos ainda não foram criados (gaveta do lote).</p>}
         {dados && total > 0 && (
           <p className="text-nota text-texto-2">
@@ -263,7 +267,7 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
                   : [Math.round(soma) !== total && `Os pesos somam ${num(Math.round(soma))} de ${num(total)}: o Feixe reparte na proporção.`, previa && (previa.movidas ? `${plural(previa.movidas, 'amostra muda', 'amostras mudam')} de mão.` : 'Nada muda com esta divisão.')].filter(Boolean).join(' ')))}
           </span>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => fechar(false)}>
+            <Button variant="outline" disabled={ocupado} onClick={() => fechar(false)}>
               Depois
             </Button>
             {!pergunta && (

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Colunas, Nota, RotuloEstavel, Tabela } from '@/components/ds'
+import { Colunas, Espera, Nota, RotuloEstavel, Tabela } from '@/components/ds'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select } from '@/components/ui/select'
@@ -115,8 +115,8 @@ export function Distribuir({ lotes, fechar }: { lotes: number[]; fechar: (feito:
   if (lotes.length && dados && lotesCq.length && (cqAgora || !daProducao.length)) return <DistribuirCQ lotes={lotesCq} fechar={fechar} />
 
   return (
-    <Dialog open={lotes.length > 0} onOpenChange={(v) => !v && fechar(false)}>
-      <DialogContent className="max-w-3xl">
+    <Dialog open={lotes.length > 0} onOpenChange={(v) => !v && !ocupado && fechar(false)}>
+      <DialogContent className="max-w-3xl" travado={ocupado}>
         <DialogHeader>
           <DialogTitle>
             Distribuir {distribuiveis.length > 1 ? contarLotes(distribuiveis) : oLote(distribuiveis[0]?.tipo)}
@@ -128,8 +128,8 @@ export function Distribuir({ lotes, fechar }: { lotes: number[]; fechar: (feito:
         </DialogHeader>
         {/* Enquanto a sugestão chega, o espaço da tabela já fica reservado (uma linha por folha): o diálogo não salta. */}
         {!dados && (
-          <div className="grid place-items-center rounded-xl bg-preenchimento-2 text-muted-foreground" style={{ height: `min(${37 + 57 * lotes.length}px, 52vh)` }}>
-            Montando a sugestão…
+          <div className="flex flex-col justify-center" style={{ height: `min(${37 + 57 * lotes.length}px, 52vh)` }}>
+            <Espera titulo="Montando a sugestão…">Quem está com carga, quem está livre e quem fez a etapa anterior de cada lote.</Espera>
           </div>
         )}
         {dados && distribuiveis.length === 0 && (
@@ -211,7 +211,7 @@ export function Distribuir({ lotes, fechar }: { lotes: number[]; fechar: (feito:
             {[nTroca && `${contarLotes(itens.filter((f) => f.com.length > 0))} ${nTroca === 1 ? 'muda' : 'mudam'} de mão`, nAgora && `${plural(nAgora, 'pessoa recebe', 'pessoas recebem')} agora`, nFila && `${contarLotes(distribuiveis.filter((f) => destinos[f.id_lote_etapa]?.tipo === 'fila'))} ${nFila === 1 ? 'vai' : 'vão'} para a fila`, sem && `${plural(sem, 'fica', 'ficam')} a atribuir`].filter(Boolean).join(' · ')}
           </span>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => fechar(false)}>
+            <Button variant="outline" disabled={ocupado} onClick={() => fechar(false)}>
               Depois
             </Button>
             <Button onClick={distribuir} disabled={!itens.length || ocupado}>
