@@ -1063,10 +1063,62 @@ def _equipe_e_calendario(cur, dados, rel):
     rel.contagens["dias de calendário"] = len(dados["calendario"])
 
 
-def converter(ggc, ccar, grade: bool = True, limiar: float = LIMIAR_PADRAO) -> Relatorio:
+def equipes(cur, cfg: dict, rel: Relatorio) -> None:
+    """Sub-equipes e "fora da equipe" do DF (D-194), de um arquivo fora do repositório (tem contas de pessoas).
+
+    `cfg`: {"sub_equipes": [{"nome", "fases": [fase do fluxo_etapa], "pessoas": [conta]}], "fora_da_equipe": [conta]}.
+    Cada sub-equipe fica só com as pessoas do arquivo e é ligada às etapas dos fluxos do DF com aquelas fases; as
+    etapas das outras fases ficam como estão. Só marca "fora da equipe", nunca desmarca. Idempotente."""
+    contas = {c for s in cfg.get("sub_equipes", []) for c in s["pessoas"]} | set(cfg.get("fora_da_equipe", []))
+    cur.execute("SELECT nom_contausuario FROM mapcartctrl.t_usuario WHERE nom_contausuario = ANY(%s)", (list(contas),))
+    existem = {r[0] for r in cur.fetchall()}
+    for c in sorted(contas - existem):
+        rel.avisos.append(f"conta {c} do arquivo de equipes não existe em mapcartctrl.t_usuario da CCAR")
+    fora = sorted(set(cfg.get("fora_da_equipe", [])) & existem)
+    for c in fora:
+        cur.execute(
+            "INSERT INTO mapcartacomp.usuario_feixe (usuario, fora_da_equipe) VALUES (%s, true) "
+            "ON CONFLICT (usuario) DO UPDATE SET fora_da_equipe = true",
+            (c,),
+        )
+    rel.contagens["pessoas fora da equipe"] = len(fora)
+    for s in cfg.get("sub_equipes", []):
+        cur.execute(
+            "INSERT INTO mapcartacomp.sub_equipe (uuid, uf, nome) VALUES (%s, %s, %s) "
+            "ON CONFLICT (uf, nome) DO UPDATE SET nome = EXCLUDED.nome RETURNING id",
+            (str(uuid.uuid4()), UF, s["nome"]),
+        )
+        sid = cur.fetchone()[0]
+        pessoas = sorted(set(s["pessoas"]) & existem)
+        cur.execute(
+            "DELETE FROM mapcartacomp.sub_equipe_pessoa WHERE id_sub_equipe = %s AND NOT usuario = ANY(%s)",
+            (sid, pessoas),
+        )
+        for c in pessoas:
+            cur.execute(
+                "INSERT INTO mapcartacomp.usuario_feixe (usuario) VALUES (%s) ON CONFLICT (usuario) DO NOTHING", (c,)
+            )
+            cur.execute(
+                "INSERT INTO mapcartacomp.sub_equipe_pessoa (id_sub_equipe, usuario) VALUES (%s, %s) "
+                "ON CONFLICT DO NOTHING",
+                (sid, c),
+            )
+        cur.execute(
+            "UPDATE mapcartacomp.fluxo_etapa fe SET id_sub_equipe = %s FROM mapcartacomp.fluxo f "
+            "WHERE f.id = fe.id_fluxo AND f.uf = %s AND fe.fase = ANY(%s)",
+            (sid, UF, list(s["fases"])),
+        )
+        rel.contagens[f"sub-equipe {s['nome']}: pessoas"] = len(pessoas)
+        rel.contagens[f"sub-equipe {s['nome']}: etapas"] = cur.rowcount
+
+
+def converter(
+    ggc, ccar, grade: bool = True, limiar: float = LIMIAR_PADRAO, equipes_df: Optional[dict] = None
+) -> Relatorio:
     """Faz a conversão na transação aberta de `ccar`, sem confirmar. Quem chama decide entre commit e rollback.
 
-    `grade`: leva as passagens em andamento para a grade estatística (D-158), com o `limiar` de cobertura."""
+    `grade`: leva as passagens em andamento para a grade estatística (D-158), com o `limiar` de cobertura.
+    `equipes_df`: sub-equipes e "fora da equipe" (ver `equipes`); sem ele, ficam como estão."""
     rel = Relatorio()
     dados = extrair(ggc)
     rel.contagens["cargas na origem"] = len(dados["cargas"])
@@ -1074,6 +1126,9 @@ def converter(ggc, ccar, grade: bool = True, limiar: float = LIMIAR_PADRAO) -> R
     rel.contagens["ocorrências na origem"] = len(dados["inspecoes"])
     passagens, amostras_por_carga = classificar(dados, rel)
     carregar(ccar, dados, passagens, amostras_por_carga, rel, grade=grade, limiar=limiar)
+    if equipes_df:
+        with ccar.cursor() as cur:
+            equipes(cur, equipes_df, rel)
     rel.contagens["cargas ignoradas"] = sum(len(v) for v in rel.ignoradas.values())
     return rel
 
@@ -1092,20 +1147,40 @@ def main(argv=None) -> int:
         f"(padrão {LIMIAR_PADRAO})",
     )
     p.add_argument("--sem-grade", action="store_true", help="mantém as passagens em andamento nas cargas antigas")
+    p.add_argument(
+        "--equipes",
+        help="JSON com as sub-equipes e quem fica fora da equipe (fora do repositório: tem contas de pessoas)",
+    )
+    p.add_argument("--so-equipes", action="store_true", help="só aplica --equipes, sem converter nada")
     a = p.parse_args(argv)
     if not 0 < a.limiar <= 1:
         p.error("--limiar fica entre 0 e 1")
+    if a.so_equipes and not a.equipes:
+        p.error("--so-equipes precisa de --equipes")
+    cfg = None
+    if a.equipes:
+        import json
+
+        with open(a.equipes, encoding="utf-8") as f:
+            cfg = json.load(f)
     import psycopg2
 
-    ggc, ccar = psycopg2.connect(a.ggc), psycopg2.connect(a.ccar)
+    ccar = psycopg2.connect(a.ccar)
+    ggc = None if a.so_equipes else psycopg2.connect(a.ggc)
     try:
-        rel = converter(ggc, ccar, grade=not a.sem_grade, limiar=a.limiar)
+        if a.so_equipes:
+            rel = Relatorio()
+            with ccar.cursor() as cur:
+                equipes(cur, cfg, rel)
+        else:
+            rel = converter(ggc, ccar, grade=not a.sem_grade, limiar=a.limiar, equipes_df=cfg)
         if a.ensaio:
             ccar.rollback()
         else:
             ccar.commit()
     finally:
-        ggc.close()
+        if ggc is not None:
+            ggc.close()
         ccar.close()
     texto = rel.texto() + ("\n(ensaio: nada foi gravado)\n" if a.ensaio else "")
     sys.stdout.write(texto)
