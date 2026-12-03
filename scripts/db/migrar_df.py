@@ -924,6 +924,7 @@ def carregar(
             if a["id_carga_trabalho"] in ignoradas:
                 rel.amostras_ignoradas["da carga ignorada"] += 1
 
+        _sem_repetidas(cur, rel)
         _inspecoes(cur, dados["inspecoes"], rel)
         _limpar_grade(cur, [i["id_le"] for i in para_grade], [linha[0] for linha in linhas_grade], rel)
         _equipe_e_calendario(cur, dados, rel)
@@ -956,6 +957,30 @@ def _sortear(ccar, a_sortear, rel):
         rel.avisos.append(f"CQ {g['folha_revisao']} sorteado no Feixe: {g['planos']} planos, {g['gravadas']} amostras")
     for a in avisos:
         rel.avisos.append(f"CQ {a['folha_revisao']} não sorteado: {a['aviso']}")
+
+
+def _sem_repetidas(cur, rel):
+    """Uma pessoa não fica com a mesma célula duas vezes (D-192, como `cargas.atribuir`). A célula da borda está nos
+    lotes vizinhos (D-188), e quem tinha as duas folhas no sistema atual ficaria com a mesma carga aberta nas duas.
+    Entre as cargas de produção de cada pessoa em passagens abertas, fica uma por atividade e célula: a concluída (já
+    feita), senão a do lote onde está o centroide da célula (o dono natural pela regra antiga), senão a mais antiga. As
+    outras, ainda não concluídas, são apagadas, antes de ligar as ocorrências às cargas."""
+    cur.execute(
+        "WITH c AS (SELECT c.id, c.id_atividade, c.geocodigo, c.responsavel, c.concluido, c.id_lote_etapa, "
+        "  count(*) OVER (PARTITION BY c.id_atividade, c.geocodigo, c.responsavel) AS k "
+        "  FROM mapcartacomp.carga_trabalho c JOIN mapcartacomp.lote_etapa le ON le.id = c.id_lote_etapa "
+        "  WHERE c.uf = %s AND c.responsavel IS NOT NULL AND c.geocodigo IS NOT NULL AND c.id_cq_plano IS NULL "
+        "  AND le.situacao IN ('pendente', 'em_andamento')), "
+        "r AS (SELECT c.id, c.concluido, row_number() OVER (PARTITION BY c.id_atividade, c.geocodigo, c.responsavel "
+        "  ORDER BY c.concluido DESC, ST_Intersects(mapcartacomp.f_grade_centroide(c.geocodigo), "
+        "  coalesce(l.geom, ST_Multi(ar.geom))) DESC, c.id) AS n "
+        "  FROM c JOIN mapcartacomp.lote_etapa le ON le.id = c.id_lote_etapa "
+        "  JOIN mapcartacomp.lote l ON l.id = le.id_lote "
+        "  LEFT JOIN mapcartctrl.t_articulacao_scn ar ON ar.id_articulacao_scn = l.id_articulacao_scn WHERE c.k > 1) "
+        "DELETE FROM mapcartacomp.carga_trabalho d USING r WHERE d.id = r.id AND r.n > 1 AND NOT r.concluido",
+        (UF,),
+    )
+    rel.contagens["cargas repetidas da mesma pessoa apagadas (D-192)"] = cur.rowcount
 
 
 def _inspecoes(cur, inspecoes, rel):

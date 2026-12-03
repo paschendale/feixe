@@ -76,7 +76,8 @@ def test_nada_se_perde_sem_registro(convertido):
     assert set(rel.ignoradas) <= MOTIVOS_ESPERADOS, set(rel.ignoradas) - MOTIVOS_ESPERADOS
     # Uma carga por amostra no CQ: cada carga de CQ convertida tem exatamente uma amostra.
     cargas, amostras, *_ = convertido["contagens"][0]
-    assert (cargas, amostras) == (c["cargas gravadas"], c["amostras convertidas"])
+    apagadas = c["cargas repetidas da mesma pessoa apagadas (D-192)"]
+    assert (cargas, amostras) == (c["cargas gravadas"] - apagadas, c["amostras convertidas"])
     with convertido["ccar"].cursor() as cur:
         cur.execute(
             "SELECT count(*) FROM mapcartacomp.carga_trabalho c WHERE c.uf = 'DF' AND c.id_cq_plano IS NOT NULL "
@@ -272,3 +273,16 @@ def test_passagens_vao_para_a_grade(convertido):
     for _le, total, com_geocodigo, distintos, nivel_certo in linhas:
         assert total == com_geocodigo == distintos
         assert nivel_certo
+
+
+def test_a_mesma_pessoa_nao_fica_com_a_mesma_celula_duas_vezes(convertido):
+    """D-192: a célula da borda fica nos dois lotes, mas uma pessoa só a tem aberta uma vez."""
+    with convertido["ccar"].cursor() as cur:
+        cur.execute(
+            "SELECT count(*) FROM (SELECT 1 FROM mapcartacomp.carga_trabalho c "
+            "JOIN mapcartacomp.lote_etapa le ON le.id = c.id_lote_etapa "
+            "WHERE c.uf = 'DF' AND c.responsavel IS NOT NULL AND c.geocodigo IS NOT NULL AND c.id_cq_plano IS NULL "
+            "AND le.situacao IN ('pendente', 'em_andamento') AND NOT c.concluido "
+            "GROUP BY c.id_atividade, c.geocodigo, c.responsavel HAVING count(*) > 1) r"
+        )
+        assert cur.fetchone()[0] == 0
