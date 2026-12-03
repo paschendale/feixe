@@ -469,21 +469,25 @@ def d3c(amb, usuario, senha):
         # O CQ tem o seu modo (Avaliar): quem só avalia já entra nele, e o subgrupo fica fora da Execução.
         assert montado["modo"] == "cq" == camadas.modo_atual(), montado["modo"]
         controle = projeto.layerTreeRoot().findGroup("Feixe").findGroup("Controle de qualidade")
-        (sub,) = [g for g in controle.children() if g.name() == f"CQ · verificar_d3a_{tag}"]
-        assert not projeto.layerTreeRoot().findGroup("Feixe").findGroup("Execução").findGroup(sub.name())
-        ok("modo Avaliar ligado, com o subgrupo do CQ em Controle de qualidade")
-        nomes = [(n.name(), n.itemVisibilityChecked()) for n in sub.children()]
+        tema = f"verificar_d3a_{tag}"
+        execucao_ = projeto.layerTreeRoot().findGroup("Feixe").findGroup("Execução")
+        assert controle.isVisible()
+        assert not [n for n in execucao_.findLayers() if camadas.papel(n.layer()) == "amostras"]
+        ok("modo Avaliar ligado, com as camadas do CQ em Controle de qualidade")
+        # Uma camada de cada (D-197), filtrada pelo elemento ativo e com o tema e o elemento no nome.
+        nomes = [(n.name(), n.itemVisibilityChecked()) for n in controle.children()]
         assert nomes == [
-            ("Ocorrências - Comissão", True),
-            ("Amostras - Comissão", True),
-            ("Ocorrências - Omissão", False),
-            ("Amostras - Omissão", False),
-            ("Meus lotes", True),
+            (f"Ocorrências · {tema} · Comissão", True),
+            (f"Amostras · {tema} · Comissão", True),
+            (f"Meus lotes · {tema}", True),
         ], nomes
-        ok(f"subgrupo {sub.name()}: {nomes} (só o primeiro elemento ligado)")  # fmt: skip
+        assert [e["rotulo"] for e in camadas.elementos_cq()] == [f"CQ · {tema} · Comissão", f"CQ · {tema} · Omissão"]
+        ok(f"Controle de qualidade: {nomes} (o elemento ativo no nome)")  # fmt: skip
 
-        am = next(c for c in camadas.camadas_amostras() if c.name() == "Amostras - Omissão")
-        oc = next(c for c in camadas.camadas_do_papel("ocorrencias") if c.name() == "Ocorrências - Omissão")
+        camadas.ativar_elemento(f.cq)
+        (am,) = camadas.camadas_amostras()
+        (oc,) = camadas.camadas_do_papel("ocorrencias")
+        assert am.name() == f"Amostras · {tema} · Omissão" and oc.name() == f"Ocorrências · {tema} · Omissão"
         assert camadas.do_workspace(am) and am.readOnly() and not oc.readOnly() and oc.id() in plugin._edicao
         assert sorted(int(x["id"]) for x in am.getFeatures()) == sorted(a["id"] for a in omissao)
         assert isinstance(am.renderer(), QgsRuleBasedRenderer)
@@ -510,16 +514,11 @@ def d3c(amb, usuario, senha):
         ok("Amostras com o rótulo do elemento na amostra atual")
 
         # --- próxima, conforme, não conforme pela barra ------------------------------------------------------------
-        # Só a camada do primeiro elemento vem ligada: com todas desligadas, a próxima amostra liga a do elemento dela.
-        for c in camadas.camadas_amostras():
-            projeto.layerTreeRoot().findLayer(c.id()).setItemVisibilityChecked(False)
+        # A próxima amostra anda só no elemento ativo (D-196), na mesma camada Amostras (D-197).
         r = plugin.proxima_amostra()
         primeira = camadas.amostra_atual()
-        atual_c = camadas.camada_com_amostra(primeira)
-        raiz = projeto.layerTreeRoot()
-        ligadas = [c.name() for c in camadas.camadas_amostras() if raiz.findLayer(c.id()).isVisible()]
-        assert ligadas == [atual_c.name()], ligadas  # só o elemento da amostra atual fica ligado
-        assert r["carga"]["id"] == primeira and plugin.iface.canvas.piscadas[-1][0].startswith("Amostras - "), r
+        assert camadas.camada_com_amostra(primeira) is am and camadas.elemento_ativo() == f.cq
+        assert r["carga"]["id"] == primeira and plugin.iface.canvas.piscadas[-1][0] == am.name(), r
         # Zoom na extensão da amostra, com 10% de folga (D-148).
         from qgis.core import QgsRectangle
 

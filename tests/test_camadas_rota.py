@@ -13,7 +13,7 @@ from tests.sync.conftest import USUARIO, popular
 
 _LINHA = {"id_tema": 1, "tema": "Hidrografia", "fase": "aquisicao", "ordem_fase": 1, "id_atividade": 7,
           "atividade": "Aquisição BC100 - Hidrografia", "conta": "u_1", "nome": "Fulano", "pendentes": 3,
-          "concluidas": 1}  # fmt: skip
+          "concluidas": 1, "lotes": [31, 32]}  # fmt: skip
 # Do workspace: as cargas abertas de u_apm são da atividade 100, na passagem 11, com o que falta nela (D-195).
 EXECUCAO = [{"chave": "a-100", "rotulo": "Aquisição BC100 - Hidrografia", "id_tema": 1, "tema": "Hidrografia",
              "fase": "aquisicao", "atividades": [100], "expor_ocorrencias": False,
@@ -50,7 +50,7 @@ def ctx_de(ws):
 
         def qgis(nome, *args):
             chamadas.append((nome, args))
-            return {"modo": "execucao", "camadas": [{"nome": "Minhas cargas", "feicoes": 3}]}
+            return {"modo": "execucao", "camadas": [{"nome": "Minhas cargas"}]}
 
         ctx = Contexto(transacao=transacao, qgis=qgis, publicar=lambda e, d: eventos.append(e),
                        workspace=lambda: ws, online=online)  # fmt: skip
@@ -68,7 +68,7 @@ def test_supervisor_recebe_subgrupos_e_responsaveis_da_uf(ctx_de, ws):
     assert nome == "montar_camadas" and responsaveis[0]["conta"] == "u_1" and gpkg == ws.caminho
     assert supervisao == [
         {"chave": "a-7", "rotulo": "Aquisição BC100 - Hidrografia", "id_tema": 1, "tema": "Hidrografia",
-         "fase": "aquisicao", "atividades": [7]}
+         "fase": "aquisicao", "atividades": [7], "lotes": 2}
     ]  # fmt: skip
     assert execucao == EXECUCAO  # do workspace, não da CCAR
     assert [p for _, p in ex.sqls] == [("DF", "DF"), ("DF", "DF")]
@@ -105,3 +105,28 @@ def test_conexao_que_cai_no_meio_vira_o_mesmo_aviso(ctx_de):
     ctx._transacao = caiu
     status, obj = criar_roteador(ctx).despachar("POST", "/api/camadas/montar", {}, None)
     assert status == 200 and obj["avisos"] == [SUPERVISAO_SEM_CCAR] and chamadas[0][1][2] is None
+
+
+def test_um_modo_so_consulta_o_que_ele_usa(ctx_de):
+    """A seta do botão de camadas (D-197): a Supervisão só vai à CCAR; a Execução e o CQ só ao workspace. O modo vai
+    ao QGIS como sexto argumento; sem modo, a chamada é a de sempre (cinco)."""
+    ctx, ex, chamadas, _ = ctx_de(["supervisor"])
+    corpo = {"modo": "supervisao"}
+    assert criar_roteador(ctx).despachar("POST", "/api/camadas/montar", {}, corpo)[0] == 200
+    eu, responsaveis, supervisao, execucao, _, modos = chamadas[-1][1]
+    assert modos == ["supervisao"] and execucao == [] and supervisao[0]["chave"] == "a-7" and len(ex.sqls) == 2
+
+    ctx, ex, chamadas, _ = ctx_de(["supervisor"])
+    assert criar_roteador(ctx).despachar("POST", "/api/camadas/montar", {}, {"modo": "cq"})[0] == 200
+    _, responsaveis, supervisao, execucao, _, modos = chamadas[-1][1]
+    assert modos == ["cq"] and ex.sqls == [] and supervisao is None and execucao == EXECUCAO
+
+    ctx, _, chamadas, _ = ctx_de(["operador"])
+    criar_roteador(ctx).despachar("POST", "/api/camadas/montar", {}, None)
+    assert len(chamadas[0][1]) == 5
+
+
+def test_modo_desconhecido_e_recusado(ctx_de):
+    ctx, _, chamadas, _ = ctx_de(["operador"])
+    status, _ = criar_roteador(ctx).despachar("POST", "/api/camadas/montar", {}, {"modo": "tudo"})
+    assert status == 400 and chamadas == []

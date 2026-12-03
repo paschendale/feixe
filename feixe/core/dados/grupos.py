@@ -45,21 +45,27 @@ def _agrupar(linhas: List[Dict]) -> List[Dict]:
 
 
 def supervisao(ex: Executor, uf: Optional[str]) -> List[Dict]:
-    """Subgrupos da supervisão: atividades das etapas atuais e abertas dos lotes da UF (com ou sem cargas ainda)."""
-    return _agrupar(
-        ex.todos(
-            "SELECT DISTINCT t.id AS id_tema, t.nome AS tema, fe.fase, f.ordem AS ordem_fase, a.id AS id_atividade, "
-            "a.nome AS atividade FROM mapcartacomp.lote l "
-            "JOIN mapcartacomp.lote_etapa le ON le.id_lote = l.id "
-            "JOIN mapcartacomp.fluxo_etapa fe ON fe.id = le.id_fluxo_etapa "
-            "JOIN mapcartacomp.fase f ON f.codigo = fe.fase "
-            "JOIN mapcartacomp.fluxo_etapa_atividade fa ON fa.id_fluxo_etapa = fe.id "
-            "JOIN mapcartacomp.atividade a ON a.id = fa.id_atividade "
-            "JOIN mapcartacomp.tema t ON t.id = l.id_tema "
-            f"WHERE le.situacao IN {_ABERTAS} AND (%s::text IS NULL OR l.uf = %s)",
-            (uf, uf),
-        )
+    """Subgrupos da supervisão: atividades das etapas atuais e abertas dos lotes da UF (com ou sem cargas ainda), com
+    quantos lotes cada subgrupo tem (`lotes`: o de mais lotes vem ligado, sem abrir as camadas para contar)."""
+    linhas = ex.todos(
+        "SELECT t.id AS id_tema, t.nome AS tema, fe.fase, f.ordem AS ordem_fase, a.id AS id_atividade, "
+        "a.nome AS atividade, array_agg(DISTINCT l.id) AS lotes FROM mapcartacomp.lote l "
+        "JOIN mapcartacomp.lote_etapa le ON le.id_lote = l.id "
+        "JOIN mapcartacomp.fluxo_etapa fe ON fe.id = le.id_fluxo_etapa "
+        "JOIN mapcartacomp.fase f ON f.codigo = fe.fase "
+        "JOIN mapcartacomp.fluxo_etapa_atividade fa ON fa.id_fluxo_etapa = fe.id "
+        "JOIN mapcartacomp.atividade a ON a.id = fa.id_atividade "
+        "JOIN mapcartacomp.tema t ON t.id = l.id_tema "
+        f"WHERE le.situacao IN {_ABERTAS} AND (%s::text IS NULL OR l.uf = %s) GROUP BY 1, 2, 3, 4, 5, 6",
+        (uf, uf),
     )
+    lotes: Dict[int, set] = {}
+    for r in linhas:
+        lotes.setdefault(r["id_atividade"], set()).update(r.get("lotes") or [])
+    grupos = _agrupar(linhas)
+    for g in grupos:
+        g["lotes"] = len(set().union(*(lotes.get(i, set()) for i in g["atividades"])))
+    return grupos
 
 
 def responsaveis(ex: Executor, uf: Optional[str]) -> List[Dict]:

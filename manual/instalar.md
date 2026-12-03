@@ -45,7 +45,7 @@ Não há nada mais a configurar: o Feixe já sabe a qual banco se conectar.
 
 ## 4. Carregar as camadas e abrir o painel
 
-- **Carregar as camadas do Feixe** monta no projeto o grupo Feixe com as camadas do seu papel. A seta ao lado troca o modo: Executar, Avaliar ou Supervisionar.
+- **Carregar as camadas do Feixe** monta no projeto o grupo Feixe com as camadas de todos os seus modos de trabalho. A seta ao lado troca o modo (Executar, Avaliar ou Supervisionar) e carrega só as camadas daquele modo, se ainda não estiverem no projeto: quem vai só supervisionar não espera as camadas da execução, e vice-versa.
 - **Abrir o Feixe no navegador** abre o painel. Ele abre no navegador padrão e só funciona enquanto o QGIS está aberto, porque é o próprio plugin que o serve.
 
 Pronto. Siga para o guia do seu papel: [executar](executar.html), [avaliar](avaliar.html) ou [supervisionar](supervisionar.html).

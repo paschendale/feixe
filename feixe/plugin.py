@@ -224,18 +224,21 @@ class FeixePlugin:
             self.rotulo_status = None
         dispatch.encerrar()
 
-    def _montar_no_qgis(self, eu, responsaveis, supervisao, execucao, gpkg):
-        """A montagem pedida pela barra ou pelo painel: o grupo Feixe e, junto, as ações do CQ e a atividade ativa na
-        barra. Na primeira montagem, a atividade ativa é a da carga atual (D-195)."""
+    def _montar_no_qgis(self, eu, responsaveis, supervisao, execucao, gpkg, modos=None):
+        """A montagem pedida pela barra ou pelo painel: o grupo Feixe (todo, ou só os `modos`, D-197) e, junto, as
+        ações do CQ e a atividade ativa na barra. Na primeira montagem, a atividade ativa é a da carga atual (D-195)."""
         preferidas = []
         atual = camadas.carga_atual()
         carga = self._ler(lc.uma, None, atual) if atual is not None else None
         if carga is not None:
             preferidas = [g["chave"] for g in execucao if carga.get("id_atividade") in g["atividades"]]
         r = camadas.montar(
-            self.amb, config.authcfg_id(self.amb), eu, responsaveis, supervisao, execucao, gpkg, preferidas
+            self.amb, config.authcfg_id(self.amb), eu, responsaveis, supervisao, execucao, gpkg, preferidas, modos
         )
-        self._progresso_ativa, self._progresso_cq = {}, {}
+        if not modos or "execucao" in modos:
+            self._progresso_ativa = {}
+        if not modos or "cq" in modos:
+            self._progresso_cq = {}
         self._atualizar_cq()
         return r
 
@@ -601,8 +604,8 @@ class FeixePlugin:
         """Garante as camadas e o modo executar: quem pede uma carga está executando."""
         if not self._pronto():
             return False
-        if camadas.camada_minhas() is None and self.montar_camadas() is None:
-            return False
+        if not camadas.tem_modo("execucao"):
+            return self.montar_camadas("execucao") is not None  # monta só a Execução e liga (D-197)
         if camadas.modo_atual() != "execucao":
             self.trocar_modo("execucao")
         return True
@@ -838,6 +841,10 @@ class FeixePlugin:
             camadas.ativar_elemento(int(chave[2:]))
             if camadas.elemento_ativo() != antes:
                 self._elemento_mudou()
+            elif int(chave[2:]) != antes and camadas.cq_em_edicao():
+                self.iface.messageBar().pushMessage(
+                    "Feixe", "Salve ou descarte a edição das ocorrências antes de trocar de elemento.", Qgis.Info, 6
+                )
             self._mostrar_barra_cq()
             return
         if not self._para_execucao():
@@ -889,7 +896,7 @@ class FeixePlugin:
         if id_atividade is None or not camadas.subgrupos_execucao():
             return
         chave = camadas.chave_da_atividade(id_atividade)
-        if chave is None and self.montar_camadas() is not None:
+        if chave is None and self.montar_camadas("execucao") is not None:
             chave = camadas.chave_da_atividade(id_atividade)
         if chave is not None and chave != camadas.chave_ativa():
             camadas.ativar(chave)
@@ -969,21 +976,34 @@ class FeixePlugin:
         """As ações do avaliador aparecem só com o grupo Controle de qualidade ligado (modo Avaliar, D-148): ao trocar
         o modo pela barra e também ao ligar ou desligar o grupo à mão na árvore de camadas."""
         if self.barra:
-            mudou = camadas.acompanhar_ativa()
-            if mudou == "execucao":
+            if camadas.acompanhar_ativa() == "execucao":
                 self._ativa_mudou()  # ligou outro subgrupo da Execução na árvore: é a atividade ativa agora
-            elif mudou == "cq":
-                self._elemento_mudou()  # ligou as Amostras de outro elemento: é o elemento ativo agora
+            self._acompanhar_supervisao()
+            camadas.renovar_desatualizadas()  # o que ficou à vista e deixou de reler enquanto estava escondido
             self._mostrar_atividade()
             modo = camadas.modo_atual()
             self.barra.mostrar_cq(self._cq or {}, modo)
             self.barra.mostrar_modo(modo)
 
+    def _acompanhar_supervisao(self):
+        """Ligou outro subgrupo da Supervisão na árvore: ele fica o único ligado e, se estava vazio, ganha as camadas
+        da CCAR agora (D-197). Sem a CCAR, fica vazio, com o aviso."""
+        try:
+            rotulo = camadas.acompanhar_supervisao(self.amb, config.authcfg_id(self.amb))
+        except Exception as e:  # noqa: BLE001 - CCAR fora ou credencial: o subgrupo fica vazio, com o aviso
+            log.erro(f"supervisão: {e}")
+            self.iface.messageBar().pushMessage(
+                "Feixe", f"Não foi possível carregar a atividade da supervisão: {e}", Qgis.Warning, 8
+            )
+            return
+        if rotulo:
+            self.iface.messageBar().pushMessage("Feixe", f"Supervisão: {rotulo}.", Qgis.Info, 4)
+
     def _para_cq(self) -> bool:
         """Garante as camadas e o modo avaliar para quem avalia; sem amostras, diz e não segue."""
         if not self._pronto():
             return False
-        if not camadas.camadas_amostras() and self.montar_camadas() is None:
+        if not camadas.tem_modo("cq") and self.montar_camadas("cq", avisar_sem_modo=False) is None:
             return False
         if not camadas.camadas_amostras():
             self.iface.messageBar().pushMessage(
@@ -1039,11 +1059,10 @@ class FeixePlugin:
         do painel, garante antes o grupo Feixe e o modo Avaliar (D-151)."""
         self._para_cq()
         camadas.definir_amostra_atual(carga["id"])
-        camada = camadas.camada_com_amostra(carga["id"])
         if carga.get("id_atividade") is not None:
-            camadas.ativar_elemento(carga["id_atividade"])  # a amostra leva o elemento dela junto (D-196)
-        else:
-            camadas.ligar_elemento(camada)
+            # A amostra leva o elemento dela junto (D-196): antes de procurar a camada, que só mostra o ativo (D-197).
+            camadas.ativar_elemento(carga["id_atividade"])
+        camada = camadas.camada_com_amostra(carga["id"])
         self._enquadrar(carga, camada)
         self.mostrar_progresso(progresso, True)
         self._guardar_progresso_cq(carga)
@@ -1195,7 +1214,7 @@ class FeixePlugin:
             return False
         papeis = ("correcao_pendentes", "correcao_tratadas")
         precisa = not camadas.camadas_do_papel(*papeis) and (self._cq or {}).get("correcao")
-        if precisa and self.montar_camadas() is None:
+        if precisa and self.montar_camadas("execucao") is None:
             return False
         if camadas.modo_atual() not in (None, "execucao"):
             self.trocar_modo("execucao")
@@ -1457,8 +1476,9 @@ class FeixePlugin:
             raise ErroApi(400, str(e)) from None
 
     # --- QGIS ----------------------------------------------------------------------------------
-    def montar_camadas(self):
-        """Botão da barra: o mesmo caminho da rota POST /api/camadas/montar."""
+    def montar_camadas(self, modo=None, avisar_sem_modo=True):
+        """Botão da barra: o mesmo caminho da rota POST /api/camadas/montar. `modo` (a seta do botão, ou uma ação que
+        precisa dele) monta só o subgrupo daquele modo e o liga (D-197); sem `modo`, monta os três."""
         if config.credenciais(self.amb) is None:
             self.pedir_credenciais()
             if config.credenciais(self.amb) is None:
@@ -1466,7 +1486,7 @@ class FeixePlugin:
         if not self.servidor:
             self.iniciar_servidor()
         try:
-            r = rotas_camadas.montar(self.ctx)
+            r = rotas_camadas.montar(self.ctx, modo)
         except ErroApi as e:
             self.iface.messageBar().pushMessage("Feixe", e.mensagem, Qgis.Warning, 6)
             return
@@ -1481,15 +1501,23 @@ class FeixePlugin:
         dicas = getattr(self.iface, "actionMapTips", lambda: None)()
         if dicas is not None and not dicas.isChecked():
             dicas.trigger()  # as camadas do Feixe têm dica ao passar o mouse (D-102)
-        resumo = ", ".join(f"{c['nome']} ({c['feicoes']})" for c in r["camadas"])
-        self.iface.messageBar().pushMessage("Feixe", f"Camadas montadas: {resumo}", Qgis.Success, 5)
+        if r.get("sem_modo"):
+            if avisar_sem_modo:
+                self.iface.messageBar().pushMessage("Feixe", r["sem_modo"].capitalize() + ".", Qgis.Info, 5)
+        else:
+            self.iface.messageBar().pushMessage(
+                "Feixe", regras.texto_camadas(r.get("modos") or [], modo), Qgis.Success, 4
+            )
         return r
 
     def trocar_modo(self, chave):
-        """Seta do botão de camadas: liga o subgrupo do modo (Execução, Controle de qualidade ou Supervisão). Carrega
-        antes se precisar."""
-        if camadas.modo_atual() is None and self.montar_camadas() is None:
-            self.barra.mostrar_modo(camadas.modo_atual())
+        """Seta do botão de camadas: liga o subgrupo do modo (Execução, Controle de qualidade ou Supervisão). O modo
+        que ainda não foi montado é montado agora, sozinho (D-197): quem só supervisiona não paga a Execução, e vice-
+        -versa."""
+        if not camadas.tem_modo(chave):
+            if self.montar_camadas(chave) is None:
+                self.barra.mostrar_modo(camadas.modo_atual())
+            self._mostrar_barra_cq()
             return
         try:
             camadas.modo(chave)

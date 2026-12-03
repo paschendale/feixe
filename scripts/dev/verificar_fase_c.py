@@ -176,7 +176,7 @@ def c4(amb, usuario, senha):
         assert minhas.providerType() == "ogr" and minhas.source().startswith(ws.caminho), minhas.source()
         assert all(camadas.do_workspace(no.layer()) for no in feixe.findLayers())
         assert set(plugin._edicao) == {minhas.id()}, plugin._edicao
-        resumo = ", ".join("{} ({})".format(x["nome"], x["feicoes"]) for x in m["camadas"])
+        resumo = ", ".join(x["nome"] for x in m["camadas"])
         ok(f"camadas montadas offline, do workspace: {resumo}")
 
         def feicao(id_carga):

@@ -44,6 +44,7 @@ Supervisão (só supervisor, e só com a CCAR respondendo), das passagens aberta
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from typing import Dict, List, Optional
@@ -88,6 +89,10 @@ def _uri(amb: Ambiente, authcfg: str, tabela: str, chave: str, filtro: str = "")
     u.setDataSource("mapcartacomp", tabela, "geom", filtro, chave)
     u.setSrid("4674")
     u.setWkbType(QgsWkbTypes.MultiPolygon)
+    # Sem consultas a mais ao abrir a camada: a extensão sai das estatísticas, e a chave das views (id, id_lote) já é
+    # única por construção; sem isso o provider confere a unicidade da view inteira a cada camada aberta.
+    u.setUseEstimatedMetadata(True)
+    u.setParam("checkPrimaryKeyUnicity", "0")
     return u.uri(False)
 
 
@@ -209,12 +214,10 @@ def _esconder_colunas(camada: QgsVectorLayer) -> None:
     camada.setAttributeTableConfig(cfg)
 
 
-def _contar(camada: QgsVectorLayer) -> int:
-    """Feições que a camada mostra. Na do workspace com filtro o `featureCount` do OGR não serve (conta a tabela)."""
-    if not do_workspace(camada):
-        return camada.featureCount()
-    pedido = QgsFeatureRequest().setNoAttributes().setFlags(QgsFeatureRequest.NoGeometry)
-    return sum(1 for _ in camada.getFeatures(pedido))
+def _tem_feicao(camada: QgsVectorLayer) -> bool:
+    """A camada mostra alguma feição? Lê uma só, sem atributos nem geometria (contar percorria a camada inteira)."""
+    pedido = QgsFeatureRequest().setNoAttributes().setFlags(QgsFeatureRequest.NoGeometry).setLimit(1)
+    return next(camada.getFeatures(pedido), None) is not None
 
 
 def cores_distintas(n: int) -> List[QColor]:
@@ -467,6 +470,8 @@ _PAPEL = "feixe/papel"  # propriedade da camada (e do subgrupo) que diz o que el
 # Atividade ativa (D-195): a chave e as atividades de cada subgrupo da Execução, e a chave da ativa no grupo Execução.
 _CHAVE, _ATIVIDADES, _ATIVA = "feixe/chave", "feixe/atividades", "feixe/ativa"
 _ATIVIDADE = "feixe/atividade"  # a atividade (o elemento) das camadas Amostras e Ocorrências do CQ (D-196)
+_ELEMENTOS = "feixe/elementos"  # os elementos do CQ (JSON), guardados no grupo Controle de qualidade (D-197)
+_SPEC = "feixe/spec"  # o que um subgrupo da Supervisão precisa para se encher (JSON), guardado nele (D-197)
 PAPEL_INFO = "minhas_cargas_info"  # a view juntada a Minhas cargas, no projeto e fora da árvore
 PAPEL_INFO_AMOSTRA, PAPEL_INFO_OCORRENCIA = "amostras_info", "ocorrencias_info"  # as views juntadas do CQ
 _INFOS = {
@@ -577,6 +582,33 @@ def estilos_cargas(camada: QgsVectorLayer, pessoas: List[Dict], cores: Dict[str,
     gerente.addStyleFromLayer(ESTILO_RESPONSAVEL)
 
 
+def _sub_do_modo(grupo: QgsLayerTreeGroup, chave: str) -> QgsLayerTreeGroup:
+    """O subgrupo do modo no grupo Feixe, criado na ordem de sempre (Execução, Controle de qualidade, Supervisão)."""
+    nome = MODOS[chave]
+    existente = grupo.findGroup(nome)
+    if existente is not None:
+        return existente
+    ordem = list(MODOS.values())
+    antes = sum(
+        1 for n in grupo.children() if isinstance(n, QgsLayerTreeGroup) and n.name() in ordem[: ordem.index(nome)]
+    )
+    return grupo.insertGroup(antes, nome)
+
+
+def _remover_modo(grupo: QgsLayerTreeGroup, chave: str) -> None:
+    sub = grupo.findGroup(MODOS[chave])
+    if sub is None:
+        return
+    QgsProject.instance().removeMapLayers([c.layerId() for c in sub.findLayers()])
+    grupo.removeChildNode(sub)
+
+
+def tem_modo(chave: str) -> bool:
+    """O subgrupo do modo já está montado no grupo Feixe."""
+    grupo = QgsProject.instance().layerTreeRoot().findGroup(GRUPO)
+    return grupo is not None and grupo.findGroup(MODOS[chave]) is not None
+
+
 def montar(
     amb: Ambiente,
     authcfg: str,
@@ -586,62 +618,132 @@ def montar(
     grupos_execucao: List[Dict],
     gpkg: str,
     preferidas: Optional[List[Optional[str]]] = None,
+    modos: Optional[List[str]] = None,
 ) -> Dict:
     """(Re)monta o grupo Feixe no topo do projeto, por tarefa (D-101) e por atividade em produção (D-102).
+
+    `modos` None (o clique no botão de camadas) monta os três modos que a pessoa tem e liga o do papel; uma lista (a
+    seta do botão, ou uma ação da barra que precisa do modo) remonta só esses e liga o primeiro, sem mexer nos outros
+    subgrupos já montados (D-197).
 
     - Execução, do workspace `gpkg` (C4): Minhas cargas e Minhas folhas, só das passagens abertas, num subgrupo por
       atividade; só o da atividade ativa fica ligado (D-195): a que estava ativa antes de recarregar, senão a primeira
       de `preferidas` (a da carga atual), senão a primeira com pendência. Funciona sem a CCAR.
+    - Controle de qualidade, do workspace: uma camada Amostras e uma Ocorrências (e Meus lotes), filtradas pelo
+      elemento ativo, com o tema e o elemento no nome (D-197).
     - Supervisão (só supervisor), da CCAR: um subgrupo por atividade em produção na UF (as de CQ de um tema juntas),
-      cada um com Folhas, Cargas por responsável (concluídas desmarcadas; estilo alternativo por situação) e Cargas a
-      atribuir. Só o subgrupo com mais folhas vem ligado. `grupos_supervisao` None = a CCAR não respondeu: o grupo
-      vem sem a Supervisão.
+      um ligado por vez. Só o ligado vem com as camadas (Lotes, Cargas por responsável e Cargas a atribuir); os outros
+      ficam vazios e se enchem quando alguém os liga na árvore (`acompanhar_supervisao`). `grupos_supervisao` None = a
+      CCAR não respondeu: o grupo vem sem a Supervisão.
 
     `grupos_*` vêm de `dados.grupos` (a execução, de `dados.local.grupos`); `responsaveis` de
-    `dados.grupos.responsaveis` (por atividade). O modo inicial é o do papel. Devolve o modo, os subgrupos e o nome e
-    a contagem de feições de cada camada.
+    `dados.grupos.responsaveis` (por atividade). Devolve o modo ligado, os modos montados e o nome de cada camada.
     """
-    from . import formularios
-
     uf = eu.get("uf")
     supervisor = "supervisor" in (eu.get("papeis") or []) and grupos_supervisao is not None
-    if supervisor and not authcfg:
+    pedidos = list(modos) if modos else list(MODOS)
+    if supervisor and "supervisao" in pedidos and not authcfg:
         raise RuntimeError("usuário e senha ainda não configurados")
     projeto = QgsProject.instance()
     raiz = projeto.layerTreeRoot()
-    antigo = raiz.findGroup(GRUPO)
-    ativa_antes, elemento_antes = chave_ativa(), elemento_ativo()
-    if antigo is not None:
-        projeto.removeMapLayers([c.layerId() for c in antigo.findLayers()])
-        raiz.removeChildNode(antigo)
-    projeto.removeMapLayers([c.id() for c in _auxiliares()])
-    grupo: QgsLayerTreeGroup = raiz.insertGroup(0, GRUPO)
-    carregadas = []
-
-    def por(sub, camada, papel, visivel=True):
-        camada.setCustomProperty(_PAPEL, papel)
-        projeto.addMapLayer(camada, False)
-        sub.addLayer(camada).setItemVisibilityChecked(visivel)
-        carregadas.append(camada)
+    grupo = raiz.findGroup(GRUPO)
+    ativa_antes, elemento_antes, sup_antes = chave_ativa(), elemento_ativo(), _supervisao_ativa()
+    if modos is None and grupo is not None:
+        projeto.removeMapLayers([c.layerId() for c in grupo.findLayers()])
+        raiz.removeChildNode(grupo)
+        grupo = None
+    if modos is None:
+        projeto.removeMapLayers([c.id() for c in _auxiliares()])
+    else:
+        for chave in pedidos:
+            if grupo is not None:
+                _remover_modo(grupo, chave)
+    if grupo is None:
+        grupo = raiz.insertGroup(0, GRUPO)
+    carregadas: List[QgsVectorLayer] = []
 
     # As views juntadas (folha e progresso de Minhas cargas; status e plano das amostras; folha e amostra das
     # ocorrências): no projeto (para a junção sobreviver a salvar e abrir o projeto), fora da árvore, e só as usadas.
-    infos = _Infos(gpkg)
+    # Montando só um modo, as que já estão no projeto são relidas e reaproveitadas.
+    infos = _Infos(gpkg, renovar=True)
+    plano = lgrupos.plano_execucao(grupos_execucao or [])
+    if "execucao" in pedidos:
+        _montar_execucao(_sub_do_modo(grupo, "execucao"), plano, gpkg, infos, carregadas)
+        pendentes = {g["chave"]: (g.get("pendentes") or {}).get("total", 0) for g in grupos_execucao}
+        chaves = [x["chave"] for x in subgrupos_execucao()]
+        ativar(lgrupos.escolher_ativa(chaves, [ativa_antes, *(preferidas or [])], pendentes))
+    if "cq" in pedidos:
+        elementos = [
+            {"id_atividade": int(e["id_atividade"]), "tema": s["rotulo"].split(" · ", 1)[-1], "elemento": e["elemento"]}
+            for s in plano if s["tipo"] == "cq" for e in s["elementos"]
+        ]  # fmt: skip
+        if elementos:
+            _montar_cq(_sub_do_modo(grupo, "cq"), elementos, gpkg, infos, carregadas)
+            # O elemento ativo (D-196): o de antes de recarregar, senão o primeiro com amostra por avaliar.
+            falta = {f"e-{e['id_atividade']}": e.get("pendentes", 0) for g in grupos_execucao
+                     for e in g.get("elementos") or []}  # fmt: skip
+            escolhido = lgrupos.escolher_ativa([f"e-{e['id_atividade']}" for e in elementos], [
+                None if elemento_antes is None else f"e-{elemento_antes}"], falta)  # fmt: skip
+            ativar_elemento(int(escolhido[2:]) if escolhido else None)
+    if supervisor and "supervisao" in pedidos:
+        _montar_supervisao(_sub_do_modo(grupo, "supervisao"), amb, authcfg, uf, responsaveis, grupos_supervisao,
+                           sup_antes, carregadas)  # fmt: skip
 
-    execucao = grupo.addGroup(EXECUCAO)
-    controle = None  # o subgrupo do CQ só existe para quem tem amostras
+    if not grupo.children():
+        raiz.removeChildNode(grupo)  # pediu um modo que não tem (CQ sem amostras): nada de grupo Feixe vazio
+    # O modo ligado: o pedido; com tudo, o do papel (supervisão para o supervisor; CQ para quem só tem amostras).
+    if modos:
+        inicial = modos[0]
+    elif tem_modo("supervisao"):
+        inicial = "supervisao"
+    elif tem_modo("cq") and not _sub_do_modo_existente("execucao"):
+        inicial = "cq"
+    else:
+        inicial = "execucao"
+    try:
+        escolhido = modo(inicial)
+        sem_modo = None
+    except RuntimeError as e:
+        escolhido, sem_modo = modo_atual(), _SEM_MODO.get(inicial, str(e))
+    return {
+        "modo": escolhido,
+        "sem_modo": sem_modo,
+        "modos": [c for c in MODOS if tem_modo(c)],
+        "ativa": chave_ativa(),
+        "elemento": elemento_ativo(),
+        "grupos": {"execucao": [g["rotulo"] for g in grupos_execucao],
+                   "supervisao": [g["rotulo"] for g in grupos_supervisao] if supervisor else []},
+        "camadas": [{"nome": c.name()} for c in carregadas],
+    }  # fmt: skip
+
+
+def _sub_do_modo_existente(chave: str) -> bool:
+    """O subgrupo do modo existe e tem alguma camada (a Execução de quem só avalia fica vazia)."""
+    grupo = QgsProject.instance().layerTreeRoot().findGroup(GRUPO)
+    sub = grupo.findGroup(MODOS[chave]) if grupo is not None else None
+    return sub is not None and bool(sub.findLayers())
+
+
+def _por(sub: QgsLayerTreeGroup, camada: QgsVectorLayer, papel_: str, carregadas: List, visivel: bool = True) -> None:
+    camada.setCustomProperty(_PAPEL, papel_)
+    QgsProject.instance().addMapLayer(camada, False)
+    sub.addLayer(camada).setItemVisibilityChecked(visivel)
+    carregadas.append(camada)
+
+
+def _montar_execucao(execucao: QgsLayerTreeGroup, plano: List[Dict], gpkg: str, infos: _Infos, carregadas) -> None:
+    """Os subgrupos da Execução (produção e correção de inspeção), do workspace; a ciência no topo, se houver."""
+    from . import formularios
+
     ciencia = camada_ciencia_nova(gpkg, infos)
     if ciencia is not None:
-        por(execucao, ciencia, "ocorrencias_ciencia")
-    for spec in lgrupos.plano_execucao(grupos_execucao or []):
+        _por(execucao, ciencia, "ocorrencias_ciencia", carregadas)
+    for spec in plano:
         if spec["tipo"] == "cq":
-            controle = controle or grupo.addGroup(CONTROLE)
-            pai = controle
-        else:
-            pai = execucao
-        sub = pai if spec["rotulo"] is None else pai.addGroup(spec["rotulo"])
+            continue
+        sub = execucao if spec["rotulo"] is None else execucao.addGroup(spec["rotulo"])
         atividades = spec["atividades"]
-        if pai is execucao and spec["chave"]:
+        if spec["chave"]:
             sub.setCustomProperty(_CHAVE, spec["chave"])
             sub.setCustomProperty(_ATIVIDADES, ",".join(str(int(i)) for i in atividades))
         if spec["tipo"] == "correcao":
@@ -649,120 +751,185 @@ def montar(
             sub.setCustomProperty(_PAPEL, "correcao")
             pend = _camada_ocorrencias(gpkg, infos, NOME_PENDENTES, "correcao_pendentes",
                                        lgrupos.filtro_correcao(False, atividades))  # fmt: skip
-            por(sub, pend, "correcao_pendentes")
+            _por(sub, pend, "correcao_pendentes", carregadas)
             trat = _camada_ocorrencias(gpkg, infos, NOME_TRATADAS, "correcao_tratadas",
                                        lgrupos.filtro_correcao(True, atividades))  # fmt: skip
-            por(sub, trat, "correcao_tratadas", False)
+            _por(sub, trat, "correcao_tratadas", carregadas, False)
             if spec["cargas"]:
-                minhas = _camada_gpkg(gpkg, "carga_trabalho", "Minhas cargas", _filtro_minhas(atividades))
-                _juntar_info(minhas, infos.de(PAPEL_INFO))
-                estilo_minhas(minhas)
-                formularios.minhas_cargas(minhas)
-                _esconder_colunas(minhas)
-                por(sub, minhas, "minhas_cargas")
+                minhas = _camada_minhas(gpkg, infos, atividades)
+                _por(sub, minhas, "minhas_cargas", carregadas)
             folhas = _camada_gpkg(gpkg, VW_MINHAS_FOLHAS, "Meus lotes", _filtro_minhas_folhas(atividades))
             _estilo_minhas_folhas(folhas)
             formularios.folhas_cq(folhas)
-            por(sub, folhas, "minhas_folhas")
-            continue
-        if spec["tipo"] == "cq":
-            sub.setCustomProperty(_PAPEL, "cq")
-            for e in spec["elementos"]:
-                oc = _camada_ocorrencias(gpkg, infos, f"Ocorrências - {e['elemento']}", "ocorrencias",
-                                         lgrupos.filtro_ocorrencias(e["id_atividade"]))  # fmt: skip
-                oc.setCustomProperty(_ATIVIDADE, int(e["id_atividade"]))
-                por(sub, oc, "ocorrencias", e["visivel"])
-                am = _camada_gpkg(gpkg, "carga_trabalho", f"Amostras - {e['elemento']}",
-                                  lgrupos.filtro_amostras(e["id_atividade"]))  # fmt: skip
-                _juntar_info(am, infos.de(PAPEL_INFO_AMOSTRA))
-                estilo_amostras(am)
-                formularios.amostras(am)
-                _esconder_colunas(am)
-                am.setReadOnly(True)  # a avaliação vai pelas ações (camada e barra), nunca pelo buffer do QGIS
-                am.setCustomProperty(_ATIVIDADE, int(e["id_atividade"]))
-                por(sub, am, "amostras", e["visivel"])
-            folhas = _camada_gpkg(gpkg, VW_MINHAS_FOLHAS, "Meus lotes", _filtro_minhas_folhas(atividades))
-            _estilo_minhas_folhas(folhas)
-            formularios.folhas_cq(folhas)
-            por(sub, folhas, "minhas_folhas")
+            _por(sub, folhas, "minhas_folhas", carregadas)
             continue
         if spec["correcoes"]:
             corr = _camada_ocorrencias(gpkg, infos, NOME_CORRECOES, "correcoes",
                                        lgrupos.filtro_correcoes(atividades))  # fmt: skip
-            por(sub, corr, "correcoes", _contar(corr) > 0)
-        minhas = _camada_gpkg(gpkg, "carga_trabalho", "Minhas cargas", _filtro_minhas(atividades))
-        _juntar_info(minhas, infos.de(PAPEL_INFO))
-        estilo_minhas(minhas)
-        formularios.minhas_cargas(minhas)
-        _esconder_colunas(minhas)
-        por(sub, minhas, "minhas_cargas")
+            _por(sub, corr, "correcoes", carregadas, _tem_feicao(corr))
+        minhas = _camada_minhas(gpkg, infos, atividades)
+        _por(sub, minhas, "minhas_cargas", carregadas)
         folhas = _camada_gpkg(gpkg, VW_MINHAS_FOLHAS, "Meus lotes", _filtro_minhas_folhas(atividades))
         _estilo_minhas_folhas(folhas)
         formularios.minhas_folhas(folhas, minhas.id())
-        por(sub, folhas, "minhas_folhas")
+        _por(sub, folhas, "minhas_folhas", carregadas)
 
-    # A atividade ativa (D-195): um subgrupo da Execução ligado por vez.
-    pendentes = {g["chave"]: (g.get("pendentes") or {}).get("total", 0) for g in grupos_execucao}
-    chaves = [x["chave"] for x in subgrupos_execucao()]
-    ativar(lgrupos.escolher_ativa(chaves, [ativa_antes, *(preferidas or [])], pendentes))
-    # O elemento ativo do CQ (D-196): o de antes de recarregar, senão o primeiro com amostra por avaliar.
-    if controle is not None:
-        elementos_falta = [e for g in grupos_execucao for e in g.get("elementos") or []]
-        falta = {f"e-{e['id_atividade']}": e.get("pendentes", 0) for e in elementos_falta}
-        elementos = [x["chave"] for x in elementos_cq()]
-        escolhido = lgrupos.escolher_ativa(elementos, [elemento_antes], falta)
-        ativar_elemento(int(escolhido[2:]) if escolhido else None)
 
-    if supervisor:
-        sup = grupo.addGroup(SUPERVISAO)
-        contas = sorted({r["conta"] for r in responsaveis})
-        cores = dict(zip(contas, cores_distintas(len(contas))))
-        ligado = None
-        for g in grupos_supervisao:
-            sub = sup.addGroup(g["rotulo"])
-            sub.setCustomProperty(_PAPEL, g["chave"])
-            pessoas: Dict[str, Dict] = {}
-            for r in responsaveis:
-                if r["id_atividade"] in g["atividades"]:
-                    p = pessoas.setdefault(r["conta"], {"conta": r["conta"], "nome": r["nome"], "pendentes": 0})
-                    p["pendentes"] += r["pendentes"]
-            f = _camada(amb, authcfg, "Lotes", "ctrl_lote", "id_lote", _folhas_do_grupo(uf, g["atividades"]),
-                        "folhas.qml")  # fmt: skip
-            formularios.folhas_supervisao(f)
-            por(sub, f, "folhas")
-            resp = _camada(amb, authcfg, "Cargas por responsável", "vw_carga_supervisao", "id",
-                           _cargas_do_grupo(uf, g["atividades"], True))  # fmt: skip
-            estilos_cargas(resp, sorted(pessoas.values(), key=lambda p: p["nome"]), cores)
-            formularios.cargas_supervisao(resp)
-            por(sub, resp, "cargas_responsavel")
-            livres = _camada(amb, authcfg, "Cargas a atribuir", "vw_carga_supervisao", "id",
-                             _cargas_do_grupo(uf, g["atividades"], False))  # fmt: skip
-            _a_atribuir(livres)
-            formularios.cargas_supervisao(livres)
-            por(sub, livres, "cargas_a_atribuir")
-            n = f.featureCount()
-            if ligado is None or n > ligado[1]:
-                ligado = (sub, n)
-        for sub in sup.children():
-            visivel = ligado is not None and sub is ligado[0]
-            sub.setItemVisibilityChecked(visivel)
-            sub.setExpanded(visivel)
-    # O modo inicial é o do papel: supervisão para o supervisor; CQ para quem só tem amostras a avaliar.
-    if supervisor:
-        inicial = "supervisao"
-    elif controle is not None and not execucao.findLayers():
-        inicial = "cq"
-    else:
-        inicial = "execucao"
-    escolhido = modo(inicial)
-    return {
-        "modo": escolhido,
-        "ativa": chave_ativa(),
-        "elemento": elemento_ativo(),
-        "grupos": {"execucao": [g["rotulo"] for g in grupos_execucao],
-                   "supervisao": [g["rotulo"] for g in grupos_supervisao] if supervisor else []},
-        "camadas": [{"nome": c.name(), "feicoes": _contar(c)} for c in carregadas],
-    }  # fmt: skip
+def _camada_minhas(gpkg: str, infos: _Infos, atividades: Optional[List[int]]) -> QgsVectorLayer:
+    from . import formularios
+
+    minhas = _camada_gpkg(gpkg, "carga_trabalho", "Minhas cargas", _filtro_minhas(atividades))
+    _juntar_info(minhas, infos.de(PAPEL_INFO))
+    estilo_minhas(minhas)
+    formularios.minhas_cargas(minhas)
+    _esconder_colunas(minhas)
+    return minhas
+
+
+def _montar_cq(controle: QgsLayerTreeGroup, elementos: List[Dict], gpkg: str, infos: _Infos, carregadas) -> None:
+    """Controle de qualidade (D-197): uma camada Ocorrências, uma Amostras e uma Meus lotes, que mostram só o elemento
+    ativo (`ativar_elemento` troca o filtro e o nome). Os elementos ficam guardados no grupo, na ordem da barra."""
+    from . import formularios
+
+    controle.setCustomProperty(_PAPEL, "cq")
+    controle.setCustomProperty(_ELEMENTOS, json.dumps(elementos, ensure_ascii=False))
+    primeiro = elementos[0]["id_atividade"]
+    oc = _camada_ocorrencias(gpkg, infos, "Ocorrências", "ocorrencias", lgrupos.filtro_ocorrencias(primeiro))
+    _por(controle, oc, "ocorrencias", carregadas)
+    am = _camada_gpkg(gpkg, "carga_trabalho", "Amostras", lgrupos.filtro_amostras(primeiro))
+    _juntar_info(am, infos.de(PAPEL_INFO_AMOSTRA))
+    estilo_amostras(am)
+    formularios.amostras(am)
+    _esconder_colunas(am)
+    am.setReadOnly(True)  # a avaliação vai pelas ações (camada e barra), nunca pelo buffer do QGIS
+    _por(controle, am, "amostras", carregadas)
+    folhas = _camada_gpkg(gpkg, VW_MINHAS_FOLHAS, "Meus lotes", _filtro_minhas_folhas([primeiro]))
+    _estilo_minhas_folhas(folhas)
+    formularios.folhas_cq(folhas)
+    _por(controle, folhas, "minhas_folhas", carregadas)
+    controle.removeCustomProperty(_ATIVA)
+
+
+def _montar_supervisao(sup: QgsLayerTreeGroup, amb, authcfg, uf, responsaveis, grupos_supervisao, antes,
+                       carregadas) -> None:  # fmt: skip
+    """Um subgrupo por atividade em produção, vazio, com o que precisa para se encher guardado nele; só o ligado (o
+    de antes de recarregar, senão o de mais lotes) vem com as camadas."""
+    contas = sorted({r["conta"] for r in responsaveis})
+    cores = dict(zip(contas, cores_distintas(len(contas))))
+    for g in grupos_supervisao:
+        sub = sup.addGroup(g["rotulo"])
+        sub.setCustomProperty(_PAPEL, g["chave"])
+        pessoas: Dict[str, Dict] = {}
+        for r in responsaveis:
+            if r["id_atividade"] in g["atividades"]:
+                p = pessoas.setdefault(r["conta"], {"conta": r["conta"], "nome": r["nome"], "pendentes": 0})
+                p["pendentes"] += r["pendentes"]
+        spec = {
+            "uf": uf, "atividades": [int(i) for i in g["atividades"]],
+            "pessoas": sorted(pessoas.values(), key=lambda p: p["nome"]),
+            "cores": {c: cores[c].name() for c in pessoas},
+        }  # fmt: skip
+        sub.setCustomProperty(_SPEC, json.dumps(spec, ensure_ascii=False))
+        sub.setItemVisibilityChecked(False)
+        sub.setExpanded(False)
+    chaves = [g["chave"] for g in grupos_supervisao]
+    lotes = {g["chave"]: g.get("lotes", 0) for g in grupos_supervisao}
+    escolhida = antes if antes in chaves else (max(chaves, key=lambda c: lotes[c]) if chaves else None)
+    if escolhida is not None:
+        carregadas.extend(_ligar_supervisao(sup, escolhida, amb, authcfg))
+
+
+def _supervisao() -> Optional[QgsLayerTreeGroup]:
+    grupo = QgsProject.instance().layerTreeRoot().findGroup(GRUPO)
+    return grupo.findGroup(SUPERVISAO) if grupo is not None else None
+
+
+def _supervisao_ativa() -> Optional[str]:
+    sup = _supervisao()
+    v = sup.customProperty(_ATIVA) if sup is not None else None
+    return str(v) if v else None
+
+
+def _ligar_supervisao(sup: QgsLayerTreeGroup, chave: str, amb, authcfg) -> List[QgsVectorLayer]:
+    """Liga (e abre) só o subgrupo `chave` da Supervisão; se ele ainda está vazio, monta as camadas dele da CCAR.
+    Devolve as camadas criadas."""
+    criadas: List[QgsVectorLayer] = []
+    alvo = None
+    for sub in sup.children():
+        if not isinstance(sub, QgsLayerTreeGroup):
+            continue
+        meu = sub.customProperty(_PAPEL) == chave
+        alvo = sub if meu else alvo
+        if sub.itemVisibilityChecked() != meu:
+            sub.setItemVisibilityChecked(meu)
+        sub.setExpanded(meu)
+    if alvo is None:
+        return criadas
+    sup.setCustomProperty(_ATIVA, chave)
+    if not alvo.findLayers():
+        criadas = _preencher_supervisao(alvo, amb, authcfg)
+    return criadas
+
+
+def _preencher_supervisao(sub: QgsLayerTreeGroup, amb, authcfg) -> List[QgsVectorLayer]:
+    """As camadas de um subgrupo da Supervisão, da CCAR: Lotes, Cargas por responsável (concluídas desmarcadas;
+    estilo alternativo por situação) e Cargas a atribuir."""
+    from . import formularios
+
+    if not authcfg:
+        raise RuntimeError("usuário e senha ainda não configurados")
+    try:
+        spec = json.loads(sub.customProperty(_SPEC) or "")
+    except ValueError:
+        raise RuntimeError("carregue as camadas do Feixe de novo") from None
+    uf, atividades = spec.get("uf"), spec["atividades"]
+    # As três da CCAR antes de pôr qualquer uma na árvore: se a conexão cair no meio, o subgrupo fica vazio (e se
+    # enche na próxima vez que for ligado), nunca pela metade.
+    f = _camada(amb, authcfg, "Lotes", "ctrl_lote", "id_lote", _folhas_do_grupo(uf, atividades), "folhas.qml")
+    resp = _camada(amb, authcfg, "Cargas por responsável", "vw_carga_supervisao", "id",
+                   _cargas_do_grupo(uf, atividades, True))  # fmt: skip
+    livres = _camada(amb, authcfg, "Cargas a atribuir", "vw_carga_supervisao", "id",
+                     _cargas_do_grupo(uf, atividades, False))  # fmt: skip
+    formularios.folhas_supervisao(f)
+    cores = {c: QColor(v) for c, v in (spec.get("cores") or {}).items()}
+    estilos_cargas(resp, spec.get("pessoas") or [], cores)
+    formularios.cargas_supervisao(resp)
+    _a_atribuir(livres)
+    formularios.cargas_supervisao(livres)
+    criadas: List[QgsVectorLayer] = []
+    _por(sub, f, "folhas", criadas)
+    _por(sub, resp, "cargas_responsavel", criadas)
+    _por(sub, livres, "cargas_a_atribuir", criadas)
+    return criadas
+
+
+def acompanhar_supervisao(amb, authcfg) -> Optional[str]:
+    """A árvore mudou: quem ligou outro subgrupo da Supervisão escolheu outra atividade. Ele fica o único ligado (as
+    atividades são exclusivas, como na Execução) e, se ainda estava vazio, ganha as camadas da CCAR. Devolve o rótulo
+    do subgrupo que passou a ser o ligado, ou None. Sem a CCAR, levanta o erro da conexão (o subgrupo fica vazio)."""
+    sup = _supervisao()
+    if sup is None:
+        return None
+    atual = _supervisao_ativa()
+    outro = next((s for s in sup.children() if isinstance(s, QgsLayerTreeGroup) and s.itemVisibilityChecked()
+                  and s.customProperty(_PAPEL) != atual), None)  # fmt: skip
+    if outro is None:
+        return None
+    try:
+        _ligar_supervisao(sup, str(outro.customProperty(_PAPEL)), amb, authcfg)
+    except Exception:
+        # Volta para a anterior (já cheia, sem ir à CCAR) e o subgrupo que falhou fica desligado: ligar de novo tenta
+        # de novo, e o sinal da árvore não fica tentando sozinho.
+        sup.removeCustomProperty(_ATIVA)
+        anterior = next((s for s in sup.children() if s.customProperty(_PAPEL) == atual and s.findLayers()), None)
+        for s in sup.children():
+            if isinstance(s, QgsLayerTreeGroup):
+                s.setItemVisibilityChecked(s is anterior)
+                s.setExpanded(s is anterior)
+        if anterior is not None:
+            sup.setCustomProperty(_ATIVA, atual)
+        raise
+    return outro.name()
 
 
 def _auxiliares() -> List[QgsVectorLayer]:
@@ -772,16 +939,20 @@ def _auxiliares() -> List[QgsVectorLayer]:
 
 class _Infos:
     """As views juntadas de uma montagem, criadas na primeira vez que uma camada pede (ou reaproveitadas do projeto,
-    quando a camada nasce depois da montagem: ocorrências para ciência que chegaram pela sincronização)."""
+    quando a camada nasce depois da montagem: ocorrências para ciência que chegaram pela sincronização, ou um modo
+    montado sozinho). `renovar`: a reaproveitada é relida uma vez (a junção nova lê a view como ela está agora)."""
 
-    def __init__(self, gpkg: str):
+    def __init__(self, gpkg: str, renovar: bool = False):
         self.gpkg = gpkg
+        self.renovar = renovar
         self._camadas: Dict[str, QgsVectorLayer] = {}
 
     def de(self, papel_: str) -> QgsVectorLayer:
         if papel_ not in self._camadas:
             existente = next((c for c in _auxiliares() if c.customProperty(_PAPEL) == papel_), None)
             if existente is not None:
+                if self.renovar:
+                    existente.dataProvider().reloadData()
                 self._camadas[papel_] = existente
             else:
                 vw, nome = _INFOS[papel_]
@@ -807,12 +978,18 @@ def _camada_ocorrencias(gpkg: str, infos: _Infos, nome: str, papel_: str, filtro
 
 def camada_ciencia_nova(gpkg: str, infos: Optional[_Infos] = None) -> Optional[QgsVectorLayer]:
     """Ocorrências para ciência, só se houver alguma (o operador que nunca recebeu ocorrência não ganha camada
-    vazia)."""
-    teste = _camada_gpkg(gpkg, "cq_inspecao", NOME_CIENCIA, lgrupos.FILTRO_CIENCIA)
-    if _contar(teste) == 0:
+    vazia). Uma camada só: a vazia é descartada antes de entrar no projeto."""
+    camada = _camada_gpkg(gpkg, "cq_inspecao", NOME_CIENCIA, lgrupos.FILTRO_CIENCIA)
+    if not _tem_feicao(camada):
         return None
-    return _camada_ocorrencias(gpkg, infos or _Infos(gpkg), NOME_CIENCIA, "ocorrencias_ciencia",
-                               lgrupos.FILTRO_CIENCIA)  # fmt: skip
+    from . import formularios
+
+    _juntar_info(camada, (infos or _Infos(gpkg)).de(PAPEL_INFO_OCORRENCIA), "uuid")
+    estilo_ocorrencias(camada, "ocorrencias_ciencia")
+    formularios.ocorrencias(camada, "ocorrencias_ciencia")
+    _esconder_colunas(camada)
+    camada.setReadOnly(True)
+    return camada
 
 
 def garantir_ciencia() -> bool:
@@ -857,22 +1034,20 @@ def _atividade_da(camada) -> Optional[int]:
 
 
 def elementos_cq() -> List[Dict]:
-    """Os elementos do CQ na árvore, na ordem dela: chave (`e-<id>`), a atividade, o rótulo ("CQ · Hidrografia ·
-    Omissão") e se a camada Amostras dele está ligada (com o subgrupo do tema)."""
+    """Os elementos do CQ guardados no grupo Controle de qualidade, na ordem da montagem: chave (`e-<id>`), a
+    atividade, o tema, o elemento, o rótulo ("CQ · Hidrografia · Omissão") e se é o ativo (`ligado`)."""
     controle = _controle()
-    saida = []
-    for sub in controle.children() if controle is not None else []:
-        if not isinstance(sub, QgsLayerTreeGroup):
-            continue
-        for no in sub.findLayers():
-            c = no.layer()
-            ida = _atividade_da(c)
-            if ida is None or c.customProperty(_PAPEL) != "amostras":
-                continue
-            elemento = c.name().split(" - ", 1)[-1]
-            saida.append({"chave": f"e-{ida}", "id_atividade": ida, "rotulo": f"{sub.name()} · {elemento}",
-                          "ligado": sub.itemVisibilityChecked() and no.itemVisibilityChecked()})  # fmt: skip
-    return saida
+    try:
+        lista = json.loads(controle.customProperty(_ELEMENTOS) or "[]") if controle is not None else []
+    except ValueError:
+        lista = []
+    ativo = elemento_ativo()
+    return [
+        {"chave": f"e-{e['id_atividade']}", "id_atividade": int(e["id_atividade"]), "tema": e["tema"],
+         "elemento": e["elemento"], "rotulo": f"CQ · {e['tema']} · {e['elemento']}",
+         "ligado": int(e["id_atividade"]) == ativo}
+        for e in lista
+    ]  # fmt: skip
 
 
 def elemento_ativo() -> Optional[int]:
@@ -890,32 +1065,48 @@ def ativa_cq() -> Optional[Dict]:
     return next((e for e in elementos_cq() if e["id_atividade"] == ida), None)
 
 
+def _camadas_cq() -> List[QgsVectorLayer]:
+    controle = _controle()
+    return [n.layer() for n in controle.findLayers() if n.layer() is not None] if controle is not None else []
+
+
+def cq_em_edicao() -> bool:
+    """Alguma camada do CQ está em edição (o filtro de uma camada em edição não muda: o elemento fica)."""
+    return any(c.isEditable() for c in _camadas_cq())
+
+
 def ativar_elemento(id_atividade: Optional[int]) -> Optional[Dict]:
-    """Faz do elemento o ativo (D-196): Amostras e Ocorrências dele ligam, as dos outros elementos desligam, e só o
-    subgrupo do tema dele fica ligado (e aberto). A mesma célula pode ser sorteada em mais de um elemento, e as
-    hachuras de outra camada por baixo confundiam a amostra atual (D-150). Minhas folhas fica como está. Elemento que
-    não está na árvore: nada muda."""
+    """Faz do elemento o ativo (D-196, D-197): Ocorrências, Amostras e Meus lotes passam a mostrar só ele, com o tema
+    e o elemento no nome da camada, para quem avalia saber sempre o que está avaliando. Uma camada de cada também
+    acaba com as hachuras de outro elemento por baixo da amostra atual (a mesma célula sorteada em mais de um
+    elemento, D-150). Elemento que não está no grupo, ou camada do CQ em edição: nada muda."""
     controle = _controle()
     if controle is None or id_atividade is None:
         return ativa_cq()
-    if f"e-{int(id_atividade)}" not in [e["chave"] for e in elementos_cq()]:
+    e = next((x for x in elementos_cq() if x["id_atividade"] == int(id_atividade)), None)
+    if e is None or cq_em_edicao():
         return ativa_cq()
-    controle.setCustomProperty(_ATIVA, int(id_atividade))
-    for sub in controle.children():
-        if not isinstance(sub, QgsLayerTreeGroup):
+    ida = int(id_atividade)
+    if elemento_ativo() == ida:
+        return e
+    nome = f"{e['tema']} · {e['elemento']}"
+    for c in _camadas_cq():
+        p = papel(c)
+        if p == "amostras":
+            c.setSubsetString(lgrupos.filtro_amostras(ida))
+            c.setName(f"Amostras · {nome}")
+        elif p == "ocorrencias":
+            c.setSubsetString(lgrupos.filtro_ocorrencias(ida))
+            c.setName(f"Ocorrências · {nome}")
+        elif p == "minhas_folhas":
+            c.setSubsetString(_filtro_minhas_folhas([ida]))
+            c.setName(f"Meus lotes · {e['tema']}")
+        else:
             continue
-        meu = False
-        for no in sub.findLayers():
-            c = no.layer()
-            if c is None or c.customProperty(_PAPEL) not in ("amostras", "ocorrencias"):
-                continue
-            ligar = _atividade_da(c) == int(id_atividade)
-            meu = meu or ligar
-            if no.itemVisibilityChecked() != ligar:
-                no.setItemVisibilityChecked(ligar)
-        if sub.itemVisibilityChecked() != meu:
-            sub.setItemVisibilityChecked(meu)
-        sub.setExpanded(meu)
+        c.setCustomProperty(_ATIVIDADE, ida)
+        c.removeSelection()
+        c.triggerRepaint()
+    controle.setCustomProperty(_ATIVA, ida)
     return ativa_cq()
 
 
@@ -1031,33 +1222,16 @@ def ativar(chave: Optional[str]) -> Optional[Dict]:
 
 
 def acompanhar_ativa() -> Optional[str]:
-    """A árvore mudou: quem ligou outro subgrupo da Execução escolheu outra atividade, e quem ligou as Amostras de
-    outro elemento (ou o subgrupo de outro tema) no Controle de qualidade escolheu outro elemento (D-196); o anterior
-    desliga (um só ligado). Devolve o modo cuja escolha mudou ("execucao" ou "cq") ou None."""
+    """A árvore mudou: quem ligou outro subgrupo da Execução escolheu outra atividade; o anterior desliga (um só
+    ligado). Devolve "execucao" se a atividade mudou, senão None. No CQ, o elemento se troca pela barra (D-197): há
+    uma camada de cada, e ligar ou desligar uma delas não muda o elemento."""
     subs = subgrupos_execucao()
     chave = chave_ativa()
     outros = [s["chave"] for s in subs if s["ligado"] and s["chave"] != chave]
     if outros:
         ativar(outros[0])
         return "execucao"
-    controle = _controle()
-    atual = elemento_ativo()
-    if controle is None or atual is None:
-        return None
-    outro = next((e["id_atividade"] for e in elementos_cq() if e["ligado"] and e["id_atividade"] != atual), None)
-    if outro is None:
-        # Ligou o subgrupo de outro tema (com as camadas dos elementos desligadas): o primeiro elemento dele.
-        for sub in controle.children():
-            if not isinstance(sub, QgsLayerTreeGroup) or not sub.itemVisibilityChecked():
-                continue
-            ids = [_atividade_da(n.layer()) for n in sub.findLayers() if papel(n.layer()) == "amostras"]
-            if ids and atual not in ids:
-                outro = ids[0]
-                break
-    if outro is None:
-        return None
-    ativar_elemento(outro)
-    return "cq"
+    return None
 
 
 # --- Minhas cargas: seleção e recarga (B2) ----------------------------------------------------------------------------
@@ -1153,10 +1327,16 @@ def carga_selecionada() -> Optional[int]:
     return None
 
 
+_DESATUALIZADA = "feixe/desatualizada"  # camada escondida que deixou de reler: relê quando aparecer (D-197)
+
+
 def recarregar_cargas(so_workspace: bool = False) -> None:
     """As camadas do grupo Feixe releem a origem: depois de uma escrita da execução (`so_workspace`: só as do
-    workspace, que mostram na hora; as da CCAR esperam o push) ou de uma sincronização que mudou algo (todas). Camada
-    em edição fica como está, para não atrapalhar quem edita; ela recarrega quando a edição termina."""
+    workspace, que mostram na hora; as da CCAR esperam o push) ou de uma sincronização que mudou algo (todas). Só as
+    que estão à vista releem agora (D-197): as escondidas (outro modo, outra atividade, Ocorrências tratadas
+    desligada) ficam marcadas e releem quando aparecem (`renovar_desatualizadas`); a sincronização a cada minuto não
+    relê mais a supervisão inteira na CCAR. Camada em edição fica como está, para não atrapalhar quem edita; ela
+    recarrega quando a edição termina."""
     grupo = QgsProject.instance().layerTreeRoot().findGroup(GRUPO)
     if grupo is None:
         return
@@ -1167,9 +1347,33 @@ def recarregar_cargas(so_workspace: bool = False) -> None:
             continue
         if so_workspace and not do_workspace(camada):
             continue
-        _renovar_juncoes(camada, renovadas)
-        camada.dataProvider().reloadData()
-        camada.triggerRepaint()
+        if not no.isVisible():
+            camada.setCustomProperty(_DESATUALIZADA, True)
+            continue
+        _reler(camada, renovadas)
+
+
+def renovar_desatualizadas() -> int:
+    """A árvore mudou: as camadas marcadas por `recarregar_cargas` que ficaram à vista releem agora. Devolve quantas."""
+    grupo = QgsProject.instance().layerTreeRoot().findGroup(GRUPO)
+    renovadas: set = set()
+    n = 0
+    for no in grupo.findLayers() if grupo is not None else []:
+        camada = no.layer()
+        if not isinstance(camada, QgsVectorLayer) or not camada.customProperty(_DESATUALIZADA):
+            continue
+        if camada.isEditable() or not no.isVisible():
+            continue
+        _reler(camada, renovadas)
+        n += 1
+    return n
+
+
+def _reler(camada: QgsVectorLayer, renovadas: set) -> None:
+    camada.removeCustomProperty(_DESATUALIZADA)
+    _renovar_juncoes(camada, renovadas)
+    camada.dataProvider().reloadData()
+    camada.triggerRepaint()
 
 
 def _renovar_juncoes(camada: QgsVectorLayer, renovadas: set) -> None:

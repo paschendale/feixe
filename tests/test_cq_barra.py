@@ -138,3 +138,13 @@ def test_textos_do_elemento_ativo():
     outros = [{"rotulo": "CQ · Hidrografia · Comissão", "pendentes": {"amostras": 3, "total": 3}}]
     msg = regras.mensagem_fim_da_atividade(nome, outros, amostras=True)
     assert msg.startswith(f"Acabaram as suas amostras em {nome}.") and "Comissão (3 amostras)" in msg
+
+
+def test_mensagem_das_camadas_montadas():
+    """Sem contar feições (D-197): o modo pedido pela seta, ou os modos montados pelo clique."""
+    assert regras.texto_camadas(["execucao", "cq"], "cq") == "Camadas do Feixe carregadas: Controle de qualidade."
+    assert regras.texto_camadas(["execucao"]) == "Camadas do Feixe carregadas: Execução."
+    assert (
+        regras.texto_camadas(["execucao", "cq", "supervisao"])
+        == "Camadas do Feixe carregadas: Execução, Controle de qualidade e Supervisão."
+    )
