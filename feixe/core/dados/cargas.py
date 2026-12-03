@@ -275,9 +275,12 @@ def atribuir(
         f"JOIN mapcartacomp.lote_etapa le ON le.id = c.id_lote_etapa WHERE {filtro} FOR UPDATE OF c), "
         "mudou AS (UPDATE mapcartacomp.carga_trabalho c SET responsavel = %s FROM alvo "
         "WHERE c.id = alvo.id AND c.responsavel IS DISTINCT FROM %s RETURNING c.id) "
-        "SELECT (SELECT count(*) FROM alvo) AS alvo, (SELECT count(*) FROM mudou) AS atribuidas",
+        "SELECT (SELECT count(*) FROM alvo) AS alvo, (SELECT array_agg(id) FROM mudou) AS mudou",
         tuple(params) + (responsavel, responsavel),
     )
+    mudou = feitas["mudou"] or []
+    repetidas = _sem_repetidas(ex, uf, responsavel, mudou) if responsavel is not None else []
+    feitas["atribuidas"] = len(set(mudou) - set(repetidas))
     pedidas = ex.um(
         "SELECT count(*) AS n FROM mapcartacomp.carga_trabalho c WHERE c.id = ANY(%s) OR c.id_lote_etapa = ANY(%s)",
         (list(ids or []), list(lote_etapas or [])),
@@ -289,5 +292,25 @@ def atribuir(
             (list(ids or []), list(lote_etapas or [])),
         )
         _iniciar(ex, [r["id"] for r in tocadas], "Iniciada ao distribuir as cargas")
-    return {"atribuidas": feitas["atribuidas"], "ja_estavam": feitas["alvo"] - feitas["atribuidas"],
-            "fora": pedidas - feitas["alvo"]}  # fmt: skip
+    return {"atribuidas": feitas["atribuidas"], "ja_estavam": feitas["alvo"] - len(mudou),
+            "fora": pedidas - feitas["alvo"], "repetidas": len(repetidas)}  # fmt: skip
+
+
+def _sem_repetidas(ex: Executor, uf: str, responsavel: str, novas: List[int]) -> List[int]:
+    """Uma pessoa não fica com a mesma célula duas vezes (D-192). A célula da borda está nos lotes vizinhos (D-188), e
+    quem recebe dois vizinhos teria a mesma carga (atividade + geocódigo) aberta nos dois. Entre as cargas de produção
+    da pessoa em passagens abertas, fica uma por célula: a concluída (já feita), senão a que ela já tinha antes desta
+    atribuição (`novas` são as que acabaram de chegar), senão a mais antiga; as outras, ainda não concluídas, são
+    apagadas. Fora as amostras de CQ, que são de cada lote. Volta os ids apagados."""
+    return [
+        r["id"]
+        for r in ex.todos(
+            "DELETE FROM mapcartacomp.carga_trabalho d USING (SELECT c.id, c.concluido, row_number() OVER ("
+            " PARTITION BY c.id_atividade, c.geocodigo ORDER BY c.concluido DESC, c.id = ANY(%s), c.id) AS n "
+            " FROM mapcartacomp.carga_trabalho c JOIN mapcartacomp.lote_etapa le ON le.id = c.id_lote_etapa "
+            f" WHERE c.uf = %s AND c.responsavel = %s AND le.situacao IN {_SQL_ABERTAS} AND c.geocodigo IS NOT NULL "
+            " AND c.id_cq_plano IS NULL) r "
+            "WHERE d.id = r.id AND r.n > 1 AND NOT r.concluido RETURNING d.id",
+            (list(novas), uf, responsavel),
+        )
+    ]
