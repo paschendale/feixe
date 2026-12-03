@@ -102,3 +102,22 @@ def test_recusas_e_papeis(montar):
     r, _ = montar({"papeis": ["operador"], "uf": "DF", "perfis": []})
     assert r.despachar("POST", "/api/lotes/cq_decisao", {}, {"lotes": [1], "decisao": "aprovar"})[0] == 403
     assert r.despachar("GET", "/api/cq_planos/7", {}, None)[0] == 403
+
+
+def test_andamento_so_com_pedido(montar):
+    # Quem espera manda um `pedido` e acompanha folha a folha; sem ele, nenhum evento de andamento.
+    r, ch = montar(SUP)
+    corpo = {"lotes": [1, 2, 3], "decisao": "nova_revisao", "previa": False, "pedido": "p1"}
+    assert r.despachar("POST", "/api/lotes/cq_decisao", {}, corpo)[0] == 200
+    andamento = [d for e, d in ch["eventos"] if e == "andamento"]
+    assert [(a["fase"], a["feitos"], a["total"]) for a in andamento] == [
+        ("gravando", 0, 3),
+        ("gravando", 1, 3),
+        ("gravando", 2, 3),
+        ("cargas", 0, 1),
+    ]
+    assert all(a["pedido"] == "p1" for a in andamento) and andamento[1]["folha"] == "F1"
+    ch["eventos"].clear()
+    corpo = {"lotes": [1], "decisao": "aprovar", "previa": False}
+    assert r.despachar("POST", "/api/lotes/cq_decisao", {}, corpo)[0] == 200
+    assert ch["eventos"] and not [e for e, _ in ch["eventos"] if e == "andamento"]

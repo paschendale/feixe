@@ -59,7 +59,8 @@ def registrar(r, ctx) -> None:
     @r.rota("POST", "/api/distribuir/sugestao", exige=("supervisor",))
     def _sugestao(req):
         with ctx.tx() as ex:
-            return 200, dfi.sugestao(ex, uf_de(ctx.eu()), campo(req, "lotes", lambda v: [int(x) for x in v]))
+            return 200, dfi.sugestao(ex, uf_de(ctx.eu()), campo(req, "lotes", lambda v: [int(x) for x in v]),
+                                     campo(req, "lote_etapas", lambda v: [int(x) for x in v], padrao=None))  # fmt: skip
 
     @r.rota("POST", "/api/distribuir", exige=("supervisor",))
     def _distribuir(req):

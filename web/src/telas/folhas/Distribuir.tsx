@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Colunas, Nota, RotuloEstavel, Tabela } from '@/components/ds'
+import { Colunas, Espera, Nota, RotuloEstavel, Tabela } from '@/components/ds'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select } from '@/components/ui/select'
@@ -29,25 +29,35 @@ const comQuem = (f: Folha) => f.com.map((p) => nomeCurto(p.nome)).join(', ')
 const comQuemCompleto = (f: Folha) => f.com.map((p) => nomeCompleto(p.nome, p.conta)).join(', ')
 // A escolha não muda nada: vazio, ou a única pessoa que já está com a folha.
 const semMudanca = (f: Folha, c: string | undefined) => !c || (f.com.length === 1 && f.com[0].conta === c) || c === f.na_fila_de
-export function Distribuir({ lotes, fechar }: { lotes: number[]; fechar: (feito: boolean) => void }) {
+// `etapas`: logo depois de abrir etapas (Esperando você), só essas passagens; sem elas, toda passagem aberta dos lotes.
+export function Distribuir({ lotes, etapas, fechar }: { lotes: number[]; etapas?: number[]; fechar: (feito: boolean) => void }) {
   const avisar = useAvisar()
   const [dados, setDados] = useState<SugestaoDistribuicao | null>(null)
   const [escolha, setEscolha] = useState<Record<number, string>>({})
   const [ocupado, setOcupado] = useState(false)
   const [cqAgora, setCqAgora] = useState(false)
+  // A sugestão que falhou não fica "Montando…" para sempre: mostra o erro e deixa tentar de novo.
+  const [erro, setErro] = useState<string | null>(null)
+  const [tentativa, setTentativa] = useState(0)
 
   useEffect(() => {
     setDados(null)
+    setErro(null)
     setCqAgora(false)
     if (!lotes.length) return
-    enviar<SugestaoDistribuicao>('/api/distribuir/sugestao', { lotes })
+    let vivo = true
+    enviar<SugestaoDistribuicao>('/api/distribuir/sugestao', { lotes, lote_etapas: etapas })
       .then((d) => {
+        if (!vivo) return
         setDados(d)
         setEscolha(Object.fromEntries(d.folhas.map((f) => [f.id_lote_etapa, f.sugerida ?? ''])))
       })
-      .catch((e) => avisar((e as Error).message, 'erro'))
+      .catch((e) => vivo && setErro((e as Error).message))
+    return () => {
+      vivo = false
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lotes.join(',')])
+  }, [lotes.join(','), etapas?.join(','), tentativa])
 
   const pessoa = useMemo(() => new Map((dados?.pessoas ?? []).map((p) => [p.conta, p])), [dados])
   // CQ (D-147): as amostras se repartem por proporção entre avaliadores, num diálogo próprio (`DistribuirCQ`). Aqui
@@ -115,8 +125,8 @@ export function Distribuir({ lotes, fechar }: { lotes: number[]; fechar: (feito:
   if (lotes.length && dados && lotesCq.length && (cqAgora || !daProducao.length)) return <DistribuirCQ lotes={lotesCq} fechar={fechar} />
 
   return (
-    <Dialog open={lotes.length > 0} onOpenChange={(v) => !v && fechar(false)}>
-      <DialogContent className="max-w-3xl">
+    <Dialog open={lotes.length > 0} onOpenChange={(v) => !v && !ocupado && fechar(false)}>
+      <DialogContent className="max-w-3xl" travado={ocupado}>
         <DialogHeader>
           <DialogTitle>
             Distribuir {distribuiveis.length > 1 ? contarLotes(distribuiveis) : oLote(distribuiveis[0]?.tipo)}
@@ -127,9 +137,14 @@ export function Distribuir({ lotes, fechar }: { lotes: number[]; fechar: (feito:
           </DialogDescription>
         </DialogHeader>
         {/* Enquanto a sugestão chega, o espaço da tabela já fica reservado (uma linha por folha): o diálogo não salta. */}
-        {!dados && (
-          <div className="grid place-items-center rounded-xl bg-preenchimento-2 text-muted-foreground" style={{ height: `min(${37 + 57 * lotes.length}px, 52vh)` }}>
-            Montando a sugestão…
+        {!dados && erro && (
+          <Nota tom="perigo" titulo="Não deu para montar a sugestão" acao={<Button size="sm" variant="outline" onClick={() => setTentativa((n) => n + 1)}>Tentar de novo</Button>}>
+            {erro}
+          </Nota>
+        )}
+        {!dados && !erro && (
+          <div className="flex flex-col justify-center" style={{ height: `min(${37 + 57 * lotes.length}px, 52vh)` }}>
+            <Espera titulo="Montando a sugestão…">Quem está com carga, quem está livre e quem fez a etapa anterior de cada lote.</Espera>
           </div>
         )}
         {dados && distribuiveis.length === 0 && (
@@ -206,12 +221,13 @@ export function Distribuir({ lotes, fechar }: { lotes: number[]; fechar: (feito:
             {contarLotes(lotesCq.map((id) => ({ tipo: dados?.folhas.find((f) => f.id_lote === id)?.tipo })))} {lotesCq.length === 1 ? 'está' : 'estão'} no CQ: as amostras se repartem entre avaliadores, à parte.
           </Nota>
         )}
+        {ocupado && <Espera titulo={`Distribuindo ${plural(itens.length, 'lote', 'lotes')}…`}>Gravando quem recebe cada um e andando as filas. A janela fecha sozinha quando terminar.</Espera>}
         <DialogFooter className="items-center gap-3 sm:justify-between">
           <span className="text-nota text-muted-foreground">
             {[nTroca && `${contarLotes(itens.filter((f) => f.com.length > 0))} ${nTroca === 1 ? 'muda' : 'mudam'} de mão`, nAgora && `${plural(nAgora, 'pessoa recebe', 'pessoas recebem')} agora`, nFila && `${contarLotes(distribuiveis.filter((f) => destinos[f.id_lote_etapa]?.tipo === 'fila'))} ${nFila === 1 ? 'vai' : 'vão'} para a fila`, sem && `${plural(sem, 'fica', 'ficam')} a atribuir`].filter(Boolean).join(' · ')}
           </span>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => fechar(false)}>
+            <Button variant="outline" disabled={ocupado} onClick={() => fechar(false)}>
               Depois
             </Button>
             <Button onClick={distribuir} disabled={!itens.length || ocupado}>

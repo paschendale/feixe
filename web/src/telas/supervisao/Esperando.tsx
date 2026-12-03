@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { LoaderCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Bloco, Campo, Carregando, Conteudo, Nota, RotuloEstavel, Selo, TituloBloco, Vazio } from '@/components/ds'
+import { Bloco, Campo, Carregando, Conteudo, Espera, Nota, RotuloEstavel, Selo, TituloBloco, Vazio } from '@/components/ds'
 import type { DecisaoCQ, GrupoEsperando, ResultadoAvanco } from '@/lib/api'
+import { textoAndamento, useAndamento } from '@/lib/andamento'
 import { useAvisar } from '@/lib/avisos'
 import { contarLotes, diaMes, num, plural, soFolhas } from '@/lib/formato'
 import { href } from '@/lib/rotas'
@@ -35,7 +37,9 @@ function resumirRecusas(erros: { id_lote: number; erro: string }[], nome: (id: n
 // Folhas com o CQ avaliado (D4), agrupadas pelo resultado: por folha, a frase por elemento e, no detalhe, o nível de
 // conformidade com o velocímetro. Marque as que vão juntas e decida: Aprovar (abre a etapa seguinte) ou Nova revisão
 // (abre a revisão seguinte por outra pessoa). Cada folha numa transação; a confirmação mostra o que vai acontecer.
-function GrupoCQ({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: () => void; distribuir: (ids: number[]) => void }) {
+type Distribuicao = { lotes: number[]; etapas: number[] }
+
+function GrupoCQ({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: () => void; distribuir: (d: Distribuicao) => void }) {
   const [marcadas, setMarcadas] = useState<Set<number>>(new Set())
   const [detalhe, setDetalhe] = useState<number | null>(null)
   const [decidir, setDecidir] = useState<DecisaoCQ | null>(null)
@@ -128,11 +132,11 @@ function GrupoCQ({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar:
       <DecidirCQ
         lotes={decidir ? [...marcadas] : []}
         decisao={decidir}
-        fechar={(abertas) => {
+        fechar={(abertas, etapas) => {
           setDecidir(null)
           if (abertas) {
             setMarcadas(new Set())
-            if (abertas.length) distribuir(abertas)
+            if (abertas.length) distribuir({ lotes: abertas, etapas: etapas ?? [] })
           }
           recarregar()
         }}
@@ -141,12 +145,16 @@ function GrupoCQ({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar:
   )
 }
 
-function Grupo({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: () => void; distribuir: (ids: number[]) => void }) {
+function Grupo({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: () => void; distribuir: (d: Distribuicao) => void }) {
   const avisar = useAvisar()
   const [marcadas, setMarcadas] = useState<Set<number>>(new Set())
   const [todas, setTodas] = useState(false)
   const [obs, setObs] = useState('')
-  const [ocupado, setOcupado] = useState(false)
+  // O que está em curso: conferir o encerramento (prévia), abrir a próxima ou encerrar. Cada um diz o seu na tela.
+  const [acao, setAcao] = useState<'prever' | 'abrir' | 'encerrar' | null>(null)
+  const ocupado = acao !== null
+  const { andamento, comecar, terminar } = useAndamento()
+  const nomes: [string, string] = soFolhas(g.folhas) ? ['folha', 'folhas'] : ['lote', 'lotes']
   const fim = g.id_proxima === null
   const visiveis = todas ? g.folhas : g.folhas.slice(0, VISIVEIS)
   const tudo = marcadas.size === g.folhas.length
@@ -165,7 +173,7 @@ function Grupo({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: (
   const encerraLotes = (previa ?? []).filter((i) => !i.erro).map((i) => ({ tipo: tipoDe(i.id_lote) }))
   const fem = soFolhas(encerraLotes)
   async function prever(antes: boolean) {
-    setOcupado(true)
+    setAcao('prever')
     try {
       const r = await enviar<{ itens: { id_lote: number; folha_revisao: string; pula: string[]; erro: string | null }[] }>('/api/lotes/encerrar', { lotes: [...marcadas], previa: true, antecipar: antes })
       setAntecipar(antes)
@@ -175,13 +183,14 @@ function Grupo({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: (
     } catch (e) {
       avisar((e as Error).message, 'erro')
     } finally {
-      setOcupado(false)
+      setAcao(null)
     }
   }
   async function encerrar() {
-    setOcupado(true)
+    setAcao('encerrar')
+    const pedido = comecar()
     try {
-      const r = await enviar<{ encerradas: { id_lote: number }[]; erros: { id_lote: number; erro: string }[] }>('/api/lotes/encerrar', { lotes: [...marcadas], observacao: antecipar ? motivo : obs, previa: false, antecipar })
+      const r = await enviar<{ encerradas: { id_lote: number }[]; erros: { id_lote: number; erro: string }[] }>('/api/lotes/encerrar', { lotes: [...marcadas], observacao: antecipar ? motivo : obs, previa: false, antecipar, pedido })
       const nome = (id: number) => g.folhas.find((f) => f.id_lote === id)?.folha_revisao ?? `#${id}`
       if (r.encerradas.length) {
         const ls = r.encerradas.map((e) => ({ tipo: tipoDe(e.id_lote) }))
@@ -195,28 +204,31 @@ function Grupo({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: (
     } catch (e) {
       avisar((e as Error).message, 'erro')
     } finally {
-      setOcupado(false)
+      setAcao(null)
+      terminar()
       recarregar()
     }
   }
 
   async function abrir() {
-    setOcupado(true)
+    setAcao('abrir')
+    const pedido = comecar()
     try {
       // Conclui a etapa das que terminaram as cargas e abre a seguinte; as cargas saem na hora (D-109).
-      const r = await enviar<ResultadoAvanco>('/api/lotes/avancar', { lotes: [...marcadas], observacao: obs, previa: false })
+      const r = await enviar<ResultadoAvanco>('/api/lotes/avancar', { lotes: [...marcadas], observacao: obs, previa: false, pedido })
       const nome = (id: number) => g.folhas.find((f) => f.id_lote === id)?.folha_revisao ?? `#${id}`
       if (r.abertas.length) avisar(`${g.proxima} aberta em ${contarLotes(r.abertas.map((a) => ({ tipo: tipoDe(a.id_lote) })))}. ${resumoPreparo(r.preparo)}`.trim())
       if (r.erros.length) avisar(resumirRecusas(r.erros, nome, tipoDe), 'erro')
       const prontas = comCargas(r.preparo)
-      const paraDistribuir = r.abertas.filter((a) => prontas.has(a.id_lote_etapa)).map((a) => a.id_lote)
-      if (paraDistribuir.length) distribuir(paraDistribuir)
+      const andam = r.abertas.filter((a) => prontas.has(a.id_lote_etapa))
+      if (andam.length) distribuir({ lotes: andam.map((a) => a.id_lote), etapas: andam.map((a) => a.id_lote_etapa) })
       setMarcadas(new Set())
       setObs('')
     } catch (e) {
       avisar((e as Error).message, 'erro')
     } finally {
-      setOcupado(false)
+      setAcao(null)
+      terminar()
       // Sempre relê a lista: mesmo com recusa, ou se a resposta não chegou, o banco pode ter mudado.
       recarregar()
     }
@@ -249,10 +261,11 @@ function Grupo({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: (
             <label
               key={f.id_lote}
               title={`${f.situacao === 'pulada' ? 'pulada' : f.ocorrencias_tratadas != null && f.situacao === 'em_andamento' ? `${plural(f.ocorrencias_tratadas, 'ocorrência tratada', 'ocorrências tratadas')}` : f.situacao === 'em_andamento' ? 'cargas concluídas' : 'concluída'} em ${diaMes(f.desde)}`}
-              className={cn('tab inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1', marcadas.has(f.id_lote) ? 'bg-primary-suave text-primary' : 'bg-preenchimento-2 hover:bg-preenchimento')}
+              className={cn('tab inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1', marcadas.has(f.id_lote) ? 'bg-primary-suave text-primary' : 'bg-preenchimento-2 hover:bg-preenchimento', ocupado && 'cursor-wait opacity-70')}
             >
               <input
                 type="checkbox"
+                disabled={ocupado}
                 checked={marcadas.has(f.id_lote)}
                 onChange={() =>
                   setMarcadas((m) => {
@@ -276,19 +289,19 @@ function Grupo({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: (
       {fim && (
         <div className="flex flex-wrap items-end gap-2.5 border-t border-linha pt-4">
           <Campo rotulo="Observação (opcional, vai para o histórico de cada lote)" className="min-w-[280px] flex-1">
-            <Input value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Ex.: revisão pontual feita, lote concluído" className="text-corpo font-normal text-foreground" />
+            <Input disabled={ocupado} value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Ex.: revisão pontual feita, lote concluído" className="text-corpo font-normal text-foreground" />
           </Campo>
           <Button variant="destructive-tinted" disabled={ocupado || !marcadas.size} onClick={() => prever(false)}>
-            {marcadas.size ? `Encerrar ${contarLotes(marcadosLotes)}…` : 'Encerrar…'}
+            <RotuloEstavel ocupado={acao === 'prever'} rotulo={marcadas.size ? `Encerrar ${contarLotes(marcadosLotes)}…` : 'Encerrar…'} rotuloOcupado="Conferindo…" />
           </Button>
-          <Button variant="outline" onClick={() => setMarcadas(tudo ? new Set() : new Set(g.folhas.map((f) => f.id_lote)))}>
+          <Button variant="outline" disabled={ocupado} onClick={() => setMarcadas(tudo ? new Set() : new Set(g.folhas.map((f) => f.id_lote)))}>
             <RotuloEstavel ocupado={tudo} rotulo={`Marcar ${soFolhas(g.folhas) ? 'as' : 'os'} ${num(g.folhas.length)}`} rotuloOcupado="Desmarcar" />
           </Button>
         </div>
       )}
 
-      <Dialog open={!!previa} onOpenChange={(v) => !v && setPrevia(null)}>
-        <DialogContent className="max-w-xl">
+      <Dialog open={!!previa} onOpenChange={(v) => !v && !ocupado && setPrevia(null)}>
+        <DialogContent className="max-w-xl" travado={ocupado}>
           <DialogHeader>
             <DialogTitle>Encerrar {contarLotes(encerraLotes)}</DialogTitle>
             <DialogDescription>
@@ -318,8 +331,9 @@ function Grupo({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: (
               Ficam de fora: {resumirRecusas(previa.filter((i) => i.erro).map((i) => ({ id_lote: i.id_lote, erro: i.erro ?? '' })), (id) => previa.find((i) => i.id_lote === id)?.folha_revisao ?? `#${id}`, tipoDe)}
             </Nota>
           )}
+          {acao === 'encerrar' && <Espera titulo={textoAndamento(andamento, nEncerra, 'Encerrando', nomes).titulo}>Gravando o encerramento e o histórico de cada {nomes[0]}. A janela fecha sozinha quando terminar.</Espera>}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setPrevia(null)}>
+            <Button variant="outline" disabled={ocupado} onClick={() => setPrevia(null)}>
               Cancelar
             </Button>
             <Button variant="destructive" disabled={ocupado || !nEncerra || (antecipar && (!motivo.trim() || !ciente))} onClick={encerrar}>
@@ -332,31 +346,45 @@ function Grupo({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: (
       {!fim && (
         <div className="flex flex-wrap items-end gap-2.5 border-t border-linha pt-4">
           <Campo rotulo="Observação (opcional, vai para o histórico de cada lote)" className="min-w-[280px] flex-1">
-            <Input value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Ex.: aquisição conferida, CQ por amostragem" className="text-corpo font-normal text-foreground" />
+            <Input disabled={ocupado} value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Ex.: aquisição conferida, CQ por amostragem" className="text-corpo font-normal text-foreground" />
           </Campo>
           <Button disabled={ocupado || !marcadas.size} onClick={abrir}>
-            {marcadas.size ? `Abrir ${g.proxima} em ${contarLotes(marcadosLotes)}` : `Abrir ${g.proxima}`}
+            <RotuloEstavel ocupado={acao === 'abrir'} rotulo={marcadas.size ? `Abrir ${g.proxima} em ${contarLotes(marcadosLotes)}` : `Abrir ${g.proxima}`} rotuloOcupado="Abrindo…" />
           </Button>
           <Button variant="destructive-tinted" disabled={ocupado || !marcadas.size} onClick={() => prever(true)} title="Encerra sem passar pelas etapas que faltam no fluxo. Pede o motivo.">
-            Encerrar sem as próximas…
+            <RotuloEstavel ocupado={acao === 'prever'} rotulo="Encerrar sem as próximas…" rotuloOcupado="Conferindo…" />
           </Button>
-          <Button variant="outline" onClick={() => setMarcadas(tudo ? new Set() : new Set(g.folhas.map((f) => f.id_lote)))}>
+          <Button variant="outline" disabled={ocupado} onClick={() => setMarcadas(tudo ? new Set() : new Set(g.folhas.map((f) => f.id_lote)))}>
             <RotuloEstavel ocupado={tudo} rotulo={`Marcar ${soFolhas(g.folhas) ? 'as' : 'os'} ${num(g.folhas.length)}`} rotuloOcupado="Desmarcar" />
           </Button>
         </div>
       )}
+      {acao === 'abrir' && (
+        <Espera titulo={textoAndamento(andamento, marcadas.size, `Abrindo ${g.proxima}`, nomes).titulo}>
+          Conclui a etapa atual, abre {g.proxima} e gera as cargas pela grade: com muitos {nomes[1]}, pode levar alguns minutos. A distribuição abre quando terminar.
+        </Espera>
+      )}
+      {acao === 'prever' && <Espera titulo="Conferindo o que encerra e o que fica de fora…" />}
     </Bloco>
   )
 }
 
 // Supervisão › Esperando você: folhas que terminaram a etapa atual e só andam quando o supervisor abrir a próxima.
 // Agrupadas pela decisão; marque as que vão juntas e decida de uma vez, com uma observação só.
-export default function Esperando({ grupos, recarregar }: { grupos: GrupoEsperando[] | null; recarregar: () => void }) {
-  const [distribuir, setDistribuir] = useState<number[]>([])
+export default function Esperando({ grupos, erro, atualizando = false, recarregar }: { grupos: GrupoEsperando[] | null; erro?: string | null; atualizando?: boolean; recarregar: () => void }) {
+  const [distribuir, setDistribuir] = useState<Distribuicao>({ lotes: [], etapas: [] })
+  // Depois de uma decisão, a lista relê o banco: até chegar, os lotes que andaram ainda aparecem. O aviso só entra se a
+  // leitura passar de meio segundo, para não piscar a cada evento.
+  const [relendo, setRelendo] = useState(false)
+  useEffect(() => {
+    if (!atualizando) return setRelendo(false)
+    const t = setTimeout(() => setRelendo(true), 500)
+    return () => clearTimeout(t)
+  }, [atualizando])
   if (!grupos)
     return (
       <Conteudo largura={1240}>
-        <Carregando />
+        <Carregando erro={erro} />
       </Conteudo>
     )
   const todos = grupos.flatMap((g) => g.folhas)
@@ -372,6 +400,11 @@ export default function Esperando({ grupos, recarregar }: { grupos: GrupoEsperan
           <b>{contarLotes(todos)}</b> {n === 1 ? 'terminou' : 'terminaram'} a etapa atual (as cargas estão concluídas) e só {n === 1 ? 'anda' : 'andam'} quando você abrir a próxima. {soFolhas(todos) ? 'Elas estão agrupadas' : 'Eles estão agrupados'} pela decisão; marque {soFolhas(todos) ? 'as que vão juntas' : 'os que vão juntos'} e decida de uma vez, com uma observação só. Abrir a próxima conclui a etapa, gera as cargas da seguinte e abre a distribuição. No CQ, a decisão é sobre o resultado: aprovar ou nova revisão.
         </p>
       )}
+      {/* Espaço reservado: o aviso aparece e some sem empurrar a lista. */}
+      <p role="status" aria-hidden={!relendo} className={cn('-my-3 inline-flex h-5 items-center gap-1.5 self-start text-nota text-muted-foreground', !relendo && 'invisible')}>
+        <LoaderCircle className="size-3.5 animate-spin" aria-hidden />
+        Atualizando a lista…
+      </p>
       {grupos.map((g) =>
         g.fase === 'cq' ? (
           <GrupoCQ key={`${g.tema}-${g.etapa}-${g.id_proxima}-${g.resultado}`} g={g} recarregar={recarregar} distribuir={setDistribuir} />
@@ -379,7 +412,7 @@ export default function Esperando({ grupos, recarregar }: { grupos: GrupoEsperan
           <Grupo key={`${g.tema}-${g.etapa}-${g.id_proxima}`} g={g} recarregar={recarregar} distribuir={setDistribuir} />
         ),
       )}
-      <Distribuir lotes={distribuir} fechar={() => setDistribuir([])} />
+      <Distribuir lotes={distribuir.lotes} etapas={distribuir.etapas} fechar={() => setDistribuir({ lotes: [], etapas: [] })} />
     </Conteudo>
   )
 }

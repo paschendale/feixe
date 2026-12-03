@@ -15,7 +15,7 @@ export default function Supervisao() {
   const { tem } = useSessao()
   const rota = useRota()
   const supervisor = tem('supervisor')
-  const { dados: esperando, recarregar: recarregarEsperando } = useApi<{ grupos: GrupoEsperando[] }>(supervisor ? '/api/painel/esperando' : null, ['lote'])
+  const { dados: esperando, erro: erroEsperando, carregando: atualizandoEsperando, recarregar: recarregarEsperando } = useApi<{ grupos: GrupoEsperando[] }>(supervisor ? '/api/painel/esperando' : null, ['lote'])
   const nEsperando = (esperando?.grupos ?? []).filter((g) => g.id_proxima !== null).reduce((s, g) => s + g.folhas.length, 0)
   const nFim = (esperando?.grupos ?? []).filter((g) => g.id_proxima === null).reduce((s, g) => s + g.folhas.length, 0)
   const { dados: conflitos } = useContagemConflitos(supervisor)
@@ -32,7 +32,7 @@ export default function Supervisao() {
     <>
       <CabecalhoModulo titulo="Supervisão" abas={abas} ativa={ativa} />
       {ativa === 'folhas' && <Folhas />}
-      {ativa === 'esperando' && <Esperando grupos={esperando?.grupos ?? null} recarregar={recarregarEsperando} />}
+      {ativa === 'esperando' && <Esperando grupos={esperando?.grupos ?? null} erro={erroEsperando} atualizando={atualizandoEsperando} recarregar={recarregarEsperando} />}
       {ativa === 'equipe' && <Equipe />}
       {ativa === 'filas' && <Filas />}
       {ativa === 'fluxos' && <Fluxos />}
