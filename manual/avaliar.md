@@ -10,13 +10,18 @@ Quem tem amostras de controle de qualidade ganha o modo **Avaliar** nas camadas 
 ## Avaliar amostras
 
 1. **Carregar as camadas do Feixe** e, na seta, o modo **Avaliar** (Alt+Shift+Q).
-2. **Próxima amostra** (Alt+Shift+M) dá zoom na sua próxima amostra pendente. O rótulo diz qual elemento está sendo avaliado, e só a camada desse elemento fica ligada, para não misturar simbologias.
-3. Avalie a célula:
+2. Confira o elemento no botão de texto da barra, por exemplo "CQ · Hidrografia · Omissão · 2534-1 · 7/20 amostras": o tema, o elemento, o lote e quantas das suas amostras desse elemento você já avaliou nele.
+3. **Próxima amostra** (Alt+Shift+M) dá zoom na sua próxima amostra pendente desse elemento. Só as camadas dele ficam ligadas, para não misturar simbologias.
+4. Avalie a célula:
    - **Conforme** (Alt+Shift+K) grava e vai para a próxima;
    - **Não conforme** (Alt+Shift+X) pede uma observação curta, opcional, e vai para a próxima.
-4. Para marcar onde está o problema, **Registrar ocorrência** (Alt+Shift+O) liga uma ferramenta de ponto: clique dentro da amostra e escreva a anotação. A ferramenta fica ligada para a próxima ocorrência; Esc desliga.
+5. Para marcar onde está o problema, **Registrar ocorrência** (Alt+Shift+O) liga uma ferramenta de ponto: clique dentro da amostra e escreva a anotação. A ferramenta fica ligada para a próxima ocorrência; Esc desliga.
 
 Cada amostra é de um elemento de qualidade. Uma mesma célula pode ser amostra de vários elementos, e cada um é avaliado à parte.
+
+## Um elemento por vez
+
+Você avalia um elemento de cada vez: **Próxima amostra**, **Conforme** e **Não conforme** andam só no elemento do botão da barra, sem saltar para outro elemento ou outro tema, e a ocorrência registrada vai para a amostra desse elemento. Para trocar, clique no botão (ou **Trocar de atividade**, Alt+Shift+A): a lista mostra os seus elementos e quantas amostras faltam em cada um. Ligar as **Amostras** de outro elemento na árvore de camadas também troca. Quando o elemento acaba, o Feixe avisa em quais ainda há amostras; a troca é sempre sua.
 
 ## Quem avalia o quê
 

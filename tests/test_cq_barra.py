@@ -127,3 +127,14 @@ def test_textos_da_atividade_ativa():
     msg = regras.mensagem_fim_da_atividade(nome, outras)
     assert msg.startswith(f"Acabaram as suas cargas em {nome}.") and "ADE (4 cargas)" in msg and "LML" not in msg
     assert regras.mensagem_fim_da_atividade(nome, []) == f"Acabaram as suas cargas em {nome}."
+
+
+def test_textos_do_elemento_ativo():
+    """D-196: no modo Avaliar, o botão mostra o elemento e o andamento dele em amostras."""
+    nome = "CQ · Hidrografia · Omissão"
+    p = {"folha_revisao": "2534-1", "concluidas": 7, "total": 20, "amostras": True}
+    assert regras.texto_atividade(nome, p) == "CQ · Hidrografia · Omissão · 2534-1 · 7/20 amostras"
+    assert regras.texto_atividade(nome, None, {"amostras": 1}) == f"{nome} · 1 amostra"
+    outros = [{"rotulo": "CQ · Hidrografia · Comissão", "pendentes": {"amostras": 3, "total": 3}}]
+    msg = regras.mensagem_fim_da_atividade(nome, outros, amostras=True)
+    assert msg.startswith(f"Acabaram as suas amostras em {nome}.") and "Comissão (3 amostras)" in msg

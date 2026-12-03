@@ -198,8 +198,9 @@ class BarraFeixe(QToolBar):
         self.acao_atividade = self._acao(
             "atividade", "atividade", "Trocar de atividade",
             "Mostra as suas atividades com o que falta em cada uma. Próxima carga, Pular e Concluir andam só na "
-            "atividade escolhida, e ela é a única ligada em Feixe › Execução. Ligar outro subgrupo na árvore de "
-            "camadas também troca.", self.trocar_atividade,
+            "atividade escolhida, e ela é a única ligada em Feixe › Execução. No modo Avaliar, mostra os elementos "
+            "de controle de qualidade: Próxima amostra, Conforme e Não conforme andam só no escolhido. Ligar outro "
+            "subgrupo ou outra camada de Amostras na árvore também troca.", self.trocar_atividade,
         )  # fmt: skip
         self.menu_atividade = QMenu(self)
         self.menu_atividade.setToolTipsVisible(True)
@@ -345,20 +346,26 @@ class BarraFeixe(QToolBar):
         execucao = {"proxima": self.acao_proxima, "pular": self.acao_pular, "concluir": self.acao_concluir}
         for chave, a in execucao.items():
             a.setVisible(vis[chave])
-        self.acao_bt_atividade.setVisible(vis["proxima"] and bool(self._texto_atividade))
+        modo_com_lista = vis["proxima"] or vis["proxima_amostra"]  # Executar, ou Avaliar com amostras (D-196)
+        self.acao_bt_atividade.setVisible(modo_com_lista and bool(self._texto_atividade))
         self.separador_execucao.setVisible(any(vis.values()))
         self.separador_cq.setVisible(any(vis[c] for c in self.acoes_cq) and any(vis[c] for c in execucao))
         return vis
 
-    def mostrar_atividade(self, rotulo: Optional[str], texto: str = "") -> None:
-        """O botão da atividade ativa (`regras.texto_atividade`); sem atividade, some. A visibilidade acompanha o modo
-        Executar (`mostrar_cq`)."""
+    def mostrar_atividade(self, rotulo: Optional[str], texto: str = "", cq: bool = False) -> None:
+        """O botão da atividade ativa (`regras.texto_atividade`), ou do elemento ativo no modo Avaliar (`cq`, D-196);
+        sem atividade, some. A visibilidade acompanha o modo (`mostrar_cq`)."""
         self._texto_atividade = texto if rotulo else ""
         self.bt_atividade.setText(self._texto_atividade)
         dica = ""
         if rotulo:
-            texto_dica = "Próxima carga, Pular e Concluir andam só nesta atividade. Clique para ver as outras e trocar."
-            dica = _dica(f"Atividade: {rotulo}", texto_dica, self.acao_atividade.shortcut().toString())
+            if cq:
+                titulo = f"Elemento: {rotulo}"
+                texto_dica = "Próxima amostra, Conforme e Não conforme andam só neste elemento. Clique para trocar."
+            else:
+                titulo = f"Atividade: {rotulo}"
+                texto_dica = "Próxima carga, Pular e Concluir andam só nesta atividade. Clique para trocar."
+            dica = _dica(titulo, texto_dica, self.acao_atividade.shortcut().toString())
         self.bt_atividade.setToolTip(dica)
         if not rotulo:
             self.acao_bt_atividade.setVisible(False)

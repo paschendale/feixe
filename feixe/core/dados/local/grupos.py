@@ -78,14 +78,15 @@ def execucao(ex) -> List[Dict]:
     falta = pendentes_por_atividade(ex)
     for g in grupos:
         g["pendentes"] = somar_pendentes(falta, g["atividades"])
+        for e in g.get("elementos") or []:
+            e["pendentes"] = (falta.get(e["id_atividade"]) or {}).get("amostras", 0)  # o elemento ativo (D-196)
     return grupos
 
 
 def somar_pendentes(falta: Dict[int, Dict[str, int]], atividades: List[int]) -> Dict[str, int]:
     """O que falta num subgrupo (a soma das atividades dele), de `pendentes_por_atividade`."""
-    cargas = sum((falta.get(i) or {}).get("cargas", 0) for i in atividades)
-    ocorrencias = sum((falta.get(i) or {}).get("ocorrencias", 0) for i in atividades)
-    return {"cargas": cargas, "ocorrencias": ocorrencias, "total": cargas + ocorrencias}
+    soma = {k: sum((falta.get(i) or {}).get(k, 0) for i in atividades) for k in ("cargas", "amostras", "ocorrencias")}
+    return dict(soma, total=sum(soma.values()))
 
 
 def plano_execucao(grupos: List[Dict]) -> List[Dict]:
@@ -137,16 +138,27 @@ def escolher_ativa(chaves: List[str], preferidas: List[Optional[str]], pendentes
 
 def pendentes_por_atividade(ex) -> Dict[int, Dict[str, int]]:
     """id_atividade -> o que falta nela: `cargas` (de produção, sem as de CQ e sem a carga da folha na correção, que
-    andam por outras ações) e `ocorrencias` (por tratar, nas minhas folhas na correção de inspeção). Só passagens
-    abertas. O seletor de atividade da barra mostra isso ao lado do nome."""
+    andam por outras ações), `amostras` (de CQ, por avaliar, D-196) e `ocorrencias` (por tratar, nas minhas folhas na
+    correção de inspeção). Só passagens abertas. O seletor de atividade da barra mostra isso ao lado do nome."""
     saida: Dict[int, Dict[str, int]] = {}
+
+    def de(i):
+        return saida.setdefault(i, {"cargas": 0, "amostras": 0, "ocorrencias": 0})
+
     for r in ex.todos(
         "SELECT c.id_atividade, count(*) AS n FROM carga_trabalho c JOIN lote_etapa le ON le.id = c.id_lote_etapa "
         f"WHERE c.responsavel = ? AND NOT c.concluido AND c.id_cq_plano IS NULL AND le.situacao IN {SQL_ABERTAS} "
         f"AND NOT {carga_da_folha()} GROUP BY c.id_atividade",
         (ex.usuario,),
     ):
-        saida.setdefault(r["id_atividade"], {"cargas": 0, "ocorrencias": 0})["cargas"] = int(r["n"])
+        de(r["id_atividade"])["cargas"] = int(r["n"])
+    for r in ex.todos(
+        "SELECT c.id_atividade, count(*) AS n FROM carga_trabalho c JOIN lote_etapa le ON le.id = c.id_lote_etapa "
+        f"WHERE c.responsavel = ? AND NOT c.concluido AND c.id_cq_plano IS NOT NULL AND le.situacao IN {SQL_ABERTAS} "
+        "GROUP BY c.id_atividade",
+        (ex.usuario,),
+    ):
+        de(r["id_atividade"])["amostras"] = int(r["n"])
     for r in ex.todos(
         "SELECT c.id_atividade, count(DISTINCT i.uuid) AS n FROM carga_trabalho c "
         "JOIN lote_etapa le ON le.id = c.id_lote_etapa JOIN fluxo_etapa fe ON fe.id = le.id_fluxo_etapa "
@@ -155,7 +167,7 @@ def pendentes_por_atividade(ex) -> Dict[int, Dict[str, int]]:
         "GROUP BY c.id_atividade",
         (ex.usuario,),
     ):
-        saida.setdefault(r["id_atividade"], {"cargas": 0, "ocorrencias": 0})["ocorrencias"] = int(r["n"])
+        de(r["id_atividade"])["ocorrencias"] = int(r["n"])
     return saida
 
 
