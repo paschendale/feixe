@@ -1046,13 +1046,11 @@ def _equipe_e_calendario(cur, dados, rel):
         if cur.fetchone() is None:
             rel.avisos.append(f"usuário de equipe {e['usuario']} não existe em mapcartctrl.t_usuario da CCAR")
             continue
-        equipe = e["equipe"]
-        if equipe and equipe.lower().startswith("estagi"):
-            equipe = "Estagiários"
+        # O subgrupo do sistema atual (GGC-DF, Estagiários) não vem: estagiários são da equipe normal, e quem faz cada
+        # etapa o supervisor diz nas sub-equipes (D-194). Quem não é da equipe ele tira à mão.
         cur.execute(
-            "INSERT INTO mapcartacomp.usuario_feixe (usuario, equipe) VALUES (%s, %s) "
-            "ON CONFLICT (usuario) DO UPDATE SET equipe = EXCLUDED.equipe",
-            (e["usuario"], equipe),
+            "INSERT INTO mapcartacomp.usuario_feixe (usuario) VALUES (%s) ON CONFLICT (usuario) DO NOTHING",
+            (e["usuario"],),
         )
         n += 1
     rel.contagens["usuários do Feixe"] = n

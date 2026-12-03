@@ -132,7 +132,7 @@ export function Distribuir({ lotes, etapas, fechar }: { lotes: number[]; etapas?
             Distribuir {distribuiveis.length > 1 ? contarLotes(distribuiveis) : oLote(distribuiveis[0]?.tipo)}
           </DialogTitle>
           <DialogDescription>
-            Um lote por pessoa. Quem está sem carga recebe agora e a etapa começa; quem já tem, recebe na fila e pega o lote quando terminar o que tem. A sugestão evita quem fez a etapa anterior do lote.
+            Um lote por pessoa. Quem está sem carga recebe agora e a etapa começa; quem já tem, recebe na fila e pega o lote quando terminar o que tem. A sugestão evita quem fez a etapa anterior do lote e, em etapa com sub-equipe, sai dela primeiro.
             {comAlguem > 0 && ' Lote que já está com alguém fica com a pessoa; escolha outra para redistribuir: as cargas pendentes saem de quem estava (as concluídas continuam dela).'}
           </DialogDescription>
         </DialogHeader>
@@ -177,13 +177,29 @@ export function Distribuir({ lotes, etapas, fechar }: { lotes: number[]; etapas?
                       <td>
                         <Select className="h-8 w-full text-nota" title={c ? nomeCompleto(pessoa.get(c)?.nome, c) : f.com.length ? comQuemCompleto(f) : undefined} value={c ?? ''} onChange={(e) => setEscolha((x) => ({ ...x, [f.id_lote_etapa]: e.target.value }))} aria-label={`Quem recebe ${f.tipo === 'folha' ? 'a' : 'o'} ${f.folha_revisao}`}>
                           <option value="">{f.com.length ? `Deixar com ${comQuem(f)}` : 'Não distribuir agora'}</option>
-                          {dados.pessoas.map((p) => (
-                            <option key={p.conta} value={p.conta} title={nomeCompleto(p.nome, p.conta)}>
-                              {nomeCurto(p.nome)} · {situacao(p)}
-                              {f.com.some((x) => x.conta === p.conta) ? ` · está com ${oLote(f.tipo)}` : f.anteriores.includes(p.conta) ? ' · fez a etapa anterior' : ''}
-                            </option>
-                          ))}
+                          {(() => {
+                            const opcao = (p: PessoaDistribuir) => (
+                              <option key={p.conta} value={p.conta} title={nomeCompleto(p.nome, p.conta)}>
+                                {nomeCurto(p.nome)} · {situacao(p)}
+                                {f.com.some((x) => x.conta === p.conta) ? ` · está com ${oLote(f.tipo)}` : f.anteriores.includes(p.conta) ? ' · fez a etapa anterior' : ''}
+                              </option>
+                            )
+                            // Sub-equipe da etapa primeiro (D-194); as outras pessoas da unidade continuam na lista.
+                            const sub = f.sub_equipe
+                            if (!sub) return dados.pessoas.map(opcao)
+                            const dela = dados.pessoas.filter((p) => sub.contas.includes(p.conta))
+                            const outras = dados.pessoas.filter((p) => !sub.contas.includes(p.conta))
+                            return (
+                              <>
+                                {dela.length > 0 && <optgroup label={`Sub-equipe ${sub.nome}`}>{dela.map(opcao)}</optgroup>}
+                                {outras.length > 0 && <optgroup label="Outras pessoas da unidade">{outras.map(opcao)}</optgroup>}
+                              </>
+                            )
+                          })()}
                         </Select>
+                        {c && f.sub_equipe && !f.sub_equipe.contas.includes(c) && (
+                          <span className="mt-0.5 block text-rodape text-alerta">Fora da sub-equipe {f.sub_equipe.nome}, que faz esta etapa.</span>
+                        )}
                         {c && f.anteriores.includes(c) && <span className="mt-0.5 block text-rodape text-alerta">Esta pessoa trabalhou na etapa anterior {f.tipo === 'folha' ? 'desta folha' : 'deste lote'}: a revisão deixa de ser às cegas.</span>}
                       </td>
                       <td className={cn('text-nota', d?.tipo === 'agora' && 'font-semibold text-primary')}>

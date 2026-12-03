@@ -147,3 +147,31 @@ def test_duas_folhas_de_uma_vez_ficam_com_uma_carga_por_celula(amb):
     r = dc.atribuir(ex, "DF", "t_apm_a", lote_etapas=[le, le2])
     assert r["repetidas"] == len(comuns) and r["atribuidas"] == len(set(a) | set(b))
     assert set(_celulas(ex, le)) == set(a) and set(_celulas(ex, le2)) == set(b) - comuns  # fica a mais antiga
+
+
+def test_fora_da_equipe_sai_das_escolhas_e_volta(amb):
+    """D-194: quem o supervisor tira da equipe some das escolhas e não recebe cargas nem fila, mas continua na equipe
+    completa (para o push aceitar o que já tem) e com as cargas pendentes; ao voltar, recebe de novo."""
+    from feixe.core.dados import filas as dfi
+
+    cen, ex = amb
+    le = cen.passagem("aquisicao", "em_andamento")
+    minhas = [cen.carga(le, "t_apm_b", x=-44.5), cen.carga(le, x=-44.45)]
+    outra = cen.passagem("aquisicao", "pendente", instancia=2)
+    cen.carga(outra, x=-44.4)
+    dfi.adicionar(ex, "DF", "t_apm_b", outra, puxar_agora=False)
+
+    r = dc.marcar_fora(ex, "DF", "t_apm_b", True)
+    assert (r["fora_da_equipe"], r["pendentes"]) == (True, 1)
+    assert [f["id_lote_etapa"] for f in r["sairam_da_fila"]] == [outra]
+    assert "t_apm_b" not in {e["conta"] for e in dc.equipe(ex, "DF", 5)}
+    completa = {e["conta"]: e["fora_da_equipe"] for e in dc.equipe(ex, "DF", 5, com_fora=True)}
+    assert completa["t_apm_b"] is True and completa["t_apm_a"] is False
+    assert _resp(ex, minhas[:1]) == ["t_apm_b"]  # as pendentes ficam com a pessoa
+    assert "fora da equipe" in _recusa(ex, dc.atribuir, "DF", "t_apm_b", ids=[minhas[1]]).mensagem
+    assert "fora da equipe" in _recusa(ex, dfi.adicionar, "DF", "t_apm_b", outra).mensagem
+
+    dc.marcar_fora(ex, "DF", "t_apm_b", False)
+    assert dc.atribuir(ex, "DF", "t_apm_b", ids=[minhas[1]])["atribuidas"] == 1
+    # Fora da UF ou sem perfil não se marca.
+    assert _recusa(ex, dc.marcar_fora, "DF", "t_go", True).status == 404

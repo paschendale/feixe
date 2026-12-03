@@ -22,6 +22,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import ErroDados, Executor
 from . import cargas as dc
+from . import sub_equipes as dse
 
 _ABERTAS = "('pendente', 'em_andamento')"
 
@@ -44,7 +45,7 @@ def maiores_restos(total: int, pesos: List[Tuple[str, float]]) -> Dict[str, int]
 
 def _passagens(ex: Executor, uf: str, id_lotes: List[int]) -> List[Dict]:
     return ex.todos(
-        "SELECT l.id AS id_lote, l.tipo, l.cod_projeto, le.id AS id_lote_etapa, le.id_fluxo_etapa, "
+        "SELECT l.id AS id_lote, l.tipo, l.cod_projeto, le.id AS id_lote_etapa, le.id_fluxo_etapa, fe.id_sub_equipe, "
         "mapcartacomp.f_rotulo(l.tipo, l.nome, le.revisao) AS folha_revisao, t.nome AS tema, fe.nome AS etapa "
         "FROM mapcartacomp.lote l JOIN mapcartacomp.tema t ON t.id = l.id_tema "
         f"JOIN mapcartacomp.lote_etapa le ON le.id_lote = l.id AND le.situacao IN {_ABERTAS} "
@@ -144,16 +145,20 @@ def _contexto(ex: Executor, uf: str, id_lotes: List[int]) -> Dict:
             x["motivo"] = "sem perfil de avaliador (V) no projeto"
         else:
             x["motivo"] = None
-    # Quem já está com amostras e saiu da equipe (perdeu o perfil): aparece, para a redistribuição tirar dele.
+    # Quem já está com amostras e saiu da equipe (perdeu o perfil ou o supervisor tirou da equipe, D-194): aparece,
+    # para a redistribuição tirar dele.
     contas = {a["responsavel"] for a in amostras if a["responsavel"]} - set(pessoas)
     if contas:
         for r in ex.todos(
-            "SELECT nom_contausuario AS conta, nom_usuario::text AS nome FROM mapcartctrl.t_usuario "
-            "WHERE nom_contausuario = ANY(%s)",
+            "SELECT u.nom_contausuario AS conta, u.nom_usuario::text AS nome, "
+            "coalesce(f.fora_da_equipe, false) AS fora FROM mapcartctrl.t_usuario u "
+            "LEFT JOIN mapcartacomp.usuario_feixe f ON f.usuario = u.nom_contausuario "
+            "WHERE u.nom_contausuario = ANY(%s)",
             (list(contas),),
         ):
+            motivo = "fora da equipe" if r["fora"] else "não está mais na equipe do projeto"
             pessoas[r["conta"]] = {"conta": r["conta"], "nome": r["nome"], "pendentes": 0, "projetos": set(),
-                                   "perfis": "", "motivo": "não está mais na equipe do projeto",
+                                   "perfis": "", "motivo": motivo,
                                    "bloqueadas": set(), "nao_avalia": [], "executou": []}  # fmt: skip
         for c in contas - set(pessoas):
             pessoas[c] = {"conta": c, "nome": c, "pendentes": 0, "projetos": set(), "perfis": "",
@@ -175,8 +180,8 @@ def _elementos(amostras: List[Dict]) -> List[Dict]:
 def sugestao(ex: Executor, uf: str, id_lotes: List[int]) -> Dict:
     """O que o diálogo precisa: as folhas (e as que ficam de fora, com o motivo), os elementos, os avaliadores aptos e
     os que não podem (com o motivo) e o peso inicial de cada um, com a origem: `atual` (a divisão que as folhas já
-    têm), `ultima` (a última passagem de CQ distribuída da mesma etapa) ou `nenhuma` (ninguém marcado: o supervisor
-    escolhe)."""
+    têm), `ultima` (a última passagem de CQ distribuída da mesma etapa), `sub_equipe` (a sub-equipe da etapa, em partes
+    iguais, D-194) ou `nenhuma` (ninguém marcado: o supervisor escolhe)."""
     ctx = _contexto(ex, uf, id_lotes)
     ps, amostras, pessoas = ctx["passagens"], ctx["amostras"], ctx["pessoas"]
     aptos = [c for c, p in pessoas.items() if not p["motivo"]]
@@ -184,6 +189,8 @@ def sugestao(ex: Executor, uf: str, id_lotes: List[int]) -> Dict:
     for a in amostras:
         if a["responsavel"]:
             atual[a["responsavel"]] = atual.get(a["responsavel"], 0) + 1
+    subs = dse.membros(ex, [p.get("id_sub_equipe") for p in ps]).values()
+    da_sub = {c for sub in subs for c in sub["contas"]}
     origem, de = "nenhuma", None
     if atual:
         pesos, origem = atual, "atual"
@@ -192,6 +199,9 @@ def sugestao(ex: Executor, uf: str, id_lotes: List[int]) -> Dict:
         pesos = {c: n for c, n in pesos.items() if c in aptos}
         if pesos:
             origem = "ultima"
+        elif da_sub and any(c in aptos for c in da_sub):
+            # Sem divisão a lembrar, a sub-equipe da etapa (D-194) vem marcada, em partes iguais.
+            pesos, de, origem = {c: 1 for c in aptos if c in da_sub}, None, "sub_equipe"
         else:
             pesos, de = {}, None  # sem equipe a lembrar: o supervisor escolhe as pessoas
     # Os pesos vão em amostras (a unidade que o diálogo mostra ao lado da %): a proporção sobre o total.
@@ -215,6 +225,7 @@ def sugestao(ex: Executor, uf: str, id_lotes: List[int]) -> Dict:
         "origem": origem,
         "origem_folha": de,
         "sem_perfil_v": ctx["sem_perfil_v"],
+        "sub_equipe": ", ".join(sorted(sub["nome"] for sub in subs)) or None,
         "pessoas": sorted(
             (
                 {
@@ -225,10 +236,11 @@ def sugestao(ex: Executor, uf: str, id_lotes: List[int]) -> Dict:
                     "com": atual.get(p["conta"], 0),
                     "nao_avalia": p["nao_avalia"],
                     "peso": em_amostras.get(p["conta"], 0),
+                    "na_sub_equipe": p["conta"] in da_sub,
                 }  # fmt: skip
                 for p in pessoas.values()
             ),
-            key=lambda p: (p["motivo"] is not None, p["nome"] or ""),
+            key=lambda p: (p["motivo"] is not None, not p["na_sub_equipe"], p["nome"] or ""),
         ),
     }
 

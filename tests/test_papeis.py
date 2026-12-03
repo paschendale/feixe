@@ -68,7 +68,6 @@ def test_montar_com_perfis_e_gerente():
     assert eu["nome"] == "Fulana de Tal" and eu["uf"] == "DF" and eu["elegivel"]
     assert eu["papeis"] == ["gerente", "supervisor", "avaliador", "operador"]
     assert eu["papel"] == "gerente" and eu["papel_rotulo"] == "Gerente"
-    assert eu["equipe"] == "GGC-DF"
     assert [p["papel"] for p in eu["perfis"]] == ["supervisor", "operador", None]
 
 
@@ -97,7 +96,7 @@ def test_perfis_que_cobrem():
 
 def test_gbc_e_lotacao_rj_como_qualquer_outra():
     eu = papeis.montar("u_1", _conta(dsc_lotacao="RJ"), [{"cod_projeto": 5, "projeto": "BC100", "perfil": "O"}], None)
-    assert eu["uf"] == "RJ" and eu["papel"] == "operador" and eu["gerente"] is False and eu["equipe"] is None
+    assert eu["uf"] == "RJ" and eu["papel"] == "operador" and eu["gerente"] is False
 
 
 def test_uf_nula_continua_identificada():
@@ -118,7 +117,7 @@ def test_conta_inelegivel_nao_recebe_papel():
 
 def test_usuario_feixe_inativo_nao_da_gerente():
     eu = papeis.montar("u_1", _conta(), [], {"equipe": "X", "gerente": True, "ativo": False})
-    assert eu["gerente"] is False and eu["equipe"] is None and eu["papel"] is None
+    assert eu["gerente"] is False and eu["papel"] is None
 
 
 def test_conta_fora_do_sgbc():
@@ -143,6 +142,6 @@ def test_carregar_usa_current_user_e_nao_consulta_roles():
         raise AssertionError(sql)
 
     eu = papeis.carregar(consultar)
-    assert eu["conta"] == "u_1234567" and eu["papel"] == "supervisor" and eu["equipe"] == "GGC-DF"
+    assert eu["conta"] == "u_1234567" and eu["papel"] == "supervisor"
     for sql, _ in chamadas:
         assert "pg_roles" not in sql and "pg_auth_members" not in sql and "pg_has_role" not in sql

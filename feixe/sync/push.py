@@ -609,7 +609,7 @@ class _Push:
         if cod_projeto is None:
             return False
         if cod_projeto not in self.equipes:
-            self.equipes[cod_projeto] = {r["conta"] for r in dc.equipe(self.rx, self.uf, cod_projeto)}
+            self.equipes[cod_projeto] = {r["conta"] for r in dc.equipe(self.rx, self.uf, cod_projeto, com_fora=True)}
         return self.usuario in self.equipes[cod_projeto]
 
     # --- passos ---

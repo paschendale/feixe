@@ -164,6 +164,10 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
                 <>
                   {soFolhas(dados.folhas) ? 'Estas folhas já estão' : 'Estes lotes já estão'} com <b title={sugeridos.map((p) => nomeCompleto(p.nome, p.conta)).join(', ')}>{nomes(sugeridos)}</b>. Manter esta equipe e ajustar a divisão?
                 </>
+              ) : dados.origem === 'sub_equipe' ? (
+                <>
+                  A sub-equipe {dados.sub_equipe} faz esta etapa: <b title={sugeridos.map((p) => nomeCompleto(p.nome, p.conta)).join(', ')}>{nomes(sugeridos)}</b>. Dividir as amostras entre eles, em partes iguais?
+                </>
               ) : (
                 <>
                   No último CQ desta etapa ({dados.origem_folha}) avaliaram <b title={sugeridos.map((p) => nomeCompleto(p.nome, p.conta)).join(', ')}>{nomes(sugeridos)}</b>. Reutilizar esta equipe, na mesma proporção?
@@ -172,7 +176,7 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
             </span>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" onClick={reutilizar}>
-                {dados.origem === 'atual' ? 'Manter e ajustar' : 'Reutilizar'}
+                {dados.origem === 'atual' ? 'Manter e ajustar' : dados.origem === 'sub_equipe' ? 'Dividir entre eles' : 'Reutilizar'}
               </Button>
               <Button size="sm" variant="outline" onClick={outras}>
                 Escolher outras pessoas
@@ -249,12 +253,24 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
             <div className="flex flex-wrap items-center gap-2">
               <Select className="h-8 w-[320px] max-w-full text-nota" value="" onChange={(e) => adicionar(e.target.value)} aria-label="Adicionar avaliador">
                 <option value="">Adicionar avaliador…</option>
-                {paraAdicionar.map((p) => (
-                  <option key={p.conta} value={p.conta} disabled={!!p.motivo} title={nomeCompleto(p.nome, p.conta)}>
-                    {nomeCurto(p.nome)} · {p.motivo ?? (p.pendentes ? `${num(p.pendentes)} pendentes` : 'sem carga')}
-                    {!p.motivo && p.nao_avalia.length ? ` · fora de ${plural(p.nao_avalia.length, 'lote', 'lotes')} (executou)` : ''}
-                  </option>
-                ))}
+                {(() => {
+                  const opcao = (p: (typeof paraAdicionar)[number]) => (
+                    <option key={p.conta} value={p.conta} disabled={!!p.motivo} title={nomeCompleto(p.nome, p.conta)}>
+                      {nomeCurto(p.nome)} · {p.motivo ?? (p.pendentes ? `${num(p.pendentes)} pendentes` : 'sem carga')}
+                      {!p.motivo && p.nao_avalia.length ? ` · fora de ${plural(p.nao_avalia.length, 'lote', 'lotes')} (executou)` : ''}
+                    </option>
+                  )
+                  // Sub-equipe da etapa primeiro (D-194); as outras pessoas da unidade continuam na lista.
+                  if (!dados.sub_equipe) return paraAdicionar.map(opcao)
+                  const dela = paraAdicionar.filter((p) => p.na_sub_equipe)
+                  const outras = paraAdicionar.filter((p) => !p.na_sub_equipe)
+                  return (
+                    <>
+                      {dela.length > 0 && <optgroup label={`Sub-equipe ${dados.sub_equipe}`}>{dela.map(opcao)}</optgroup>}
+                      {outras.length > 0 && <optgroup label="Outras pessoas da unidade">{outras.map(opcao)}</optgroup>}
+                    </>
+                  )
+                })()}
               </Select>
               {escolhidos.length > 1 && (
                 <Button size="sm" variant="outline" onClick={() => setPesos(iguais(escolhidos, total))}>

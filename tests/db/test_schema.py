@@ -21,7 +21,7 @@ VERSAO_ESPERADA = int(os.path.basename(arquivos()[-1])[:3])
 TABELAS = {
     "schema_version", "tema", "fase", "atividade", "fluxo", "fluxo_etapa", "fluxo_etapa_atividade", "cq_elemento",
     "usuario_feixe", "calendario", "lote", "lote_etapa", "lote_etapa_hist", "carga_trabalho", "cq_plano", "cq_amostra",
-    "cq_inspecao", "sync_log",
+    "cq_inspecao", "sync_log", "sub_equipe", "sub_equipe_pessoa",
 }  # fmt: skip
 
 # Tabelas sincronizadas com o workspace local: uuid do plugin, uf e auditoria.

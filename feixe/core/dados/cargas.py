@@ -210,13 +210,19 @@ def descartar(ex: Executor, uf: str, ids: List[int]) -> Dict:
 PERFIS_EXECUTORES = papeis.perfis_que_cobrem("O")  # O, V e S: pela hierarquia, todos executam
 
 
-def equipe(ex: Executor, uf: str, cod_projeto: Optional[int] = None) -> List[Dict]:
-    """Contas elegíveis (P-16) lotadas na UF com perfil de execução no projeto, e o que cada uma tem nas mãos."""
+def equipe(ex: Executor, uf: str, cod_projeto: Optional[int] = None, com_fora: bool = False) -> List[Dict]:
+    """Contas elegíveis (P-16) lotadas na UF com perfil de execução no projeto, e o que cada uma tem nas mãos.
+
+    Quem o supervisor tirou da equipe (`usuario_feixe.fora_da_equipe`, D-194) não entra, para não aparecer nas escolhas
+    de quem recebe cargas; com `com_fora` entra, marcado, para a tela Equipe e para o push (a pessoa continua podendo
+    concluir as cargas que já tem)."""
     sql = (
         "SELECT u.nom_contausuario AS conta, u.nom_usuario::text AS nome, "
         "string_agg(DISTINCT pr.nom_projeto || ':' || p.cd_perfil, ', ') AS perfis, "
-        "coalesce(max(c.pendentes), 0) AS pendentes, coalesce(max(c.folhas), 0) AS folhas, max(c.ultima) AS ultima "
+        "coalesce(max(c.pendentes), 0) AS pendentes, coalesce(max(c.folhas), 0) AS folhas, max(c.ultima) AS ultima, "
+        "coalesce(bool_or(f.fora_da_equipe), false) AS fora_da_equipe "
         "FROM mapcartctrl.t_usuario u "
+        "LEFT JOIN mapcartacomp.usuario_feixe f ON f.usuario = u.nom_contausuario "
         "JOIN mapcartctrl.t_prd_perfil_usuarioprojeto p ON p.cd_usuario = u.cod_usuario "
         "JOIN mapcartctrl.t_projeto pr ON pr.cod_projeto = p.cd_projeto "
         "LEFT JOIN (SELECT c.responsavel, count(*) FILTER (WHERE NOT c.concluido) AS pendentes, "
@@ -231,7 +237,51 @@ def equipe(ex: Executor, uf: str, cod_projeto: Optional[int] = None) -> List[Dic
     if cod_projeto is not None:
         sql += " AND p.cd_projeto = %s"
         params.append(cod_projeto)
+    if not com_fora:
+        sql += " AND NOT coalesce(f.fora_da_equipe, false)"
     return ex.todos(sql + " GROUP BY u.nom_contausuario, u.nom_usuario ORDER BY u.nom_usuario", tuple(params))
+
+
+def recusar_fora_da_equipe(ex: Executor, conta: str) -> None:
+    """Quem foi tirado da equipe não recebe cargas: a recusa diz como trazer a pessoa de volta (D-194)."""
+    if ex.um("SELECT 1 AS x FROM mapcartacomp.usuario_feixe WHERE usuario = %s AND fora_da_equipe", (conta,)):
+        nome = ex.um(
+            "SELECT nom_usuario::text AS nome FROM mapcartctrl.t_usuario WHERE nom_contausuario = %s", (conta,)
+        )
+        raise ErroDados(
+            f"{(nome or {}).get('nome') or conta} está fora da equipe: traga de volta em Supervisão › Equipe para dar "
+            "cargas"
+        )
+
+
+def marcar_fora(ex: Executor, uf: str, conta: str, fora: bool) -> Dict:
+    """Equipe › Tirar da equipe / Trazer de volta (D-194). Só esconde das escolhas: a pessoa continua com acesso e com
+    as cargas pendentes (o supervisor passa as pendentes se quiser). Ao sair, as folhas que esperavam na fila dela saem
+    da fila (voltam a ficar sem ninguém), porque a fila entregaria a ela a próxima folha quando concluísse."""
+    pessoa = next((p for p in equipe(ex, uf, com_fora=True) if p["conta"] == conta), None)
+    if not pessoa:
+        raise ErroDados(f"{conta} não é da equipe da sua unidade (conta ativa, lotação {uf} e perfil O, V ou S)", 404)
+    ex.executar(
+        "INSERT INTO mapcartacomp.usuario_feixe (usuario, fora_da_equipe) VALUES (%s, %s) "
+        "ON CONFLICT (usuario) DO UPDATE SET fora_da_equipe = EXCLUDED.fora_da_equipe",
+        (conta, fora),
+    )
+    da_fila = []
+    if fora:
+        da_fila = ex.todos(
+            "DELETE FROM mapcartacomp.fila_folha f USING mapcartacomp.lote_etapa le, mapcartacomp.lote l "
+            "WHERE f.responsavel = %s AND f.uf = %s AND f.atribuida_em IS NULL AND le.id = f.id_lote_etapa "
+            "AND l.id = le.id_lote RETURNING f.id_lote_etapa, mapcartacomp.f_rotulo(l.tipo, l.nome, le.revisao) "
+            "AS folha_revisao",
+            (conta, uf),
+        )
+    return {
+        "conta": conta,
+        "fora_da_equipe": fora,
+        "pendentes": pessoa["pendentes"],
+        "folhas": pessoa["folhas"],
+        "sairam_da_fila": sorted(da_fila, key=lambda r: r["folha_revisao"]),
+    }
 
 
 def atribuir(
@@ -266,6 +316,7 @@ def atribuir(
         )
         aptos = {r["conta"] for p in projetos for r in equipe(ex, uf, p["cod_projeto"])}
         if projetos and responsavel not in aptos:
+            recusar_fora_da_equipe(ex, responsavel)
             raise ErroDados(
                 f"{responsavel} não pode receber cargas aqui: precisa de conta ativa, lotação {uf} e perfil de "
                 f"execução (O, V ou S) em {', '.join(p['nom_projeto'] for p in projetos)}"

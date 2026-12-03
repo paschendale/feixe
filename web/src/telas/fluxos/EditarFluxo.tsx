@@ -5,9 +5,10 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
-import type { Catalogo, EtapaFluxo, FluxoCompleto, ItemReguaCQ, ReguaCQ } from '@/lib/api'
+import type { Catalogo, EtapaFluxo, FluxoCompleto, ItemReguaCQ, ListaSubEquipes, ReguaCQ } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
-import { enviar } from '@/lib/useApi'
+import { href } from '@/lib/rotas'
+import { enviar, useApi } from '@/lib/useApi'
 import { LQAS, NIVEIS, pct } from '../supervisao/PlanosCQ'
 import { SeloResultado } from '../supervisao/ResultadoCQ'
 
@@ -20,6 +21,8 @@ export function EditarFluxo({ fluxo, catalogo, fechar }: { fluxo: FluxoCompleto 
   const [etapas, setEtapas] = useState<EtapaFluxo[]>([])
   const [ocupado, setOcupado] = useState(false)
   const [confirmar, setConfirmar] = useState<Confirmacao | null>(null)
+  // Sub-equipe de cada etapa (D-194): quem a faz tem a preferência ao distribuir.
+  const { dados: subs } = useApi<ListaSubEquipes>('/api/sub_equipes', ['equipe'])
   useEffect(() => {
     if (fluxo) {
       setNome(fluxo.nome)
@@ -142,6 +145,22 @@ export function EditarFluxo({ fluxo, catalogo, fechar }: { fluxo: FluxoCompleto 
                       </label>
                     ))}
                     {usada && <span className="text-rodape text-muted-foreground">{e.passagens} passagens</span>}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="flex items-center gap-1.5">
+                      Sub-equipe
+                      <Select className="h-7 w-56" value={e.id_sub_equipe ?? ''} onChange={(x) => mudar(i, { id_sub_equipe: x.target.value ? Number(x.target.value) : null })} aria-label="Sub-equipe da etapa">
+                        <option value="">Toda a equipe</option>
+                        {(subs?.itens ?? []).map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.nome} ({s.pessoas.filter((p) => !p.fora_da_equipe).length})
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                    <a className="text-rodape text-primary hover:underline" href={href('supervisao/equipe', { ver: 'sub_equipes' })}>
+                      Gerenciar sub-equipes
+                    </a>
                   </div>
                   {e.fase === 'cq' && (
                     <div className="flex flex-col gap-1.5 rounded-xl bg-preenchimento-2 p-2.5">

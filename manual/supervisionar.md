@@ -10,6 +10,7 @@ O trabalho do supervisor acontece quase todo no painel, em **Supervisão**. O QG
 ## Preparar
 
 - **Fluxos.** Em Supervisão › Fluxos, monte o fluxo de cada tema: as etapas, em ordem, cada uma ligada a uma atividade do catálogo. Na etapa de controle de qualidade ficam o padrão do plano (nível de inspeção, limite de qualidade aceitável e fração crítica). Trocar o limite de qualidade aceitável ou a fração crítica de uma etapa que já tem folhas em controle de qualidade mostra, antes de salvar, o que muda em cada uma (o número de aceitação e o resultado) e deixa escolher entre aplicar a régua nova a elas ou só aos próximos controles. As amostras e as avaliações ficam como estão: só o número de aceitação é recalculado. Se a régua nova não for aplicada na hora, a gaveta de cada folha avisa e oferece **Aplicar**. As folhas com o controle de qualidade já decidido não mudam.
+- **Sub-equipes.** Em Supervisão › Equipe › Sub-equipes, dê nome a grupos de pessoas da equipe e ligue cada um às etapas que ele faz, em qualquer fluxo da unidade (por exemplo, "Hidrografia" na aquisição e na revisão de hidrografia, "Avaliadores" no controle de qualidade de todos os temas). Cada etapa tem no máximo uma sub-equipe, escolhida ali ou no editor do fluxo; uma pessoa pode estar em várias. Etapa sem sub-equipe usa a equipe inteira.
 - **Catálogo.** Temas, atividades (com o tamanho da célula) e elementos de controle de qualidade são nacionais; o Catálogo mostra o que existe.
 
 ## Criar lotes
@@ -26,6 +27,10 @@ Um lote criado por engano pode ser excluído enquanto não tem trabalho feito (p
 ## Distribuir
 
 **Distribuir** (na gaveta do lote, ou marcando vários lotes na lista) entrega as cargas a uma pessoa e, se quiser, monta a **fila** dela: os lotes seguintes chegam sozinhos quando ela termina o atual. **Supervisão › Filas** mostra e reordena as filas, e **Equipe** mostra quem está com o quê e permite repassar o trabalho de alguém (férias, troca de equipe).
+
+A equipe vem do SGBC: quem tem conta ativa, lotação na sua unidade e perfil de execução no projeto. Quem tem perfil mas não trabalha com você (outra área, fora da ativa) sai das escolhas pelo botão **Tirar da equipe**, na linha da pessoa em **Equipe**. Ela deixa de aparecer ao distribuir, nas filas e ao passar pendentes, e os lotes que esperavam na fila dela saem da fila. Na confirmação, você escolhe o que fazer com as cargas pendentes dela: ficam com ela, voltam a ficar a atribuir ou passam para outra pessoa. A pessoa continua usando o Feixe com o perfil do SGBC, pode concluir o que já tem, e o que fez fica no histórico. **Mostrar quem está fora da equipe**, embaixo da tabela, lista essas pessoas, com **Trazer de volta**. Quem está fora continua nas sub-equipes, riscado, e volta junto.
+
+Numa etapa com sub-equipe, a sugestão do **Distribuir** sai dela: um lote para cada pessoa da sub-equipe e, se houver mais lotes do que pessoas, de novo entre elas, sem sair da sub-equipe. Na revisão, quem fez a passagem anterior do lote só é sugerido se ninguém mais puder. Na lista de quem recebe, a sub-equipe vem primeiro e as outras pessoas da unidade depois; escolher alguém de fora, ali ou nas filas, só gera um aviso. No controle de qualidade, sem uma divisão anterior a lembrar, o Feixe propõe dividir as amostras em partes iguais entre os avaliadores da sub-equipe.
 
 ## Acompanhar e decidir
 
