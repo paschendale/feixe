@@ -37,7 +37,9 @@ function resumirRecusas(erros: { id_lote: number; erro: string }[], nome: (id: n
 // Folhas com o CQ avaliado (D4), agrupadas pelo resultado: por folha, a frase por elemento e, no detalhe, o nível de
 // conformidade com o velocímetro. Marque as que vão juntas e decida: Aprovar (abre a etapa seguinte) ou Nova revisão
 // (abre a revisão seguinte por outra pessoa). Cada folha numa transação; a confirmação mostra o que vai acontecer.
-function GrupoCQ({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: () => void; distribuir: (ids: number[]) => void }) {
+type Distribuicao = { lotes: number[]; etapas: number[] }
+
+function GrupoCQ({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: () => void; distribuir: (d: Distribuicao) => void }) {
   const [marcadas, setMarcadas] = useState<Set<number>>(new Set())
   const [detalhe, setDetalhe] = useState<number | null>(null)
   const [decidir, setDecidir] = useState<DecisaoCQ | null>(null)
@@ -130,11 +132,11 @@ function GrupoCQ({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar:
       <DecidirCQ
         lotes={decidir ? [...marcadas] : []}
         decisao={decidir}
-        fechar={(abertas) => {
+        fechar={(abertas, etapas) => {
           setDecidir(null)
           if (abertas) {
             setMarcadas(new Set())
-            if (abertas.length) distribuir(abertas)
+            if (abertas.length) distribuir({ lotes: abertas, etapas: etapas ?? [] })
           }
           recarregar()
         }}
@@ -143,7 +145,7 @@ function GrupoCQ({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar:
   )
 }
 
-function Grupo({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: () => void; distribuir: (ids: number[]) => void }) {
+function Grupo({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: () => void; distribuir: (d: Distribuicao) => void }) {
   const avisar = useAvisar()
   const [marcadas, setMarcadas] = useState<Set<number>>(new Set())
   const [todas, setTodas] = useState(false)
@@ -218,8 +220,8 @@ function Grupo({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: (
       if (r.abertas.length) avisar(`${g.proxima} aberta em ${contarLotes(r.abertas.map((a) => ({ tipo: tipoDe(a.id_lote) })))}. ${resumoPreparo(r.preparo)}`.trim())
       if (r.erros.length) avisar(resumirRecusas(r.erros, nome, tipoDe), 'erro')
       const prontas = comCargas(r.preparo)
-      const paraDistribuir = r.abertas.filter((a) => prontas.has(a.id_lote_etapa)).map((a) => a.id_lote)
-      if (paraDistribuir.length) distribuir(paraDistribuir)
+      const andam = r.abertas.filter((a) => prontas.has(a.id_lote_etapa))
+      if (andam.length) distribuir({ lotes: andam.map((a) => a.id_lote), etapas: andam.map((a) => a.id_lote_etapa) })
       setMarcadas(new Set())
       setObs('')
     } catch (e) {
@@ -370,7 +372,7 @@ function Grupo({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: (
 // Supervisão › Esperando você: folhas que terminaram a etapa atual e só andam quando o supervisor abrir a próxima.
 // Agrupadas pela decisão; marque as que vão juntas e decida de uma vez, com uma observação só.
 export default function Esperando({ grupos, atualizando = false, recarregar }: { grupos: GrupoEsperando[] | null; atualizando?: boolean; recarregar: () => void }) {
-  const [distribuir, setDistribuir] = useState<number[]>([])
+  const [distribuir, setDistribuir] = useState<Distribuicao>({ lotes: [], etapas: [] })
   // Depois de uma decisão, a lista relê o banco: até chegar, os lotes que andaram ainda aparecem. O aviso só entra se a
   // leitura passar de meio segundo, para não piscar a cada evento.
   const [relendo, setRelendo] = useState(false)
@@ -410,7 +412,7 @@ export default function Esperando({ grupos, atualizando = false, recarregar }: {
           <Grupo key={`${g.tema}-${g.etapa}-${g.id_proxima}`} g={g} recarregar={recarregar} distribuir={setDistribuir} />
         ),
       )}
-      <Distribuir lotes={distribuir} fechar={() => setDistribuir([])} />
+      <Distribuir lotes={distribuir.lotes} etapas={distribuir.etapas} fechar={() => setDistribuir({ lotes: [], etapas: [] })} />
     </Conteudo>
   )
 }

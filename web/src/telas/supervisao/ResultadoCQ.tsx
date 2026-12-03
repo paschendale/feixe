@@ -121,7 +121,8 @@ export function DecidirCQ({
   lotes: number[]
   decisao: DecisaoCQ | null
   observacao?: string
-  fechar: (abertas?: number[]) => void
+  // `etapas`: as passagens que a decisão abriu (com cargas), para o Distribuir mostrar só elas.
+  fechar: (abertas?: number[], etapas?: number[]) => void
 }) {
   const avisar = useAvisar()
   const [itens, setItens] = useState<ItemDecisaoCQ[] | null>(null)
@@ -169,7 +170,8 @@ export function DecidirCQ({
       avisar([r.decididas.length && `${plural(r.decididas.length, `lote ${feito}`, `lotes ${aprovar ? 'aprovados' : 'com nova revisão'}`)} no CQ.`, r.abertas.length && `${etapas} aberta.`, resumoPreparo(r.preparo)].filter(Boolean).join(' '))
       r.erros.forEach((e) => avisar(e.erro, 'erro'))
       const prontas = comCargas(r.preparo)
-      fechar(r.abertas.filter((a) => prontas.has(a.id_lote_etapa)).map((a) => a.id_lote))
+      const andam = r.abertas.filter((a) => prontas.has(a.id_lote_etapa))
+      fechar(andam.map((a) => a.id_lote), andam.map((a) => a.id_lote_etapa))
     } catch (e) {
       avisar((e as Error).message, 'erro')
     } finally {

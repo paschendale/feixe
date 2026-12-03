@@ -29,7 +29,8 @@ const comQuem = (f: Folha) => f.com.map((p) => nomeCurto(p.nome)).join(', ')
 const comQuemCompleto = (f: Folha) => f.com.map((p) => nomeCompleto(p.nome, p.conta)).join(', ')
 // A escolha não muda nada: vazio, ou a única pessoa que já está com a folha.
 const semMudanca = (f: Folha, c: string | undefined) => !c || (f.com.length === 1 && f.com[0].conta === c) || c === f.na_fila_de
-export function Distribuir({ lotes, fechar }: { lotes: number[]; fechar: (feito: boolean) => void }) {
+// `etapas`: logo depois de abrir etapas (Esperando você), só essas passagens; sem elas, toda passagem aberta dos lotes.
+export function Distribuir({ lotes, etapas, fechar }: { lotes: number[]; etapas?: number[]; fechar: (feito: boolean) => void }) {
   const avisar = useAvisar()
   const [dados, setDados] = useState<SugestaoDistribuicao | null>(null)
   const [escolha, setEscolha] = useState<Record<number, string>>({})
@@ -40,14 +41,14 @@ export function Distribuir({ lotes, fechar }: { lotes: number[]; fechar: (feito:
     setDados(null)
     setCqAgora(false)
     if (!lotes.length) return
-    enviar<SugestaoDistribuicao>('/api/distribuir/sugestao', { lotes })
+    enviar<SugestaoDistribuicao>('/api/distribuir/sugestao', { lotes, lote_etapas: etapas })
       .then((d) => {
         setDados(d)
         setEscolha(Object.fromEntries(d.folhas.map((f) => [f.id_lote_etapa, f.sugerida ?? ''])))
       })
       .catch((e) => avisar((e as Error).message, 'erro'))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lotes.join(',')])
+  }, [lotes.join(','), etapas?.join(',')])
 
   const pessoa = useMemo(() => new Map((dados?.pessoas ?? []).map((p) => [p.conta, p])), [dados])
   // CQ (D-147): as amostras se repartem por proporção entre avaliadores, num diálogo próprio (`DistribuirCQ`). Aqui
