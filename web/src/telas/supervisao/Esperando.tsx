@@ -152,6 +152,7 @@ function Grupo({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: (
   const [acao, setAcao] = useState<'prever' | 'abrir' | 'encerrar' | null>(null)
   const ocupado = acao !== null
   const { andamento, comecar, terminar } = useAndamento()
+  const nomes: [string, string] = soFolhas(g.folhas) ? ['folha', 'folhas'] : ['lote', 'lotes']
   const fim = g.id_proxima === null
   const visiveis = todas ? g.folhas : g.folhas.slice(0, VISIVEIS)
   const tudo = marcadas.size === g.folhas.length
@@ -328,7 +329,7 @@ function Grupo({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: (
               Ficam de fora: {resumirRecusas(previa.filter((i) => i.erro).map((i) => ({ id_lote: i.id_lote, erro: i.erro ?? '' })), (id) => previa.find((i) => i.id_lote === id)?.folha_revisao ?? `#${id}`, tipoDe)}
             </Nota>
           )}
-          {acao === 'encerrar' && <Espera titulo={textoAndamento(andamento, nEncerra, 'Encerrando', ['lote', 'lotes']).titulo}>Gravando o encerramento e o histórico de cada lote. A janela fecha sozinha quando terminar.</Espera>}
+          {acao === 'encerrar' && <Espera titulo={textoAndamento(andamento, nEncerra, 'Encerrando', nomes).titulo}>Gravando o encerramento e o histórico de cada {nomes[0]}. A janela fecha sozinha quando terminar.</Espera>}
           <DialogFooter>
             <Button variant="outline" disabled={ocupado} onClick={() => setPrevia(null)}>
               Cancelar
@@ -357,8 +358,8 @@ function Grupo({ g, recarregar, distribuir }: { g: GrupoEsperando; recarregar: (
         </div>
       )}
       {acao === 'abrir' && (
-        <Espera titulo={textoAndamento(andamento, marcadas.size, `Abrindo ${g.proxima}`, ['lote', 'lotes']).titulo}>
-          Conclui a etapa atual, abre {g.proxima} e gera as cargas pela grade: com muitos lotes, pode levar alguns minutos. A distribuição abre quando terminar.
+        <Espera titulo={textoAndamento(andamento, marcadas.size, `Abrindo ${g.proxima}`, nomes).titulo}>
+          Conclui a etapa atual, abre {g.proxima} e gera as cargas pela grade: com muitos {nomes[1]}, pode levar alguns minutos. A distribuição abre quando terminar.
         </Espera>
       )}
       {acao === 'prever' && <Espera titulo="Conferindo o que encerra e o que fica de fora…" />}
