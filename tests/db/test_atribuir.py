@@ -6,6 +6,7 @@ import psycopg2.extras
 import pytest
 from feixe.core.dados import ErroDados, ExecutorPg
 from feixe.core.dados import cargas as dc
+from feixe.core.dados import lotes as dl
 
 from tests.db.migracoes import aplicar
 from tests.db.test_regras import Cenario
@@ -89,3 +90,60 @@ def test_recusas(amb):
     assert dc.atribuir(ex, "GO", "t_apm_a", ids=[c])["atribuidas"] == 0  # carga de outra UF não muda
     cen.mudar(le, "concluida")
     assert dc.atribuir(ex, "DF", "t_apm_a", ids=[c])["atribuidas"] == 0  # etapa encerrada não muda
+
+
+def _vizinhas(cen, ex):
+    """Folhas 2534 e 2535 com as cargas pela grade de 5 km: as células da borda comum estão nas duas (D-188)."""
+    ex.executar(
+        "UPDATE mapcartacomp.atividade SET geracao = 'grade', grade_nivel = 5000 WHERE id = %s",
+        (cen.ativ["aquisicao"],),
+    )
+    le = cen.passagem("aquisicao")
+    vizinha = ex.um("SELECT id_articulacao_scn AS id FROM mapcartctrl.v_articulacao_scn_100000 WHERE cd_mi = '2535'")
+    lote = dl.criar_folhas(ex, "DF", cen.fluxo, [vizinha["id"]])["criados"][0]["id_lote"]
+    le2 = ex.um("SELECT id FROM mapcartacomp.lote_etapa WHERE id_lote = %s", (lote,))["id"]
+    dc.preparar(ex, "DF", [le, le2])
+    return le, le2
+
+
+def _celulas(ex, le, responsavel=None):
+    return {
+        r["geocodigo"]: r
+        for r in ex.todos(
+            "SELECT id, geocodigo, responsavel, concluido FROM mapcartacomp.carga_trabalho WHERE id_lote_etapa = %s",
+            (le,),
+        )
+        if responsavel is None or r["responsavel"] == responsavel
+    }
+
+
+def test_mesma_celula_nao_fica_duas_vezes_com_a_mesma_pessoa(amb):
+    """D-192: quem recebe duas folhas vizinhas fica com a célula da borda numa só; com outra pessoa, nas duas."""
+    cen, ex = amb
+    le, le2 = _vizinhas(cen, ex)
+    a, b = _celulas(ex, le), _celulas(ex, le2)
+    comuns = sorted(set(a) & set(b))
+    assert comuns
+    dc.atribuir(ex, "DF", "t_apm_a", lote_etapas=[le])
+    feita = comuns[0]
+    ex.executar("UPDATE mapcartacomp.carga_trabalho SET concluido = true, concluido_em = now() WHERE id = %s",
+                (a[feita]["id"],))  # fmt: skip
+    r = dc.atribuir(ex, "DF", "t_apm_a", lote_etapas=[le2])
+    # As da borda ficam na folha que a pessoa já tinha (a concluída também); a vizinha perde as repetidas.
+    assert r["repetidas"] == len(comuns) and r["atribuidas"] == len(b) - len(comuns)
+    assert set(_celulas(ex, le, "t_apm_a")) == set(a)
+    assert set(_celulas(ex, le2)) == set(b) - set(comuns)
+    # Outra pessoa na vizinha: a célula da borda é feita duas vezes, como em D-188.
+    dc.atribuir(ex, "DF", None, lote_etapas=[le2])
+    dc.atribuir(ex, "DF", "t_apm_b", lote_etapas=[le], so_disponiveis=True)
+    assert dc.atribuir(ex, "DF", "t_apm_b", lote_etapas=[le2])["repetidas"] == 0
+
+
+def test_duas_folhas_de_uma_vez_ficam_com_uma_carga_por_celula(amb):
+    cen, ex = amb
+    le, le2 = _vizinhas(cen, ex)
+    a, b = _celulas(ex, le), _celulas(ex, le2)
+    comuns = set(a) & set(b)
+    r = dc.atribuir(ex, "DF", "t_apm_a", lote_etapas=[le, le2])
+    assert r["repetidas"] == len(comuns) and r["atribuidas"] == len(set(a) | set(b))
+    assert set(_celulas(ex, le)) == set(a) and set(_celulas(ex, le2)) == set(b) - comuns  # fica a mais antiga
