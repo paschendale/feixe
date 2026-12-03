@@ -132,11 +132,22 @@ def focar(ctx, id_carga: int) -> Dict:
     return {"carga": carga, "progresso": progresso}
 
 
-def proxima(ctx, referencia: Optional[int] = None, excluir=None, id_lote: Optional[int] = None) -> Dict:
-    """Próxima carga pendente; no QGIS, vira a carga atual. Sem pendentes: carga nula."""
+def atividades_ativas(ctx) -> Optional[List[int]]:
+    """As atividades do subgrupo ativo da Execução no QGIS (D-195); None sem o QGIS ou sem o grupo Feixe montado (aí
+    a próxima vale entre todas, como no painel de teste)."""
+    with contextlib.suppress(ErroApi):
+        return ctx.qgis("atividades_ativas")
+    return None
+
+
+def proxima(
+    ctx, referencia: Optional[int] = None, excluir=None, id_lote: Optional[int] = None, atividades=None
+) -> Dict:
+    """Próxima carga pendente, só na atividade ativa (`atividades`, D-195); no QGIS, vira a carga atual. Sem
+    pendentes: carga nula."""
     ctx.exigir_pronto()
     with ctx.leitura() as ex:
-        carga = lc.proxima(ex, referencia, excluir, id_lote)
+        carga = lc.proxima(ex, referencia, excluir, id_lote, atividades)
         progresso = lc.progresso(ex, carga["id_lote_etapa"]) if carga else None
     if carga:
         _no_qgis(ctx, "focar_carga", carga, progresso)
@@ -217,9 +228,11 @@ def registrar(r, ctx) -> None:
         ctx.exigir_pronto()
         with ctx.leitura() as ex:
             amostras = lgrupos.fora_da_producao(ex)
-        return 200, proxima(
-            ctx, campo(req, "referencia", int, padrao=None), amostras, campo(req, "id_lote", int, padrao=None)
-        )
+        # Só na atividade ativa no QGIS (D-195): o "Continuar no QGIS" do painel não pula para outra atividade. Com a
+        # folha escolhida no painel, a escolha é da pessoa: vale a folha, e o QGIS passa para a atividade dela.
+        id_lote = campo(req, "id_lote", int, padrao=None)
+        ativas = atividades_ativas(ctx) if id_lote is None else None
+        return 200, proxima(ctx, campo(req, "referencia", int, padrao=None), amostras, id_lote, ativas)
 
     @r.rota("POST", "/api/cargas/{id}/desfazer", exige=EXECUTORES)
     def _desfazer(req):

@@ -79,6 +79,7 @@ class FeixePlugin:
             "cargas_mudaram": self.cargas_mudaram,
             "focar_amostra": self.focar_amostra,
             "focar_ocorrencia": self.focar_ocorrencia,
+            "atividades_ativas": camadas.atividades_ativas,
         }
         self.barra = None
         self.rotulo_status = None
@@ -93,6 +94,7 @@ class FeixePlugin:
         # quando o QGIS reabre ou quando acabam as não puladas da folha.
         self.puladas = {}
         self._passagem_atual = (None, None)  # (id_lote_etapa, id_lote) da carga atual
+        self._progresso_ativa = {}  # chave do subgrupo -> o último andamento mostrado nele (o botão da atividade)
         self.sinais = _Sinais()
         self.estado = {"online": False, "usuario": None, "detalhe": "não verificado"}
         # Sincronização (C2, C3): push e pull do workspace da conta. A execução lê e grava no workspace, e uma thread
@@ -149,6 +151,9 @@ class FeixePlugin:
         self.barra.proxima_ocorrencia.connect(self.proxima_ocorrencia)
         self.barra.tratada.connect(lambda: self.tratar(None, True))
         self.barra.atualizar.connect(self.atualizar_plugin)
+        self.barra.atividade.connect(self.escolher_atividade)
+        self.barra.listar_atividades.connect(self._listar_atividades)
+        self.barra.trocar_atividade.connect(self.abrir_seletor_atividade)
         self.iface.addToolBar(self.barra)
         self.barra.show()  # se a pessoa escondeu a barra, abrir o QGIS de novo a traz de volta
         # Atalhos configuráveis em Configurações > Atalhos de teclado (o QGIS aplica o que a pessoa salvou).
@@ -218,8 +223,17 @@ class FeixePlugin:
         dispatch.encerrar()
 
     def _montar_no_qgis(self, eu, responsaveis, supervisao, execucao, gpkg):
-        """A montagem pedida pela barra ou pelo painel: o grupo Feixe e, junto, as ações do CQ na barra."""
-        r = camadas.montar(self.amb, config.authcfg_id(self.amb), eu, responsaveis, supervisao, execucao, gpkg)
+        """A montagem pedida pela barra ou pelo painel: o grupo Feixe e, junto, as ações do CQ e a atividade ativa na
+        barra. Na primeira montagem, a atividade ativa é a da carga atual (D-195)."""
+        preferidas = []
+        atual = camadas.carga_atual()
+        carga = self._ler(lc.uma, None, atual) if atual is not None else None
+        if carga is not None:
+            preferidas = [g["chave"] for g in execucao if carga.get("id_atividade") in g["atividades"]]
+        r = camadas.montar(
+            self.amb, config.authcfg_id(self.amb), eu, responsaveis, supervisao, execucao, gpkg, preferidas
+        )
+        self._progresso_ativa = {}
         self._atualizar_cq()
         return r
 
@@ -600,20 +614,33 @@ class FeixePlugin:
             # "Próxima ocorrência" (D5): nenhuma das duas por "Próxima carga".
             return [i for ids in self.puladas.values() for i in ids] + self._ler(lgrupos.fora_da_producao, [])
 
+        # Só na atividade ativa (D-195); a folha pedida pela pessoa (ação da camada Meus lotes) vale como escolha.
+        ativas = camadas.atividades_ativas() if id_lote is None else None
         le, lote = self._passagem_atual
         if id_lote is None and self.puladas.get(le):
-            r = self._executar(rotas_cargas.proxima, referencia, excluir(), lote)
+            r = self._executar(rotas_cargas.proxima, referencia, excluir(), lote, ativas)
             if r is None or r["carga"] is not None:
                 return r
             self.puladas.pop(le)
-        return self._executar(rotas_cargas.proxima, referencia, excluir(), id_lote)
+        return self._executar(rotas_cargas.proxima, referencia, excluir(), id_lote, ativas)
+
+    def _sem_proxima(self):
+        """Acabaram as cargas da atividade ativa: diz onde ainda há trabalho, sem trocar sozinho (D-195)."""
+        a = camadas.ativa()
+        if a is None:
+            self.iface.messageBar().pushMessage("Feixe", "Você não tem carga pendente.", Qgis.Info, 5)
+            return
+        outras = [o for o in self._atividades() if o["chave"] != a["chave"]]
+        self.iface.messageBar().pushMessage(
+            "Feixe", regras.mensagem_fim_da_atividade(a["rotulo"], outras), Qgis.Info, 10
+        )
 
     def proxima_carga(self):
         if not self._para_execucao():
             return
         r = self._proxima(camadas.carga_selecionada() or camadas.carga_atual())
         if r is not None and r["carga"] is None:
-            self.iface.messageBar().pushMessage("Feixe", "Você não tem carga pendente.", Qgis.Info, 5)
+            self._sem_proxima()
 
     def concluir_carga(self):
         """Conclui a carga selecionada em Minhas cargas (escolha à mão) ou, sem seleção, a carga atual, e passa para a
@@ -646,7 +673,11 @@ class FeixePlugin:
             self.iface.messageBar().pushMessage(
                 "Feixe", f"Carga concluída · {p['folha_revisao']} · {p['concluidas']}/{p['total']}", Qgis.Success, 3
             )
-        self._proxima(id_carga)
+        prox = self._proxima(id_carga)
+        if prox is not None and prox["carga"] is None:
+            camadas.definir_atual(None)  # a concluída não fica como atual: Concluir de novo não teria o que concluir
+            if not f:
+                self._sem_proxima()
 
     def pular_carga(self, id_carga=None):
         """Deixa a carga para depois: ela volta no fim da fila da folha (ou quando o QGIS reabre). Só na memória."""
@@ -673,7 +704,10 @@ class FeixePlugin:
         if r is not None and r["carga"] is None:
             fila.remove(carga["id"])
             self.iface.messageBar().pushMessage(
-                "Feixe", "Esta é a única carga pendente que você tem: não há para onde pular.", Qgis.Info, 5
+                "Feixe",
+                "Esta é a única carga pendente que você tem nesta atividade: não há para onde pular.",
+                Qgis.Info,
+                5,
             )
         elif r is not None:
             self.iface.messageBar().pushMessage(
@@ -707,6 +741,7 @@ class FeixePlugin:
             self.focar_amostra(carga, progresso)
             return
         self._para_execucao()
+        self._ativar_da_atividade(carga.get("id_atividade"))
         camadas.definir_atual(carga["id"])
         self._passagem_atual = (carga.get("id_lote_etapa"), carga.get("id_lote"))
         self._enquadrar(carga, camadas.camada_com_carga(carga["id"]))
@@ -728,6 +763,93 @@ class FeixePlugin:
             f = next(camada.getFeatures(f'"id" = {int(carga["id"])}'), None)
             if f is not None:
                 canvas.flashFeatureIds(camada, [f.id()])
+
+    # --- atividade ativa (D-195) ---------------------------------------------------------------------------------
+    # Na Execução, um subgrupo ligado por vez: Próxima carga, Pular e Concluir andam só nele, e o botão de texto da
+    # barra diz qual é, com o lote e o andamento. Troca pelo seletor da barra, pelo atalho ou ligando outro subgrupo.
+    def _atividades(self):
+        """Os subgrupos da Execução com o que falta em cada um, do workspace."""
+        falta = self._ler(lgrupos.pendentes_por_atividade, {}) or {}
+        subs = camadas.subgrupos_execucao()
+        return [dict(s, pendentes=lgrupos.somar_pendentes(falta, s["atividades"])) for s in subs]
+
+    def _mostrar_atividade(self):
+        if not self.barra:
+            return
+        a = camadas.ativa()
+        if a is None:
+            self.barra.mostrar_atividade(None)
+            return
+        progresso = self._progresso_ativa.get(a["chave"])
+        pendentes = None
+        if progresso is None:
+            falta = self._ler(lgrupos.pendentes_por_atividade, {}) or {}
+            pendentes = lgrupos.somar_pendentes(falta, a["atividades"])
+        self.barra.mostrar_atividade(a["rotulo"], regras.texto_atividade(a["rotulo"], progresso, pendentes))
+
+    def _listar_atividades(self):
+        ativa = camadas.chave_ativa()
+        self.barra.preencher_atividades([
+            {"chave": s["chave"], "texto": regras.item_atividade(s["rotulo"], s["pendentes"]),
+             "ativa": s["chave"] == ativa}
+            for s in self._atividades()
+        ])  # fmt: skip
+
+    def abrir_seletor_atividade(self):
+        """Atalho e menu Complementos: garante as camadas e o modo Executar e abre o seletor na barra."""
+        if not self._para_execucao():
+            return
+        self._mostrar_barra_cq()
+        self.barra.abrir_seletor()
+
+    def escolher_atividade(self, chave):
+        """O seletor da barra: a atividade passa a ser a ativa."""
+        if not self._para_execucao():
+            return
+        antes = camadas.chave_ativa()
+        camadas.ativar(chave)
+        if camadas.chave_ativa() != antes:
+            self._ativa_mudou()
+        self._mostrar_barra_cq()
+
+    def _ativa_mudou(self):
+        """Outra atividade: a carga atual de outra atividade deixa de ser a atual (Concluir sem seleção não pode
+        concluir uma carga que não está à vista), e a barra diz o que fazer."""
+        a = camadas.ativa()
+        if a is None:
+            return
+        atual = camadas.carga_atual()
+        carga = self._ler(lc.uma, None, atual) if atual is not None else None
+        if carga is not None and carga.get("id_atividade") not in a["atividades"]:
+            camadas.definir_atual(None)
+            self._passagem_atual = (None, None)
+        falta = self._ler(lgrupos.pendentes_por_atividade, {}) or {}
+        p = lgrupos.somar_pendentes(falta, a["atividades"])
+        proximo = "Próxima ocorrência" if a["correcao"] and not p["cargas"] else "Próxima carga"
+        self.iface.messageBar().pushMessage(
+            "Feixe", f"Atividade: {a['rotulo']} ({regras.texto_pendentes(p)}). Use {proximo} para começar.",
+            Qgis.Info, 6,
+        )  # fmt: skip
+
+    def _ativar_da_atividade(self, id_atividade):
+        """A carga (ou a ocorrência) que vira a atual leva a atividade dela junto: o subgrupo dela fica o ativo. Uma
+        atividade que chegou depois da montagem (a fila passou um lote de outra atividade) remonta as camadas."""
+        if id_atividade is None or not camadas.subgrupos_execucao():
+            return
+        chave = camadas.chave_da_atividade(id_atividade)
+        if chave is None and self.montar_camadas() is not None:
+            chave = camadas.chave_da_atividade(id_atividade)
+        if chave is not None and chave != camadas.chave_ativa():
+            camadas.ativar(chave)
+            self._mostrar_atividade()
+
+    def _lotes_da_correcao_ativa(self):
+        """Com uma correção de inspeção como atividade ativa, as folhas dela (Próxima ocorrência fica nelas); senão
+        None (vale entre todas, e a ocorrência escolhida ativa a correção dela)."""
+        a = camadas.ativa()
+        if a is None or not a["correcao"]:
+            return None
+        return self._ler(lgrupos.lotes_da_correcao, [], a["atividades"]) or []
 
     def cargas_mudaram(self, progresso, so_workspace=False):
         """Uma rota mudou cargas: na execução (`so_workspace`), as camadas do workspace mostram já, online ou offline;
@@ -795,6 +917,9 @@ class FeixePlugin:
         """As ações do avaliador aparecem só com o grupo Controle de qualidade ligado (modo Avaliar, D-148): ao trocar
         o modo pela barra e também ao ligar ou desligar o grupo à mão na árvore de camadas."""
         if self.barra:
+            if camadas.acompanhar_ativa():
+                self._ativa_mudou()  # ligou outro subgrupo da Execução na árvore: é a atividade ativa agora
+            self._mostrar_atividade()
             modo = camadas.modo_atual()
             self.barra.mostrar_cq(self._cq or {}, modo)
             self.barra.mostrar_modo(modo)
@@ -1000,7 +1125,7 @@ class FeixePlugin:
         if not self._para_correcao():
             return None
         ref = camadas.ocorrencia_selecionada("correcao_pendentes") or camadas.ocorrencia_atual()
-        r = self._executar(rotas_cq.proxima_ocorrencia, ref, None)
+        r = self._executar(rotas_cq.proxima_ocorrencia, ref, None, self._lotes_da_correcao_ativa())
         if r is not None and r["ocorrencia"] is None:
             self.iface.messageBar().pushMessage(
                 "Feixe", f"Nenhuma ocorrência por tratar. {regras.FIM_DA_CORRECAO}", Qgis.Info, 8
@@ -1011,6 +1136,7 @@ class FeixePlugin:
         """Faz dela a ocorrência atual (pino maior em Ocorrências pendentes), sem mudar a escala, pisca e diz o que
         corrigir ali. Vindo do painel, garante antes o grupo Feixe e o modo Executar (D-151)."""
         self._para_correcao()
+        self._ativar_da_atividade(self._ler(lgrupos.atividade_da_correcao, None, o["id_lote"]))
         camadas.definir_ocorrencia_atual(o["uuid"])
         x, y = o["x"], o["y"]
         self._enquadrar({"id": 0, "xmin": x, "ymin": y, "xmax": x, "ymax": y}, None)
@@ -1049,6 +1175,9 @@ class FeixePlugin:
             return None
         self.iface.messageBar().pushMessage("Feixe", regras.mensagem_tratada(r), Qgis.Success, 8)
         prox = r.get("proxima")
+        lotes = self._lotes_da_correcao_ativa()
+        if prox and lotes is not None and prox["id_lote"] not in lotes:
+            prox = None  # a próxima é de outra correção: fica na atividade ativa (D-195)
         if tratado and prox:
             self.focar_ocorrencia(prox, self._ler(lq.progresso_correcao, None, prox["id_lote"]), False)
         else:
@@ -1157,6 +1286,9 @@ class FeixePlugin:
             if cq is None:
                 cq = bool(self._ler(lgrupos.e_cq, False, progresso.get("id_lote_etapa")))
             self.rotulo_status.setText(regras.texto_status(progresso, cq))
+            if not cq and camadas.chave_ativa():
+                self._progresso_ativa[camadas.chave_ativa()] = progresso
+                self._mostrar_atividade()
 
     # --- ferramentas de mapa do supervisor (B3, B4) ---------------------------------------------
     def ligar_ferramenta_folhas(self, folhas, no_feixe, escolhidas):

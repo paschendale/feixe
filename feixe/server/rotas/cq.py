@@ -128,12 +128,13 @@ def tratar(ctx, uuid: str, tratado: bool = True) -> Dict:
     return res
 
 
-def proxima_ocorrencia(ctx, referencia=None, id_lote=None) -> Dict:
+def proxima_ocorrencia(ctx, referencia=None, id_lote=None, so_lotes=None) -> Dict:
     """Próxima ocorrência por tratar (barra do Feixe e "Continuar no QGIS" da Execução › Correção): vira a ocorrência
-    atual no QGIS, sem mudar a escala. Nenhuma: ocorrência nula, com o andamento da folha."""
+    atual no QGIS, sem mudar a escala. `so_lotes`: só as folhas da atividade ativa (a barra, D-195). Nenhuma:
+    ocorrência nula, com o andamento da folha."""
     ctx.exigir_pronto()
     with ctx.leitura() as ex:
-        o = lq.proxima_ocorrencia(ex, referencia, id_lote)
+        o = lq.proxima_ocorrencia(ex, referencia, id_lote, so_lotes)
         progresso = lq.progresso_correcao(ex, o["id_lote"] if o else id_lote) if (o or id_lote) else None
     if o:
         _no_qgis(ctx, "focar_ocorrencia", o, progresso)

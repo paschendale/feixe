@@ -76,7 +76,8 @@ def test_recusa_de_desfazer_volta_como_409(montar):
 def test_proxima_foca_no_qgis_e_sem_pendente_devolve_nulo(montar):
     r, ch = montar(["operador"])
     status, obj = r.despachar("POST", "/api/cargas/proxima", {}, {"referencia": 1001})
-    assert status == 200 and obj["carga"]["id"] == 1002 and ch["qgis"] == ["focar_carga"]
+    # A rota pergunta ao QGIS a atividade ativa (D-195); sem grupo Feixe (None), vale entre todas.
+    assert status == 200 and obj["carga"]["id"] == 1002 and ch["qgis"] == ["atividades_ativas", "focar_carga"]
     status, obj = r.despachar("POST", "/api/cargas/proxima", {}, {"referencia": 1001, "id_lote": 77})
     assert status == 200 and obj == {"carga": None, "progresso": None}
 

@@ -520,13 +520,17 @@ def tratar(ex, uuid: str, tratado: bool = True) -> Dict:
     }
 
 
-def proxima_ocorrencia(ex, referencia: Optional[str] = None, id_lote: Optional[int] = None) -> Optional[Dict]:
+def proxima_ocorrencia(
+    ex, referencia: Optional[str] = None, id_lote: Optional[int] = None, so_lotes: Optional[List[int]] = None
+) -> Optional[Dict]:
     """A próxima ocorrência por tratar das minhas folhas na correção: primeiro a da mesma folha da referência (o
     uuid da atual), a mais perto dela; depois as outras folhas, por folha, revisão e elemento. Só das folhas na minha
-    passagem de correção aberta (`id_lote`: só nesta). Nenhuma: None."""
+    passagem de correção aberta (`id_lote`: só nesta; `so_lotes`: só as da atividade ativa, D-195). Nenhuma: None."""
     lotes = em_correcao(ex)
     if id_lote is not None:
         lotes = {k: v for k, v in lotes.items() if k == id_lote}
+    if so_lotes is not None:
+        lotes = {k: v for k, v in lotes.items() if k in so_lotes}
     if not lotes:
         return None
     marcas = ", ".join("?" * len(lotes))

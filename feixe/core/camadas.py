@@ -6,7 +6,9 @@ credencial do Authentication Manager (authcfg). Roda na thread principal (mexe n
 
 Três subgrupos, um por modo de trabalho; só um fica ligado (a barra troca o modo, sem recarregar):
 
-Execução (todos), do workspace:
+Execução (todos), do workspace, um subgrupo por atividade (D-195), com o nome dela, mesmo com uma só. Só um fica
+ligado: a atividade ativa, a que "Próxima carga" percorre e a barra mostra. Ligar outro subgrupo na árvore troca a
+atividade ativa (e desliga o anterior), como escolher no seletor da barra.
 - Minhas cargas: a tabela `carga_trabalho` do workspace, filtrada pela conta do workspace e pelas passagens abertas,
   com a folha, a etapa, a atividade e o progresso da pessoa vindos da view `vw_minhas_cargas_info` (junção pelo `id`,
   em memória, renovada a cada recarga). Feita para ficar ligada o dia todo sobre a imagem (D-101): a carga atual (a
@@ -461,6 +463,8 @@ def camada_com_ocorrencia(uuid: str, *papeis: str) -> Optional[QgsVectorLayer]:
 
 EXECUCAO, CONTROLE, SUPERVISAO = "Execução", "Controle de qualidade", "Supervisão"
 _PAPEL = "feixe/papel"  # propriedade da camada (e do subgrupo) que diz o que ela é, sem depender do nome
+# Atividade ativa (D-195): a chave e as atividades de cada subgrupo da Execução, e a chave da ativa no grupo Execução.
+_CHAVE, _ATIVIDADES, _ATIVA = "feixe/chave", "feixe/atividades", "feixe/ativa"
 PAPEL_INFO = "minhas_cargas_info"  # a view juntada a Minhas cargas, no projeto e fora da árvore
 PAPEL_INFO_AMOSTRA, PAPEL_INFO_OCORRENCIA = "amostras_info", "ocorrencias_info"  # as views juntadas do CQ
 _INFOS = {
@@ -579,11 +583,13 @@ def montar(
     grupos_supervisao: Optional[List[Dict]],
     grupos_execucao: List[Dict],
     gpkg: str,
+    preferidas: Optional[List[Optional[str]]] = None,
 ) -> Dict:
     """(Re)monta o grupo Feixe no topo do projeto, por tarefa (D-101) e por atividade em produção (D-102).
 
-    - Execução, do workspace `gpkg` (C4): Minhas cargas e Minhas folhas, só das passagens abertas; com mais de uma
-      atividade, um subgrupo por atividade. Funciona sem a CCAR.
+    - Execução, do workspace `gpkg` (C4): Minhas cargas e Minhas folhas, só das passagens abertas, num subgrupo por
+      atividade; só o da atividade ativa fica ligado (D-195): a que estava ativa antes de recarregar, senão a primeira
+      de `preferidas` (a da carga atual), senão a primeira com pendência. Funciona sem a CCAR.
     - Supervisão (só supervisor), da CCAR: um subgrupo por atividade em produção na UF (as de CQ de um tema juntas),
       cada um com Folhas, Cargas por responsável (concluídas desmarcadas; estilo alternativo por situação) e Cargas a
       atribuir. Só o subgrupo com mais folhas vem ligado. `grupos_supervisao` None = a CCAR não respondeu: o grupo
@@ -602,6 +608,7 @@ def montar(
     projeto = QgsProject.instance()
     raiz = projeto.layerTreeRoot()
     antigo = raiz.findGroup(GRUPO)
+    ativa_antes = chave_ativa()
     if antigo is not None:
         projeto.removeMapLayers([c.layerId() for c in antigo.findLayers()])
         raiz.removeChildNode(antigo)
@@ -632,6 +639,9 @@ def montar(
             pai = execucao
         sub = pai if spec["rotulo"] is None else pai.addGroup(spec["rotulo"])
         atividades = spec["atividades"]
+        if pai is execucao and spec["chave"]:
+            sub.setCustomProperty(_CHAVE, spec["chave"])
+            sub.setCustomProperty(_ATIVIDADES, ",".join(str(int(i)) for i in atividades))
         if spec["tipo"] == "correcao":
             # Correção de inspeção (D5): as ocorrências da folha, de todas as revisões; as tratadas desligadas.
             sub.setCustomProperty(_PAPEL, "correcao")
@@ -687,6 +697,11 @@ def montar(
         formularios.minhas_folhas(folhas, minhas.id())
         por(sub, folhas, "minhas_folhas")
 
+    # A atividade ativa (D-195): um subgrupo da Execução ligado por vez.
+    pendentes = {g["chave"]: (g.get("pendentes") or {}).get("total", 0) for g in grupos_execucao}
+    chaves = [x["chave"] for x in subgrupos_execucao()]
+    ativar(lgrupos.escolher_ativa(chaves, [ativa_antes, *(preferidas or [])], pendentes))
+
     if supervisor:
         sup = grupo.addGroup(SUPERVISAO)
         contas = sorted({r["conta"] for r in responsaveis})
@@ -731,6 +746,7 @@ def montar(
     escolhido = modo(inicial)
     return {
         "modo": escolhido,
+        "ativa": chave_ativa(),
         "grupos": {"execucao": [g["rotulo"] for g in grupos_execucao],
                    "supervisao": [g["rotulo"] for g in grupos_supervisao] if supervisor else []},
         "camadas": [{"nome": c.name(), "feicoes": _contar(c)} for c in carregadas],
@@ -871,6 +887,83 @@ def modo(chave: str) -> str:
             sub.setItemVisibilityChecked(outra == chave)
             sub.setExpanded(outra == chave)
     return chave
+
+
+# --- atividade ativa (D-195) -----------------------------------------------------------------------------------------
+
+
+def _execucao() -> Optional[QgsLayerTreeGroup]:
+    grupo = QgsProject.instance().layerTreeRoot().findGroup(GRUPO)
+    return grupo.findGroup(EXECUCAO) if grupo is not None else None
+
+
+def subgrupos_execucao() -> List[Dict]:
+    """Os subgrupos de atividade da Execução, na ordem da árvore: chave, rótulo (o nome do subgrupo), atividades,
+    se é correção de inspeção e se está ligado."""
+    ex = _execucao()
+    saida = []
+    for no in ex.children() if ex is not None else []:
+        if not isinstance(no, QgsLayerTreeGroup) or not no.customProperty(_CHAVE):
+            continue
+        ids = [int(i) for i in str(no.customProperty(_ATIVIDADES) or "").split(",") if i]
+        saida.append({"chave": str(no.customProperty(_CHAVE)), "rotulo": no.name(), "atividades": ids,
+                      "correcao": no.customProperty(_PAPEL) == "correcao",
+                      "ligado": no.itemVisibilityChecked()})  # fmt: skip
+    return saida
+
+
+def chave_ativa() -> Optional[str]:
+    ex = _execucao()
+    v = ex.customProperty(_ATIVA) if ex is not None else None
+    return str(v) if v else None
+
+
+def ativa() -> Optional[Dict]:
+    """O subgrupo da atividade ativa; None sem o grupo Feixe ou sem subgrupo de atividade (ninguém com carga)."""
+    subs = subgrupos_execucao()
+    chave = chave_ativa()
+    return next((s for s in subs if s["chave"] == chave), None)
+
+
+def atividades_ativas() -> Optional[List[int]]:
+    """As atividades que "Próxima carga" percorre; None quando não há subgrupo de atividade (vale entre todas)."""
+    a = ativa()
+    return a["atividades"] if a is not None else None
+
+
+def chave_da_atividade(id_atividade: Optional[int]) -> Optional[str]:
+    """O subgrupo da Execução que tem a atividade (a carga ou a folha que vira a atual leva a atividade junto)."""
+    if id_atividade is None:
+        return None
+    return next((s["chave"] for s in subgrupos_execucao() if int(id_atividade) in s["atividades"]), None)
+
+
+def ativar(chave: Optional[str]) -> Optional[Dict]:
+    """Faz do subgrupo a atividade ativa: só ele fica ligado (e aberto) na Execução. Chave que não existe: nada muda."""
+    ex = _execucao()
+    subs = subgrupos_execucao()
+    if ex is None or chave not in [s["chave"] for s in subs]:
+        return ativa()
+    ex.setCustomProperty(_ATIVA, chave)
+    for no in ex.children():
+        if isinstance(no, QgsLayerTreeGroup) and no.customProperty(_CHAVE):
+            meu = no.customProperty(_CHAVE) == chave
+            if no.itemVisibilityChecked() != meu:
+                no.setItemVisibilityChecked(meu)
+            no.setExpanded(meu)
+    return ativa()
+
+
+def acompanhar_ativa() -> bool:
+    """A árvore mudou: quem ligou outro subgrupo da Execução escolheu outra atividade, e o anterior desliga (um só
+    ligado). Devolve se a ativa mudou."""
+    subs = subgrupos_execucao()
+    chave = chave_ativa()
+    outros = [s["chave"] for s in subs if s["ligado"] and s["chave"] != chave]
+    if not outros:
+        return False
+    ativar(outros[0])
+    return True
 
 
 # --- Minhas cargas: seleção e recarga (B2) ----------------------------------------------------------------------------

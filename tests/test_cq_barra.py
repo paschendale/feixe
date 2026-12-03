@@ -106,3 +106,24 @@ def test_tratada_leva_a_proxima_e_a_ultima_diz_que_o_supervisor_decide():
     assert desfeita.startswith("Tratamento desfeito · Omissão · 2534-3 39/40.")
     fila = regras.mensagem_tratada(_tratada(40, 40, None, fila={"folha_revisao": "2601-1", "atribuidas": 30}))
     assert "O próximo lote da sua fila é o 2601-1 (30 cargas)" in fila
+
+
+def test_textos_da_atividade_ativa():
+    """D-195: o botão de texto da barra e o seletor de atividade."""
+    nome = "Aquisição BC100 - Hidrografia"
+    assert regras.texto_atividade(None) == ""
+    assert regras.texto_atividade(nome, {"folha_revisao": "2534-3", "concluidas": 12, "total": 40}) == (
+        "Aquisição BC100 - Hidrografia · 2534-3 · 12/40"
+    )
+    assert regras.texto_atividade(nome, None, {"cargas": 37, "ocorrencias": 0}) == f"{nome} · 37 cargas"
+    assert regras.texto_atividade(nome, None, {}) == f"{nome} · nada pendente"
+    correcao = {"folha_revisao": "2534-3", "tratadas": 5, "total": 9}
+    assert regras.texto_atividade("Correção · Hidrografia", correcao).endswith("2534-3 · 5/9 tratadas")
+    longo = regras.texto_atividade("Revisão pontual BC100 - Hidrografia - corte de massa d'água", None, {})
+    assert longo.startswith("Revisão pontual BC100 - Hidrografia - corte de…")
+    assert regras.texto_pendentes({"cargas": 1, "ocorrencias": 12}) == "1 carga e 12 ocorrências"
+    assert regras.item_atividade(nome, {"cargas": 3}) == f"{nome} — 3 cargas"
+    outras = [{"rotulo": "ADE", "pendentes": {"cargas": 4, "total": 4}}, {"rotulo": "LML", "pendentes": {"total": 0}}]
+    msg = regras.mensagem_fim_da_atividade(nome, outras)
+    assert msg.startswith(f"Acabaram as suas cargas em {nome}.") and "ADE (4 cargas)" in msg and "LML" not in msg
+    assert regras.mensagem_fim_da_atividade(nome, []) == f"Acabaram as suas cargas em {nome}."
