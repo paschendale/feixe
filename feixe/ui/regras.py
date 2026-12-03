@@ -182,3 +182,17 @@ def mensagem_ocorrencia_atual(o: Dict, p: Optional[Dict]) -> str:
     onde = f" · {p['tratadas']}/{p['total']} tratadas" if p else ""
     elemento = o.get("elemento") or "Ocorrência"
     return f"{elemento} ({o.get('folha_revisao')}): {anotacao}{onde}. Corrija e marque Tratada."
+
+
+NOMES_MODO = {"execucao": "Execução", "cq": "Controle de qualidade", "supervisao": "Supervisão"}
+
+
+def texto_camadas(modos: List[str], pedido: Optional[str] = None) -> str:
+    """A mensagem depois de montar as camadas: o modo pedido (a seta do botão) ou os modos montados (o clique)."""
+    if pedido:
+        return f"Camadas do Feixe carregadas: {NOMES_MODO.get(pedido, pedido)}."
+    nomes = [NOMES_MODO.get(m, m) for m in modos]
+    if not nomes:
+        return "Camadas do Feixe carregadas."
+    lista = nomes[0] if len(nomes) == 1 else f"{', '.join(nomes[:-1])} e {nomes[-1]}"
+    return f"Camadas do Feixe carregadas: {lista}."

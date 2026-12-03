@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Optional
+
 from ...core.dados import grupos
 from ...core.dados.local import grupos as grupos_local
 from ..api import SEM_CCAR, TODOS, ErroApi, sem_conexao
@@ -10,19 +12,27 @@ SUPERVISAO_SEM_CCAR = (
     "A supervisão precisa da conexão com a CCAR, que não está respondendo: o grupo Feixe veio só com a Execução. "
     "Carregue as camadas de novo quando a conexão voltar."
 )
+MODOS = ("execucao", "cq", "supervisao")
 
 
-def montar(ctx) -> dict:
+def montar(ctx, modo: Optional[str] = None) -> dict:
     """Usada pela rota e pela barra. As consultas (subgrupos por atividade em produção, D-102) rodam aqui; o QGIS só
     recebe o resultado. A execução vem do workspace (C4), online ou offline; a supervisão, da CCAR, e sem ela o grupo
-    vem só com a Execução e um aviso (`avisos`)."""
+    vem só com a Execução e um aviso (`avisos`).
+
+    `modo` None monta os três modos; um modo (a seta do botão de camadas, D-197) monta só ele: a CCAR só é consultada
+    para a Supervisão, e o workspace só para a Execução e o CQ."""
+    if modo is not None and modo not in MODOS:
+        raise ErroApi(400, f"modo desconhecido: {modo}")
     eu = ctx.eu()
     supervisor = "supervisor" in eu["papeis"]
     ws = ctx.ws()
-    with ctx.leitura() as lx:
-        execucao = grupos_local.execucao(lx)
+    execucao = []
+    if modo != "supervisao":
+        with ctx.leitura() as lx:
+            execucao = grupos_local.execucao(lx)
     supervisao, responsaveis, avisos = None, [], []
-    if supervisor:
+    if supervisor and modo in (None, "supervisao"):
         try:
             with ctx.tx() as ex:
                 supervisao = grupos.supervisao(ex, eu.get("uf"))
@@ -35,7 +45,8 @@ def montar(ctx) -> dict:
             if not sem_conexao(e):
                 raise
             avisos.append(SUPERVISAO_SEM_CCAR)
-    resultado = ctx.qgis("montar_camadas", eu, responsaveis, supervisao, execucao, ws.caminho)
+    args = (eu, responsaveis, supervisao, execucao, ws.caminho) + (([modo],) if modo else ())
+    resultado = ctx.qgis("montar_camadas", *args)
     resultado = {**resultado, "avisos": avisos}
     ctx.publicar("qgis", {"acao": "camadas", **resultado})
     return resultado
@@ -44,4 +55,5 @@ def montar(ctx) -> dict:
 def registrar(r, ctx) -> None:
     @r.rota("POST", "/api/camadas/montar", exige=TODOS)
     def _montar(req):
-        return 200, montar(ctx)
+        corpo = req.corpo if isinstance(req.corpo, dict) else {}
+        return 200, montar(ctx, corpo.get("modo"))

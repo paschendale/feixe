@@ -20,8 +20,9 @@ function BotaoCamadas() {
   async function montar() {
     setOcupado(true)
     try {
-      const r = await enviar<{ camadas: { nome: string; feicoes: number }[]; avisos?: string[] }>('/api/camadas/montar')
-      avisar('Camadas no QGIS: ' + r.camadas.map((c) => `${c.nome} (${c.feicoes})`).join(', '))
+      const r = await enviar<{ modos: string[]; avisos?: string[] }>('/api/camadas/montar')
+      const nomes: Record<string, string> = { execucao: 'Execução', cq: 'Controle de qualidade', supervisao: 'Supervisão' }
+      avisar('Camadas no QGIS: ' + r.modos.map((m) => nomes[m] ?? m).join(', '))
       // Sem a CCAR, o grupo vem só com a Execução (C4): o porquê aparece também aqui.
       for (const a of r.avisos ?? []) avisar(a, 'erro')
     } catch (e) {

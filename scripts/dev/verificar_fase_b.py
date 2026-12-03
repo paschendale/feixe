@@ -178,30 +178,49 @@ def b1(amb, usuario, senha):
         r = camadas.montar(amb, authcfg, eu, resp, sup, exe, ws.caminho)  # de novo: substitui, não duplica
         raiz = QgsProject.instance().layerTreeRoot()
         assert [g.name() for g in raiz.children()].count("Feixe") == 1
-        # Minhas cargas, Minhas folhas, a view juntada (fora da árvore) e três camadas por subgrupo da supervisão.
-        assert len(QgsProject.instance().mapLayers()) == 3 + 3 * len(sup), QgsProject.instance().mapLayers()
+        # Minhas cargas, Minhas folhas, a view juntada (fora da árvore) e as três camadas do subgrupo ligado da
+        # supervisão: os outros subgrupos vêm vazios e se enchem quando alguém os liga (D-197).
+        assert len(QgsProject.instance().mapLayers()) == 3 + 3, QgsProject.instance().mapLayers()
 
         def arvore(no):
             return [(f.name(), arvore(f)) if f.children() else f.name() for f in no.children()]
 
         feixe = raiz.findGroup("Feixe")
         trio = ["Lotes", "Cargas por responsável", "Cargas a atribuir"]
+        maior = max(sup, key=lambda g: esperado[g["rotulo"]]["folhas"])["rotulo"]
         assert arvore(feixe) == [
-            ("Execução", ["Minhas cargas", "Meus lotes"]),
-            ("Supervisão", [(g["rotulo"], trio) for g in sup]),
+            ("Execução", [(exe[0]["rotulo"], ["Minhas cargas", "Meus lotes"])]),
+            ("Supervisão", [(g["rotulo"], trio) if g["rotulo"] == maior else g["rotulo"] for g in sup]),
         ], arvore(feixe)
-        ok(f"subgrupos por atividade em produção (CQ de um tema junto): {[g['rotulo'] for g in sup]}")
+        ok(f"subgrupos por atividade em produção (CQ de um tema junto), só o ligado com camadas: {maior}")
+        ultimo = maior
         for g in sup:
             sub = feixe.findGroup("Supervisão").findGroup(g["rotulo"])
-            n = {no.name(): no.layer().featureCount() for no in sub.findLayers()}
+            if not sub.findLayers():
+                ultimo = g["rotulo"]
+                sub.setItemVisibilityChecked(True)  # como na árvore: ligar enche o subgrupo e desliga o anterior
+                assert camadas.acompanhar_supervisao(amb, authcfg) == g["rotulo"]
+                ligados_ = [s_.name() for s_ in feixe.findGroup("Supervisão").children() if s_.itemVisibilityChecked()]
+                assert ligados_ == [g["rotulo"]] and [no.name() for no in sub.findLayers()] == trio, ligados_
+            # Contando feição por feição: com os metadados estimados (D-197), o featureCount do PostGIS é estimativa.
+            n = {no.name(): len(list(no.layer().getFeatures())) for no in sub.findLayers()}
             e = esperado[g["rotulo"]]
             assert n == {"Lotes": e["folhas"], "Cargas por responsável": e["atribuidas"],
                          "Cargas a atribuir": e["a_atribuir"]}, (g["rotulo"], n, e)  # fmt: skip
-        n = {c["nome"]: c["feicoes"] for c in r["camadas"][:2]}
+        n = {no.name(): len(list(no.layer().getFeatures())) for no in feixe.findGroup("Execução").findLayers()}
         assert n == {"Minhas cargas": 5, "Meus lotes": 1}, n
         ok(f"contagens por subgrupo conferem com o banco: {esperado}")
+        # Remontar mantém o subgrupo ligado por último; sem escolha anterior, vem o de mais lotes (`lotes` da
+        # consulta, sem abrir as camadas para contar).
+        r = camadas.montar(amb, authcfg, eu, resp, sup, exe, ws.caminho)
+        feixe = raiz.findGroup("Feixe")
         ligados = [s_.name() for s_ in feixe.findGroup("Supervisão").children() if s_.itemVisibilityChecked()]
-        maior = max(sup, key=lambda g: esperado[g["rotulo"]]["folhas"])["rotulo"]
+        assert ligados == [ultimo], ligados
+        assert {g["rotulo"]: g["lotes"] for g in sup} == {k: v["folhas"] for k, v in esperado.items()}, sup
+        feixe.findGroup("Supervisão").removeCustomProperty("feixe/ativa")
+        r = camadas.montar(amb, authcfg, eu, resp, sup, exe, ws.caminho)
+        feixe = raiz.findGroup("Feixe")
+        ligados = [s_.name() for s_ in feixe.findGroup("Supervisão").children() if s_.itemVisibilityChecked()]
         assert ligados == [maior], ligados
         ok(f"só o subgrupo com mais folhas vem ligado: {maior}")
         assert r["modo"] == "supervisao" == camadas.modo_atual()

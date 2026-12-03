@@ -38,26 +38,29 @@ from . import regras
 
 PASTA_ICONES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "icones")
 
-# Modos de trabalho (D-101): cada um liga o seu subgrupo no grupo Feixe e desliga o outro, sem recarregar.
+# Modos de trabalho (D-101): cada um liga o seu subgrupo no grupo Feixe e desliga o outro; o modo que ainda não está no
+# projeto é carregado na hora, sozinho (D-197).
 MODOS: List[Tuple[str, str, str, str]] = [
     (
         "execucao",
         "Executar",
         "modo_execucao",
-        "Mostra só o subgrupo Execução: Minhas cargas e Meus lotes, para trabalhar sobre a imagem.",
+        "Mostra só o subgrupo Execução: Minhas cargas e Meus lotes, para trabalhar sobre a imagem. Se ainda não "
+        "estiver no projeto, carrega só ele.",
     ),
     (
         "cq",
         "Avaliar",
         "modo_cq",
         "Só para quem tem amostras de CQ. Mostra só o subgrupo Controle de qualidade: as amostras e as ocorrências "
-        "de cada elemento.",
+        "do elemento ativo, com o nome dele na camada. Se ainda não estiver no projeto, carrega só ele.",
     ),
     (
         "supervisao",
         "Supervisionar",
         "modo_supervisao",
-        "Só supervisor. Mostra só o subgrupo Supervisão: cargas por responsável, cargas a atribuir e lotes.",
+        "Só supervisor. Mostra só o subgrupo Supervisão: cargas por responsável, cargas a atribuir e lotes, uma "
+        "atividade por vez. Se ainda não estiver no projeto, carrega só ele.",
     ),
 ]
 
@@ -164,7 +167,7 @@ class BarraFeixe(QToolBar):
             "camadas", "camadas", "Carregar as camadas do Feixe",
             "Monta o grupo Feixe no projeto com as camadas do seu papel, organizadas por tarefa: Execução, Controle de "
             "qualidade (quem avalia) e Supervisão (supervisor). Carregar de novo relê o banco e substitui o grupo. Na "
-            "seta, troque o modo.",
+            "seta, troque o modo: o que ainda não estiver no projeto é carregado sozinho.",
             self.camadas,
         )  # fmt: skip
         self.acoes_modo: Dict[str, QAction] = {}
@@ -199,8 +202,9 @@ class BarraFeixe(QToolBar):
             "atividade", "atividade", "Trocar de atividade",
             "Mostra as suas atividades com o que falta em cada uma. Próxima carga, Pular e Concluir andam só na "
             "atividade escolhida, e ela é a única ligada em Feixe › Execução. No modo Avaliar, mostra os elementos "
-            "de controle de qualidade: Próxima amostra, Conforme e Não conforme andam só no escolhido. Ligar outro "
-            "subgrupo ou outra camada de Amostras na árvore também troca.", self.trocar_atividade,
+            "de controle de qualidade: Próxima amostra, Conforme e Não conforme andam só no escolhido, e as camadas "
+            "Amostras e Ocorrências passam a mostrar só ele. Ligar outro subgrupo da Execução na árvore também troca "
+            "a atividade.", self.trocar_atividade,
         )  # fmt: skip
         self.menu_atividade = QMenu(self)
         self.menu_atividade.setToolTipsVisible(True)
@@ -240,7 +244,7 @@ class BarraFeixe(QToolBar):
             "proxima_amostra": self._acao(
                 "proxima_amostra", "proxima_amostra", "Próxima amostra",
                 "Vai para a sua próxima amostra de CQ pendente: ela vira a amostra atual (contorno magenta em "
-                "Amostras, com o elemento no rótulo), a camada do elemento dela liga e o mapa dá zoom nela.",
+                "Amostras, com o elemento no rótulo) e o mapa dá zoom nela, sem sair do elemento ativo.",
                 self.proxima_amostra,
             ),
             "conforme": self._acao(

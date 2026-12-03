@@ -11,7 +11,7 @@ Quem tem amostras de controle de qualidade ganha o modo **Avaliar** nas camadas 
 
 1. **Carregar as camadas do Feixe** e, na seta, o modo **Avaliar** (Alt+Shift+Q).
 2. Confira o elemento no botão de texto da barra, por exemplo "CQ · Hidrografia · Omissão · 2534-1 · 7/20 amostras": o tema, o elemento, o lote e quantas das suas amostras desse elemento você já avaliou nele.
-3. **Próxima amostra** (Alt+Shift+M) dá zoom na sua próxima amostra pendente desse elemento. Só as camadas dele ficam ligadas, para não misturar simbologias.
+3. **Próxima amostra** (Alt+Shift+M) dá zoom na sua próxima amostra pendente desse elemento.
 4. Avalie a célula:
    - **Conforme** (Alt+Shift+K) grava e vai para a próxima;
    - **Não conforme** (Alt+Shift+X) pede uma observação curta, opcional, e vai para a próxima.
@@ -21,7 +21,7 @@ Cada amostra é de um elemento de qualidade. Uma mesma célula pode ser amostra 
 
 ## Um elemento por vez
 
-Você avalia um elemento de cada vez: **Próxima amostra**, **Conforme** e **Não conforme** andam só no elemento do botão da barra, sem saltar para outro elemento ou outro tema, e a ocorrência registrada vai para a amostra desse elemento. Para trocar, clique no botão (ou **Trocar de atividade**, Alt+Shift+A): a lista mostra os seus elementos e quantas amostras faltam em cada um. Ligar as **Amostras** de outro elemento na árvore de camadas também troca. Quando o elemento acaba, o Feixe avisa em quais ainda há amostras; a troca é sempre sua.
+Você avalia um elemento de cada vez: **Próxima amostra**, **Conforme** e **Não conforme** andam só no elemento do botão da barra, sem saltar para outro elemento ou outro tema, e a ocorrência registrada vai para a amostra desse elemento. Em **Feixe › Controle de qualidade** há uma camada de cada: **Ocorrências**, **Amostras** e **Meus lotes**. Elas mostram só o elemento ativo, e o nome delas diz qual é (por exemplo "Amostras · Hidrografia · Omissão"); a amostra atual traz escrito "Avaliando: Omissão". Assim a simbologia de um elemento nunca fica por baixo da de outro. Para trocar, clique no botão (ou **Trocar de atividade**, Alt+Shift+A): a lista mostra os seus elementos e quantas amostras faltam em cada um, e as três camadas passam para o elemento escolhido. Com uma ocorrência em edição, salve ou descarte antes de trocar. Quando o elemento acaba, o Feixe avisa em quais ainda há amostras; a troca é sempre sua.
 
 ## Quem avalia o quê
 

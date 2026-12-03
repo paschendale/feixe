@@ -5,7 +5,7 @@ ordem: 6
 
 # Para quem supervisiona
 
-O trabalho do supervisor acontece quase todo no painel, em **Supervisão**. O QGIS entra para ver no mapa: o modo **Supervisionar** mostra as cargas por responsável, as cargas a atribuir e os lotes.
+O trabalho do supervisor acontece quase todo no painel, em **Supervisão**. O QGIS entra para ver no mapa: o modo **Supervisionar** mostra as cargas por responsável, as cargas a atribuir e os lotes, num subgrupo por atividade em produção. Uma atividade fica ligada por vez, a que tem mais lotes; ao ligar outra na árvore de camadas, a anterior desliga e as camadas da nova são carregadas da CCAR naquele momento.
 
 ## Preparar
 
