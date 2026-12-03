@@ -36,6 +36,8 @@ Um lote criado por engano pode ser excluído enquanto não tem trabalho feito (p
 - **Encerrar**, quando o lote chegou ao fim do fluxo.
 - **Encerrar sem as próximas**, quando as etapas que faltam não fazem falta naqueles lotes (por exemplo, uma revisão pontual de algo que eles não têm). A confirmação mostra as etapas que ficam puladas e pede o motivo, que vai para o histórico. Abrir outra etapa depois, pela gaveta, reabre o lote.
 
+Decidir em muitos lotes de uma vez pode levar alguns minutos: cada lote é gravado no banco e, no fim, as cargas da etapa nova saem pela grade. Enquanto isso, a tela mostra o que está sendo feito e, quando dá, quantos lotes já foram; a janela da decisão não fecha até terminar, e a distribuição abre em seguida.
+
 A observação é opcional (menos ao encerrar antes do fim do fluxo), e toda decisão fica no histórico do lote. A **gaveta** de cada lote (clique no lote) mostra as etapas, as cargas, as amostras, as ocorrências e o histórico, e permite iniciar, concluir, pular ou reabrir uma etapa.
 
 ## Controle de qualidade
