@@ -141,6 +141,17 @@ def excluir(ex: Executor, uf: str, id_sub_equipe: int) -> None:
         raise ErroDados("sub-equipe não encontrada na sua unidade", 404)
 
 
+def escolher(ex: Executor, uf: str, ids_da_etapa: Iterable[Optional[int]], escolha: Optional[int]) -> Dict:
+    """A sub-equipe de cada etapa, ou a que o supervisor escolheu ao distribuir (D-198): `escolha` None = a de cada
+    etapa; 0 = nenhuma (toda a equipe); um id = essa, para todas as folhas. Volta {id da etapa ou None: sub-equipe}."""
+    if escolha is None:
+        return membros(ex, ids_da_etapa)
+    if escolha == 0:
+        return {}
+    conferir(ex, uf, escolha)
+    return membros(ex, [escolha])
+
+
 def membros(ex: Executor, ids: Iterable[Optional[int]]) -> Dict[int, Dict]:
     """Nome e contas de cada sub-equipe pedida (para a sugestão de quem recebe)."""
     ids = sorted({i for i in ids if i})

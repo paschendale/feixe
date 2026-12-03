@@ -81,3 +81,19 @@ def test_sugestao_sai_da_sub_equipe_e_repete_nela(amb):  # noqa: F811
     cen.carga(le2, x=-44.45)
     (f,) = dfi.sugestao(ex, "DF", [cen.lote])["folhas"]
     assert f["sugerida"] not in (None, "t_apm_b")
+
+
+def test_sub_equipe_escolhida_no_dialogo(amb):  # noqa: F811
+    """D-198: o supervisor troca, no diálogo de distribuir, a sub-equipe de onde a sugestão sai."""
+    cen, ex = amb
+    le = cen.passagem("aquisicao", "em_andamento")
+    cen.carga(le, x=-44.5)
+    da_etapa = dse.salvar(ex, "DF", None, "Da etapa", ["t_apm_a"], [cen.etapa["aquisicao"]])
+    outra = dse.salvar(ex, "DF", None, "Outra", ["t_apm_b"], [])
+    (f,) = dfi.sugestao(ex, "DF", [cen.lote])["folhas"]
+    assert (f["sugerida"], f["sub_equipe"]["id"]) == ("t_apm_a", da_etapa["id"])
+    (f,) = dfi.sugestao(ex, "DF", [cen.lote], sub_equipe=outra["id"])["folhas"]
+    assert (f["sugerida"], f["sub_equipe"]["nome"]) == ("t_apm_b", "Outra")
+    (f,) = dfi.sugestao(ex, "DF", [cen.lote], sub_equipe=0)["folhas"]
+    assert f["sub_equipe"] is None and f["sugerida"]
+    assert _recusa(ex, dfi.sugestao, "DF", [cen.lote], sub_equipe=999999).status == 400

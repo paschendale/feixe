@@ -10,6 +10,7 @@ import { useAvisar } from '@/lib/avisos'
 import { contarLotes, lista, nomeCompleto, nomeCurto, num, oLote, plural, soFolhas } from '@/lib/formato'
 import { enviar } from '@/lib/useApi'
 import { cn } from '@/lib/utils'
+import { EscolhaSubEquipe, subEquipeDoCorpo } from './EscolhaSubEquipe'
 
 type Pessoa = SugestaoDistribuicaoCQ['pessoas'][number]
 const folhasTxt = (fs: string[]) => (fs.length <= 6 ? lista(fs) : `${lista(fs.slice(0, 5))} e mais ${num(fs.length - 5)}`)
@@ -20,7 +21,7 @@ const iguais = (contas: string[], total: number) => Object.fromEntries(contas.ma
 // mesma coisa vista de dois jeitos), com uma fatia de cada elemento para cada um. Sem fila: recebem agora e a etapa de
 // CQ começa. O diálogo começa pela pergunta: a equipe do último CQ desta etapa (ou a que já está com as folhas), para
 // reutilizar ou trocar; sem nenhuma, vai direto à escolha. Quem executou a folha não avalia (regra fixa).
-export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feito: boolean) => void }) {
+export function DistribuirCQ({ lotes, fechar, subInicial = '' }: { lotes: number[]; fechar: (feito: boolean) => void; subInicial?: string }) {
   const avisar = useAvisar()
   const [dados, setDados] = useState<SugestaoDistribuicaoCQ | null>(null)
   const [pergunta, setPergunta] = useState(false)
@@ -35,6 +36,8 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
   const [calculando, setCalculando] = useState(false)
   const pedido = useRef(0)
   const chave = lotes.join(',')
+  // Sub-equipe da sugestão (D-198): '' = a de cada etapa, '0' = toda a equipe, ou um id (marcada em partes iguais).
+  const [sub, setSub] = useState(subInicial)
 
   useEffect(() => {
     if (!chave) return
@@ -42,20 +45,22 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
     setDados(null)
     setErro(null)
     setPrevia(null)
-    enviar<SugestaoDistribuicaoCQ>('/api/distribuir_cq/sugestao', { lotes: chave.split(',').map(Number) })
+    enviar<SugestaoDistribuicaoCQ>('/api/distribuir_cq/sugestao', { lotes: chave.split(',').map(Number), sub_equipe: subEquipeDoCorpo(sub) })
       .then((d) => {
         if (!vivo) return
         setDados(d)
         const sugeridos = d.pessoas.filter((p) => p.peso > 0)
-        setPergunta(sugeridos.length > 0)
-        setPesos(d.origem === 'atual' ? Object.fromEntries(sugeridos.map((p) => [p.conta, p.peso])) : {})
+        // Sub-equipe escolhida no seletor: já vem marcada, sem a pergunta.
+        const escolhida = Number(sub) > 0 && d.origem === 'sub_equipe'
+        setPergunta(sugeridos.length > 0 && !escolhida)
+        setPesos(d.origem === 'atual' || escolhida ? Object.fromEntries(sugeridos.map((p) => [p.conta, p.peso])) : {})
       })
       .catch((e) => vivo && setErro((e as Error).message))
     return () => {
       vivo = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chave, tentativa])
+  }, [chave, tentativa, sub])
 
   const escolhidos = useMemo(() => Object.keys(pesos), [pesos])
   const validos = useMemo(() => Object.fromEntries(Object.entries(pesos).filter(([, p]) => p > 0)), [pesos])
@@ -139,6 +144,7 @@ export function DistribuirCQ({ lotes, fechar }: { lotes: number[]; fechar: (feit
             As amostras {nFolhas > 1 ? `${soFolhas(dados?.folhas ?? []) ? 'das folhas' : 'dos lotes'} se juntam e ` : ''}se repartem entre os avaliadores que você escolher, na proporção de cada um, com uma fatia de cada elemento para cada pessoa. Quem recebe começa agora, sem fila. Quem executou {nFolhas === 1 ? oLote(dados?.folhas[0]?.tipo) : soFolhas(dados?.folhas ?? []) ? 'a folha' : 'o lote'} não avalia.
           </DialogDescription>
         </DialogHeader>
+        <EscolhaSubEquipe valor={sub} mudar={setSub} disabled={ocupado} />
         {!dados && erro && (
           <Nota tom="perigo" titulo="Não deu para montar a sugestão" acao={<Button size="sm" variant="outline" onClick={() => setTentativa((n) => n + 1)}>Tentar de novo</Button>}>
             {erro}

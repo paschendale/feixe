@@ -177,11 +177,12 @@ def _elementos(amostras: List[Dict]) -> List[Dict]:
     return list(els.values())
 
 
-def sugestao(ex: Executor, uf: str, id_lotes: List[int]) -> Dict:
+def sugestao(ex: Executor, uf: str, id_lotes: List[int], sub_equipe: Optional[int] = None) -> Dict:
     """O que o diálogo precisa: as folhas (e as que ficam de fora, com o motivo), os elementos, os avaliadores aptos e
     os que não podem (com o motivo) e o peso inicial de cada um, com a origem: `atual` (a divisão que as folhas já
     têm), `ultima` (a última passagem de CQ distribuída da mesma etapa), `sub_equipe` (a sub-equipe da etapa, em partes
-    iguais, D-194) ou `nenhuma` (ninguém marcado: o supervisor escolhe)."""
+    iguais, D-194) ou `nenhuma` (ninguém marcado: o supervisor escolhe). `sub_equipe` é a escolha do diálogo (D-198):
+    0 = toda a equipe (sem sub-equipe); um id = essa sub-equipe, em partes iguais no lugar da divisão de antes."""
     ctx = _contexto(ex, uf, id_lotes)
     ps, amostras, pessoas = ctx["passagens"], ctx["amostras"], ctx["pessoas"]
     aptos = [c for c, p in pessoas.items() if not p["motivo"]]
@@ -189,10 +190,13 @@ def sugestao(ex: Executor, uf: str, id_lotes: List[int]) -> Dict:
     for a in amostras:
         if a["responsavel"]:
             atual[a["responsavel"]] = atual.get(a["responsavel"], 0) + 1
-    subs = dse.membros(ex, [p.get("id_sub_equipe") for p in ps]).values()
+    subs = dse.escolher(ex, uf, [p.get("id_sub_equipe") for p in ps], sub_equipe).values()
     da_sub = {c for sub in subs for c in sub["contas"]}
     origem, de = "nenhuma", None
-    if atual:
+    if sub_equipe and any(c in aptos for c in da_sub):
+        # Escolhida no diálogo: a sub-equipe manda, em partes iguais, mesmo com divisão anterior.
+        pesos, origem = {c: 1 for c in aptos if c in da_sub}, "sub_equipe"
+    elif atual:
         pesos, origem = atual, "atual"
     else:
         pesos, de = _ultima_equipe(ex, uf, sorted({p["id_fluxo_etapa"] for p in ps}), [p["id_lote_etapa"] for p in ps])
