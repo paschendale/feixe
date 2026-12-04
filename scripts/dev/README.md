@@ -1,6 +1,6 @@
 # scripts/dev
 
-Ferramentas do ambiente de desenvolvimento (stack `feixe-db` no host de dev: `feixe-ggc` PostgreSQL 9.6 + PostGIS 2.5 na porta 5433, o mais perto do PostGIS 2.4 do DF de produção e `feixe-ccar` PostgreSQL 17 + PostGIS 3.5 na porta 5434). Senha e URLs em `.dev.env` na raiz do repo (symlink para `~/.config/feixe/dev.env`, fora do Git).
+Ferramentas do ambiente de desenvolvimento (stack `feixe-db` no host de dev: `feixe-ggc` PostgreSQL 9.6 + PostGIS 2.5 na porta 5433, o mais perto do PostGIS 2.4 do DF de produção e `feixe-ccar` PostgreSQL 17 + PostGIS 3.5 na porta 5434). Senha e URLs em `.dev.env` na raiz do repo (symlink para `~/.config/feixe/dev.env`, fora do Git). O plugin de dev (`make deploy-local`) usa o `feixe-ggc` (URL `FEIXE_GGC`), o banco 9.6, como a homologação; o `feixe-ccar` fica para os testes de compatibilidade com o 17.
 
 ## Restaurar os dumps de apoio
 
