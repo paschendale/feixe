@@ -22,13 +22,17 @@ from qgis.PyQt.QtGui import QColor, QIcon, QPainter, QPixmap
 from qgis.PyQt.QtWidgets import (
     QAction,
     QActionGroup,
+    QComboBox,
+    QCompleter,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QHBoxLayout,
     QInputDialog,
     QLabel,
     QLineEdit,
     QMenu,
+    QPushButton,
     QToolBar,
     QToolButton,
 )
@@ -444,19 +448,43 @@ def pedir_anotacao(parent=None, elemento: str = "", folha: str = "") -> Optional
 
 
 class DialogoCredenciais(QDialog):
-    """Só o que o usuário precisa informar: matrícula (usuário do banco) e senha. O resto vem do build."""
+    """Só o que o usuário precisa informar: matrícula (usuário do banco) e senha. O resto vem do build.
 
-    def __init__(self, amb: Ambiente, usuario_atual: str, testar, parent=None):
+    Em dev (`listar_contas` dado), um seletor "Entrar como" com as contas do banco de dev, nome e papel: escolher uma
+    preenche o usuário; a senha salva vem preenchida, porque as contas de teste têm todas a mesma."""
+
+    def __init__(
+        self, amb: Ambiente, usuario_atual: str, testar, parent=None, listar_contas=None, senha_atual: str = ""
+    ):
         super().__init__(parent)
         self.setWindowTitle("Feixe: usuário e senha")
         self.setMinimumWidth(380)
         self._testar = testar
+        self._listar = listar_contas
         self.resultado_teste = None
         form = QFormLayout(self)
         self.ed_usuario = QLineEdit(usuario_atual)
         self.ed_usuario.setPlaceholderText("u_1234567")
         self.ed_senha = QLineEdit()
         self.ed_senha.setEchoMode(QLineEdit.Password)
+        if listar_contas is not None:
+            self.setMinimumWidth(520)
+            self.ed_senha.setText(senha_atual)
+            self.cb_contas = QComboBox()
+            self.cb_contas.setEditable(True)
+            self.cb_contas.setInsertPolicy(QComboBox.NoInsert)
+            self.cb_contas.lineEdit().setPlaceholderText("Buscar pelo nome ou pela conta")
+            self.cb_contas.completer().setFilterMode(Qt.MatchContains)
+            self.cb_contas.completer().setCompletionMode(QCompleter.PopupCompletion)
+            self.cb_contas.activated.connect(self._ao_escolher)
+            self.cb_contas.currentIndexChanged.connect(self._ao_escolher)
+            bt = QPushButton("Carregar")
+            bt.setToolTip("Lista as contas do banco de dev com o usuário e a senha dos campos abaixo")
+            bt.clicked.connect(self._carregar_contas)
+            linha = QHBoxLayout()
+            linha.addWidget(self.cb_contas, 1)
+            linha.addWidget(bt)
+            form.addRow("Entrar como", linha)
         form.addRow("Usuário", self.ed_usuario)
         form.addRow("Senha", self.ed_senha)
         self.msg = QLabel("Use o mesmo usuário e senha do banco de dados cartográfico.")
@@ -468,6 +496,35 @@ class DialogoCredenciais(QDialog):
         botoes.accepted.connect(self._ao_aceitar)
         botoes.rejected.connect(self.reject)
         form.addRow(botoes)
+        if listar_contas is not None:
+            if usuario_atual and senha_atual:
+                self._carregar_contas()
+            else:
+                self.msg.setText("Dev: informe uma conta de teste e a senha e clique em Carregar para ver as outras.")
+
+    def _carregar_contas(self):
+        usuario, senha = self.ed_usuario.text().strip(), self.ed_senha.text()
+        if not usuario or not senha:
+            self.msg.setText("Informe uma conta de teste e a senha para carregar as outras.")
+            return
+        try:
+            contas = self._listar(usuario, senha)
+        except Exception as e:  # noqa: BLE001
+            self.msg.setText(f"Não listou as contas: {str(e).strip()}")
+            return
+        self.cb_contas.clear()
+        for c in contas:
+            self.cb_contas.addItem(c["rotulo"], c["conta"])
+        atual = self.cb_contas.findData(usuario)
+        self.cb_contas.setCurrentIndex(atual)
+        if atual < 0:
+            self.cb_contas.setEditText("")
+        self.msg.setText(f"{len(contas)} contas no banco de dev. Escolha uma e clique em Testar e salvar.")
+
+    def _ao_escolher(self, indice: int):
+        conta = self.cb_contas.itemData(indice)
+        if conta:
+            self.ed_usuario.setText(conta)
 
     def _ao_aceitar(self):
         usuario, senha = self.ed_usuario.text().strip(), self.ed_senha.text()
