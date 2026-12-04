@@ -44,13 +44,13 @@ flowchart LR
 
 Requisitos: QGIS 3.22 ou mais novo (Windows ou macOS) e usuário e senha do banco de dados cartográfico. Nada mais a instalar: o Feixe usa só o que vem com o QGIS.
 
-1. Em **Complementos › Gerenciar e instalar complementos › Configurações**, adicione o repositório `https://paschendale.github.io/feixe/plugins.xml`.
-2. Instale o **Feixe**.
+1. Em **Complementos › Gerenciar e Instalar Complementos... › Opções**, marque **Show also Experimental Plugins** e, em **Repositórios de Complementos › Adicionar...**, cadastre o endereço `https://paschendale.github.io/feixe/plugins-hml.xml`.
+2. Em **Tudo**, procure **Feixe - Homologação** e clique em **Instalar Complemento Experimental**. Se o endereço não funcionar, baixe o arquivo em `https://paschendale.github.io/feixe/baixar-hml.html` e use **Instalar a partir do ZIP**.
 3. Na barra do Feixe, clique em **Conectar ao Feixe** e informe usuário e senha.
 
 O Feixe avisa quando há versão nova e se atualiza pelo botão **Atualizar o Feixe**, na barra ou no painel. Quando uma versão traz correção indispensável, a anterior fica bloqueada até atualizar, sem perder o que ainda não foi enviado.
 
-O passo a passo completo, com a senha mestra do QGIS, a instalação pelo arquivo zip e a atualização, está no [manual](https://paschendale.github.io/feixe/instalar.html). A versão de testes (homologação) tem um guia passo a passo próprio, para quem executa: [Instalar a versão de testes](https://paschendale.github.io/feixe/homologacao.html).
+O passo a passo completo, com imagens de cada tela, a senha mestra do QGIS, a instalação pelo arquivo ZIP e a atualização, está no [manual](https://paschendale.github.io/feixe/instalar.html).
 
 ## Segurança e privacidade
 

@@ -43,3 +43,7 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; margin-left: 3px
   main { padding: 20px 16px; }
   .topo { padding: 12px 16px; }
 }
+
+/* Imagens e animações do passo a passo: nunca mais largas que a coluna. */
+main img, article img, .conteudo img { max-width: 100%; height: auto; }
+img[src^="img/"] { border: 1px solid #d0d4da; border-radius: 6px; margin: 4px 0; }
