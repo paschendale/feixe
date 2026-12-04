@@ -273,3 +273,25 @@ def test_desfazer_nao_desatribui_a_folha_da_fila(ws):
             lc.concluir(ex, i)
         lc.desfazer(ex, 1003)
         assert [c["id"] for c in lc.minhas(ex, id_lote_etapa=21)] == [2001, 2002]
+
+
+def test_ultima_desfazivel_e_a_ultima_concluida_dentro_das_regras(ws):
+    # Desfazer conclusão da barra sem seleção: a última que concluí, com etapa aberta e dentro das 24 horas.
+    hora = dt.datetime(2026, 11, 24, 8, 0, tzinfo=dt.timezone.utc)
+    with ws.leitura() as ex:
+        assert lc.ultima_desfazivel(ex) is None  # nada concluído
+    with ws.transacao(hora) as ex:
+        lc.concluir(ex, 1002)
+    with ws.transacao(hora + dt.timedelta(hours=1)) as ex:
+        lc.concluir(ex, 1001)
+        # Concluída numa etapa que o supervisor já encerrou: não entra, mesmo sendo a mais recente.
+        ex.executar("UPDATE carga_trabalho SET concluido = 1, concluido_em = ? WHERE id = 3001",
+                    ("2026-11-24T10:00:00.000Z",))  # fmt: skip
+    with ws.transacao(hora + dt.timedelta(hours=3)) as ex:
+        assert lc.ultima_desfazivel(ex) == 1001
+        assert lc.ultima_desfazivel(ex, [100]) == 1001
+        assert lc.ultima_desfazivel(ex, [999]) is None  # outra atividade ativa: nada a desfazer nela
+        lc.desfazer(ex, 1001)
+        assert lc.ultima_desfazivel(ex) == 1002  # desfeita a última, a anterior vira a próxima a desfazer
+    with ws.transacao(hora + dt.timedelta(hours=24, minutes=1)) as ex:
+        assert lc.ultima_desfazivel(ex) is None  # passou das 24 horas
