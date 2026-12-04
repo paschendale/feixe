@@ -62,6 +62,13 @@ def desfazer(ctx, id_carga: int) -> Dict:
     return _mudou(ctx, r)
 
 
+def ultima_desfazivel(ctx, atividades=None) -> Optional[int]:
+    """A minha última conclusão que ainda dá para desfazer, na atividade ativa (para o Desfazer conclusão da barra)."""
+    ctx.exigir_pronto()
+    with ctx.leitura() as ex:
+        return lc.ultima_desfazivel(ex, atividades)
+
+
 def editar(ctx, mudancas: Dict[int, bool]) -> Dict:
     """A edição de `concluido` pela camada Minhas cargas (tabela de atributos, formulário), já tirada do buffer do QGIS
     (C4, `core/edicao.py`): cada carga vai pelo mesmo caminho da barra (`concluir` ou `desfazer`, com as regras do D-94

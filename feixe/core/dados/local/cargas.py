@@ -198,6 +198,25 @@ def varredura(cargas: List[Dict]) -> List[int]:
     return ordem + sem
 
 
+def ultima_desfazivel(ex, atividades: Optional[List[int]] = None) -> Optional[int]:
+    """A carga de produção que concluí por último e ainda dá para desfazer (as regras de `desfazer`: etapa aberta e
+    menos de 24 horas), para o Desfazer conclusão da barra sem seleção. Fora: as de CQ (o engano se corrige trocando a
+    avaliação) e a da folha na correção (desmarcando Tratada). `atividades`: só na atividade ativa (D-195)."""
+    limite = (ex.agora - dt.timedelta(hours=JANELA_DESFAZER_HORAS)).astimezone(dt.timezone.utc)
+    limite = limite.strftime("%Y-%m-%dT%H:%M:%S.") + f"{limite.microsecond // 1000:03d}Z"  # como o GeoPackage grava
+    sql = (
+        "SELECT c.id FROM carga_trabalho c JOIN lote_etapa le ON le.id = c.id_lote_etapa "
+        f"WHERE c.responsavel = ? AND c.concluido AND c.concluido_em > ? AND le.situacao IN {SQL_ABERTAS} "
+        f"AND c.id_cq_plano IS NULL AND NOT {carga_da_folha()}"
+    )
+    params: list = [ex.usuario, limite]
+    if atividades is not None:
+        sql += f" AND c.id_atividade IN ({', '.join('?' * len(atividades)) or 'NULL'})"
+        params.extend(int(i) for i in atividades)
+    r = ex.um(sql + " ORDER BY c.concluido_em DESC, c.id DESC LIMIT 1", tuple(params))
+    return r["id"] if r else None
+
+
 def proxima(
     ex,
     referencia: Optional[int] = None,
