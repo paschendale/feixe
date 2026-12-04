@@ -31,7 +31,8 @@ const comQuemCompleto = (f: Folha) => f.com.map((p) => nomeCompleto(p.nome, p.co
 // A escolha não muda nada: vazio, ou a única pessoa que já está com a folha.
 const semMudanca = (f: Folha, c: string | undefined) => !c || (f.com.length === 1 && f.com[0].conta === c) || c === f.na_fila_de
 // `etapas`: logo depois de abrir etapas (Esperando você), só essas passagens; sem elas, toda passagem aberta dos lotes.
-export function Distribuir({ lotes, etapas, fechar }: { lotes: number[]; etapas?: number[]; fechar: (feito: boolean) => void }) {
+// `subInicial`: a escolha de "Sugerir entre" ao abrir (o editor de sub-equipe abre já nela, para redistribuir).
+export function Distribuir({ lotes, etapas, fechar, subInicial }: { lotes: number[]; etapas?: number[]; fechar: (feito: boolean) => void; subInicial?: string }) {
   const avisar = useAvisar()
   const [dados, setDados] = useState<SugestaoDistribuicao | null>(null)
   const [escolha, setEscolha] = useState<Record<number, string>>({})
@@ -41,7 +42,7 @@ export function Distribuir({ lotes, etapas, fechar }: { lotes: number[]; etapas?
   const [erro, setErro] = useState<string | null>(null)
   const [tentativa, setTentativa] = useState(0)
   // Sub-equipe da sugestão (D-198): '' = a de cada etapa, '0' = toda a equipe, ou um id.
-  const [sub, setSub] = useState('')
+  const [sub, setSub] = useState(subInicial ?? '')
 
   useEffect(() => {
     setDados(null)
@@ -136,7 +137,7 @@ export function Distribuir({ lotes, etapas, fechar }: { lotes: number[]; etapas?
           </DialogTitle>
           <DialogDescription>
             Um lote por pessoa. Quem está sem carga recebe agora e a etapa começa; quem já tem, recebe na fila e pega o lote quando terminar o que tem. A sugestão evita quem fez a etapa anterior do lote e, em etapa com sub-equipe, sai dela primeiro.
-            {comAlguem > 0 && ' Lote que já está com alguém fica com a pessoa; escolha outra para redistribuir: as cargas pendentes saem de quem estava (as concluídas continuam dela).'}
+            {comAlguem > 0 && ' Lote que já está com alguém fica com a pessoa; escolha outra para redistribuir: as cargas pendentes saem de quem estava (as concluídas continuam dela). Com uma sub-equipe escolhida em Sugerir entre, o lote que está com quem não é dela já vem sugerido para alguém dela.'}
           </DialogDescription>
         </DialogHeader>
         <EscolhaSubEquipe valor={sub} mudar={setSub} disabled={ocupado} />
