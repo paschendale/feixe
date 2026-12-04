@@ -12,6 +12,14 @@ ACOES_CORRECAO = ("proxima_ocorrencia", "tratada")  # correção de inspeção (
 ACOES_EXECUCAO = ("proxima", "pular", "concluir", "desfazer")  # as cargas de produção (B2)
 
 
+def titulo_atualizar(estado: Optional[str], versao: Optional[str]) -> str:
+    """O nome da ação Atualizar (menu Complementos > Feixe e dica): com a versão só quando há uma mais nova
+    (disponível ou obrigatória). Em dia, o manifesto traz a própria versão instalada, que não vai no nome."""
+    if versao and estado in ("disponivel", "obrigatoria"):
+        return f"Atualizar o Feixe para a {versao}"
+    return "Atualizar o Feixe"
+
+
 def acoes_visiveis(estado: Optional[Dict], modo: Optional[str] = None) -> Dict[str, bool]:
     """As do avaliador só para quem tem amostras em passagens abertas (avaliadas ou não: trocar a avaliação e
     registrar ocorrência valem enquanto a passagem está aberta) e está no modo Avaliar, com o grupo Controle de

@@ -147,6 +147,8 @@ class BarraFeixe(QToolBar):
         "tratada": "Alt+Shift+T",
     }
 
+    TEXTO_ATUALIZAR = "Atualizar o Feixe"
+
     TEXTO_SINCRONIZAR = (
         "Envia o que você fez e traz da CCAR as suas cargas, a sua fila e os lotes da UF. O Feixe testa a "
         "conexão sozinho a cada minuto."
@@ -200,8 +202,26 @@ class BarraFeixe(QToolBar):
             "Há uma versão nova do Feixe: baixa e instala sem precisar reiniciar o QGIS. O que você fez e ainda não "
             "foi enviado fica guardado e vai pela versão nova.", self.atualizar,
         )  # fmt: skip
-        self.addAction(self.acao_atualizar)
         self.acao_atualizar.setVisible(False)
+        # Na barra, um botão com texto e em relevo, para não se confundir com os ícones do trabalho (o Desfazer
+        # conclusão também é laranja). A ação fica para o atalho e para o menu Complementos > Feixe.
+        self.bt_atualizar = QToolButton(self)
+        self.bt_atualizar.setObjectName("FeixeAtualizar")
+        self.bt_atualizar.setText(self.TEXTO_ATUALIZAR)
+        self.bt_atualizar.setIcon(icone("atualizar"))
+        self.bt_atualizar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.bt_atualizar.setAutoRaise(False)
+        self.bt_atualizar.setCursor(Qt.PointingHandCursor)
+        self.bt_atualizar.setStyleSheet(
+            "QToolButton#FeixeAtualizar { font-weight: bold; color: #7a3a00; background: #fde7cf; "
+            "border: 1px solid #c45f06; border-bottom: 2px solid #9a4a05; border-radius: 4px; padding: 2px 8px; "
+            "margin: 0 4px; }"
+            "QToolButton#FeixeAtualizar:hover { background: #fbd5ad; }"
+            "QToolButton#FeixeAtualizar:pressed { background: #f6c08a; border-bottom-width: 1px; }"
+        )
+        self.bt_atualizar.clicked.connect(self.acao_atualizar.trigger)
+        self.acao_bt_atualizar = self.addWidget(self.bt_atualizar)
+        self.acao_bt_atualizar.setVisible(False)
         self.separador_execucao = self.addSeparator()
 
         # 4. A atividade ativa (D-195): texto, para quem está trabalhando ver sem passar o mouse o que está fazendo.
@@ -348,11 +368,14 @@ class BarraFeixe(QToolBar):
     def mostrar_atualizacao(self, estado: Optional[str], versao: Optional[str] = None) -> None:
         """Versão nova: mostra Atualizar. Versão obrigatória: desliga todos os botões, menos Atualizar e o painel (que
         mostra o mesmo aviso e o mesmo botão)."""
-        self.acao_atualizar.setVisible(estado in ("disponivel", "obrigatoria"))
-        if versao:
-            titulo = f"Atualizar o Feixe para a {versao}"
-            self._dicas[self.acao_atualizar] = (titulo, self._dicas[self.acao_atualizar][1])
-            self.acao_atualizar.setText(titulo)
+        ha_nova = estado in ("disponivel", "obrigatoria")
+        self.acao_atualizar.setVisible(ha_nova)
+        self.acao_bt_atualizar.setVisible(ha_nova)
+        # A versão só entra no nome quando há uma mais nova: em dia, `versao` é a própria versão instalada.
+        titulo = regras.titulo_atualizar(estado, versao)
+        self._dicas[self.acao_atualizar] = (titulo, self._dicas[self.acao_atualizar][1])
+        self.acao_atualizar.setText(titulo)
+        self.bt_atualizar.setToolTip(self.acao_atualizar.toolTip())
         self._bloqueada = estado == "obrigatoria"
         for a in self.todas_acoes():
             if a not in (self.acao_atualizar, self.acao_painel):
