@@ -109,19 +109,82 @@ def test_resumo_e_progresso(ws):
     assert r["passagens"][0]["ultima_conclusao"] == hora
 
 
-def test_proxima_mesma_passagem_e_mais_perto(ws):
+def test_proxima_segue_a_varredura_da_passagem(ws):
     with ws.leitura() as ex:
-        # Referência 1001 (oeste): a mais perto na mesma passagem é a 1002; a 3001 está mais perto mas encerrada.
+        # Uma linha só (1001, 1002, 1003, de oeste a leste): depois da 1001 vem a 1002; a 3001 está mais perto mas
+        # encerrada.
         assert lc.proxima(ex, 1001)["id"] == 1002
         assert lc.proxima(ex, 1001, excluir=[1002])["id"] == 1003
-        assert lc.proxima(ex, 1003)["id"] == 1002
+        # Do fim da folha, volta ao começo (a que ficou para trás).
+        assert lc.proxima(ex, 1003)["id"] == 1001
         assert lc.proxima(ex, 1001, id_lote=2) is None
         assert set(lc.proxima(ex, 1001)) == CAMPOS_CCAR
+        # Sem referência e sem nada concluído: a primeira da varredura, não a de menor id.
+        assert lc.proxima(ex)["id"] == 1001
     with ws.transacao() as ex:
-        lc.concluir(ex, 1003)
+        lc.concluir(ex, 1002)
     with ws.leitura() as ex:
-        # Sem referência: a última que concluí (1003) é a referência.
-        assert lc.proxima(ex)["id"] == 1002
+        # Sem referência: segue da última que concluí (1002).
+        assert lc.proxima(ex)["id"] == 1003
+
+
+def test_varredura_em_serpentina_de_norte_a_sul():
+    def c(id_, x, y):
+        return {"id": id_, "cx": x + 0.025, "cy": y + 0.025, "ymin": y, "ymax": y + 0.05}
+
+    # Três linhas de três, com ids embaralhados e a grade levemente inclinada (como uma linha Albers em graus).
+    cargas = [
+        c(7, -47.90, -15.70), c(3, -47.85, -15.705), c(9, -47.80, -15.71),
+        c(1, -47.90, -15.75), c(8, -47.85, -15.755), c(2, -47.80, -15.76),
+        c(5, -47.90, -15.80), c(4, -47.85, -15.805), c(6, -47.80, -15.81),
+        {"id": 10, "cx": None, "cy": None, "ymin": None, "ymax": None},
+    ]  # fmt: skip
+    assert lc.varredura(cargas) == [7, 3, 9, 2, 8, 1, 5, 4, 6, 10]
+
+
+def test_varredura_pelas_linhas_albers_do_geocodigo():
+    # Grade de 2,5 km longe do meridiano central: em graus a linha sobe 0,005° por célula, e de uma ponta à outra
+    # (0,015°) passa de meia célula (0,011°). Pelos centroides a folha viraria uma linha só, varrida por colunas; pelo
+    # geocódigo, as linhas são as da grade.
+    def c(id_, col, lin):
+        x, y = -46.50 + col * 0.024 + lin * 0.0006, -19.84 + col * 0.005 - lin * 0.0225
+        return {
+            "id": id_, "geocodigo": f"2500ME{57800 + col * 25}N{91100 - lin * 25}",
+            "cx": x, "cy": y, "ymin": y - 0.01125, "ymax": y + 0.01125,
+        }  # fmt: skip
+
+    ids = iter([12, 5, 9, 1, 7, 11, 2, 8, 4, 10, 3, 6])
+    cargas = [c(next(ids), col, lin) for col in range(4) for lin in range(3)]
+    pos = {(col, lin): x["id"] for x, (col, lin) in zip(cargas, [(a, b) for a in range(4) for b in range(3)])}
+    esperado = (
+        [pos[(col, 0)] for col in range(4)] + [pos[(col, 1)] for col in reversed(range(4))]
+        + [pos[(col, 2)] for col in range(4)]
+    )  # fmt: skip
+    assert lc.varredura(cargas) == esperado
+    # Sem o geocódigo, a mesma grade cai no agrupamento por centroide (o que acontecia na folha real).
+    assert lc.varredura([{**x, "geocodigo": None} for x in cargas]) != esperado
+
+
+def test_proxima_na_serpentina_com_ids_fora_de_ordem(ws):
+    with ws.transacao() as ex:
+        ex.executar("DELETE FROM carga_trabalho WHERE id_lote_etapa = 11")
+        # Duas linhas de três, ids na ordem em que a grade foi gerada, sem relação com a posição.
+        for id_, x, y in (
+            (4006, -47.90, -15.70),
+            (4002, -47.85, -15.70),
+            (4005, -47.80, -15.70),
+            (4001, -47.90, -15.75),
+            (4004, -47.85, -15.75),
+            (4003, -47.80, -15.75),
+        ):
+            ex.gravar_remoto("carga_trabalho", carga(id_, 11, USUARIO, x, y))  # fmt: skip
+    with ws.leitura() as ex:
+        seq, atual = [], None
+        for _ in range(6):
+            atual = lc.proxima(ex, atual, excluir=seq)["id"]
+            seq.append(atual)
+    # Norte de oeste a leste, sul de leste a oeste.
+    assert seq == [4006, 4002, 4005, 4003, 4004, 4001]
 
 
 def test_proxima_prefere_a_mesma_passagem_mesmo_mais_longe(ws):

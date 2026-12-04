@@ -12,6 +12,7 @@ import datetime as dt
 import math
 from typing import Dict, List, Optional
 
+from ...grade import GeocodigoInvalido, ler_geocodigo
 from .. import ErroDados
 from . import SQL_ABERTAS, carga_da_folha, converter, data, rotulo
 
@@ -149,6 +150,54 @@ def desfazer(ex, id_carga: int) -> Dict:
     return {"carga": uma(ex, id_carga), "progresso": progresso(ex, linha["id_lote_etapa"])}
 
 
+def _canto_albers(c: Dict) -> Optional[tuple]:
+    """(leste, norte) do canto da célula em Albers, pelo geocódigo; None sem geocódigo válido."""
+    try:
+        _, x0, y0 = ler_geocodigo(c.get("geocodigo"))
+    except GeocodigoInvalido:
+        return None
+    return x0, y0
+
+
+def varredura(cargas: List[Dict]) -> List[int]:
+    """A ordem geográfica de uma passagem: linhas de norte a sul e, em cada linha, de oeste para leste e de volta,
+    alternando (serpentina), como quem varre a folha sem saltar. Ids na ordem.
+
+    As linhas são as da grade estatística, em Albers: com geocódigo em todas, a linha é o norte do canto da célula,
+    exato. A grade fica inclinada em graus (4674) longe do meridiano central, e de uma ponta à outra da folha uma
+    linha sobe ou desce mais que meia célula: agrupar pelos centroides em graus juntaria a folha inteira numa linha só
+    e varreria por colunas. Sem geocódigo (a grade de 0,05° do legado do DF, que é regular em graus), as linhas saem
+    dos centroides: uma nova começa quando o salto para a de baixo passa de meia célula. Cargas sem posição vão para o
+    fim, por id."""
+    cantos = {c["id"]: _canto_albers(c) for c in cargas}
+    if cargas and all(cantos.values()):
+        linhas_n: Dict[int, List[Dict]] = {}
+        for c in cargas:
+            linhas_n.setdefault(cantos[c["id"]][1], []).append(c)
+        ordem: List[int] = []
+        for n, norte in enumerate(sorted(linhas_n, reverse=True)):
+            linha = sorted(linhas_n[norte], key=lambda c: (cantos[c["id"]][0], c["id"]), reverse=n % 2 == 1)
+            ordem.extend(c["id"] for c in linha)
+        return ordem
+    com = [c for c in cargas if c.get("cx") is not None and c.get("cy") is not None]
+    sem = sorted(c["id"] for c in cargas if c.get("cx") is None or c.get("cy") is None)
+    if not com:
+        return sem
+    alturas = sorted(c["ymax"] - c["ymin"] for c in com if None not in (c.get("ymin"), c.get("ymax")))
+    meia = (alturas[len(alturas) // 2] / 2) if alturas else 0.0
+    linhas: List[List[Dict]] = []
+    for c in sorted(com, key=lambda c: (-c["cy"], c["cx"], c["id"])):
+        if linhas and linhas[-1][-1]["cy"] - c["cy"] <= meia:
+            linhas[-1].append(c)
+        else:
+            linhas.append([c])
+    ordem = []
+    for n, linha in enumerate(linhas):
+        linha.sort(key=lambda c: (c["cx"], c["id"]), reverse=n % 2 == 1)
+        ordem.extend(c["id"] for c in linha)
+    return ordem + sem
+
+
 def proxima(
     ex,
     referencia: Optional[int] = None,
@@ -156,17 +205,18 @@ def proxima(
     id_lote: Optional[int] = None,
     atividades: Optional[List[int]] = None,
 ) -> Optional[Dict]:
-    """Minha próxima carga pendente, com a ordenação da B2: primeiro as da mesma passagem da
-    referência (a carga atual ou, sem ela, a última que concluí), depois a menor distância entre centroides (em graus,
-    como o ST_Distance em 4674), depois folha e id. Só passagens abertas; `excluir` deixa de fora as puladas (D-102);
-    `id_lote` restringe a uma folha; `atividades`, à atividade ativa (D-195: nunca pula para outra). Nenhuma
-    pendente: None."""
+    """Minha próxima carga pendente, em ordem geográfica (`varredura`): na passagem da referência (a carga atual ou,
+    sem ela, a última que concluí), a pendente que vem depois dela na varredura, voltando ao começo da folha quando
+    chega ao fim (as que ficaram para trás). Sem pendente nessa passagem, a passagem da pendente mais perto da
+    referência (distância entre centroides, em graus) e, sem referência, a primeira folha; nela, a primeira pendente
+    da varredura. Só passagens abertas; `excluir` deixa de fora as puladas (D-102); `id_lote` restringe a uma folha;
+    `atividades`, à atividade ativa (D-195: nunca pula para outra). Nenhuma pendente: None."""
     if referencia is not None:
-        r = ex.um("SELECT id_lote_etapa, cx, cy FROM carga_trabalho WHERE id = ?", (referencia,))
+        r = ex.um("SELECT id, id_lote_etapa, cx, cy FROM carga_trabalho WHERE id = ?", (referencia,))
     else:
         # Como o ORDER BY concluido_em DESC NULLS LAST do PostgreSQL: no SQLite o nulo já vem por último no DESC.
         r = ex.um(
-            "SELECT id_lote_etapa, cx, cy FROM carga_trabalho WHERE responsavel = ? AND concluido "
+            "SELECT id, id_lote_etapa, cx, cy FROM carga_trabalho WHERE responsavel = ? AND concluido "
             "ORDER BY concluido_em DESC LIMIT 1",
             (ex.usuario,),
         )
@@ -188,17 +238,33 @@ def proxima(
     if not candidatas:
         return None
 
-    def chave(c):
-        if r is None:
-            mesma, dist = 0, None
-        else:
-            mesma = 0 if c["id_lote_etapa"] == r["id_lote_etapa"] else 1
-            dist = None
-            if None not in (c["cx"], c["cy"], r["cx"], r["cy"]):
-                dist = math.hypot(c["cx"] - r["cx"], c["cy"] - r["cy"])
-        return (mesma, dist is None, dist or 0.0, c["folha_revisao"] or "", c["id"])
+    passagens = {c["id_lote_etapa"] for c in candidatas}
+    if r is not None and r["id_lote_etapa"] in passagens:
+        le = r["id_lote_etapa"]
+    else:
 
-    return _carga(min(candidatas, key=chave))
+        def perto(c):
+            dist = None
+            if r is not None and None not in (c["cx"], c["cy"], r["cx"], r["cy"]):
+                dist = math.hypot(c["cx"] - r["cx"], c["cy"] - r["cy"])
+            return (dist is None, dist or 0.0, c["folha_revisao"] or "", c["id"])
+
+        le = min(candidatas, key=perto)["id_lote_etapa"]
+
+    # A varredura sai de todas as minhas cargas da passagem, concluídas também: a ordem não muda com o andamento.
+    todas = ex.todos(
+        "SELECT id, geocodigo, cx, cy, ymin, ymax FROM carga_trabalho WHERE id_lote_etapa = ? AND responsavel = ?",
+        (le, ex.usuario),
+    )
+    ordem = varredura(todas)
+    pendentes = {c["id"]: c for c in candidatas if c["id_lote_etapa"] == le}
+    inicio = 0
+    if r is not None and r["id_lote_etapa"] == le and r["id"] in ordem:
+        inicio = ordem.index(r["id"]) + 1
+    for i in ordem[inicio:] + ordem[:inicio]:
+        if i in pendentes:
+            return _carga(pendentes[i])
+    return _carga(min(pendentes.values(), key=lambda c: c["id"]))  # não deveria: toda pendente está na varredura
 
 
 def execucao(ex, tz: dt.tzinfo, dias: int = 14) -> Dict:
