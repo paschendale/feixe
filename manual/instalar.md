@@ -66,7 +66,7 @@ O QGIS lê o endereço na hora. Em **Repositórios de Complementos**, a linha **
 2. No campo de busca, no alto, digite **Feixe**.
 3. Clique em **Feixe - Homologação** na lista. À direita aparece a faixa amarela "Este complemento possui uma versão experimental disponível" e o número da versão (por exemplo, 0.1.0-RC.10).
 4. Clique no botão **Instalar Complemento Experimental** (embaixo, à direita, com o frasco azul) e espere terminar. Se em vez dele aparecer **Instalar Complemento**, a caixa do Passo 3.3 não foi marcada: volte a ela.
-5. O QGIS mostra **Complemento instalado corretamente** e o Feixe já abre a janela de usuário e senha do Passo 5. Feche a janela **Complementos** no botão **Close** (ou **Fechar**).
+5. O QGIS mostra, numa faixa azul no alto da janela, **Complemento instalado corretamente**, e o Feixe já abre a janela de usuário e senha do Passo 5. Feche a janela **Complementos** no botão **Close** (ou **Fechar**).
 
 ![Tudo, busca por Feixe, Feixe - Homologação e Instalar Complemento Experimental](img/instalar/passo4-instalar.gif)
 
@@ -124,7 +124,7 @@ No menu **Projeto**, clique em **Salvar** (ou aperte **Ctrl+S**). Assim, da pró
 ## Pronto! Como trabalhar a partir de agora
 
 1. Confira a atividade no botão de texto da barra do Feixe, por exemplo "Aquisição BC100 - Hidrografia · 2534-3 · 12/40": a atividade, a folha e quantas cargas você já concluiu nela. Se você tem mais de uma atividade, clique nesse botão para trocar.
-2. Clique em **Próxima carga** (atalho **Alt+Shift+N**). O mapa vai até a carga, que fica com contorno rosa.
+2. Clique em **Próxima carga** (atalho **Alt+Shift+N**). O mapa vai até a carga, que fica com contorno magenta.
 3. Faça o trabalho na carga normalmente, como você já faz.
 4. Terminou a carga? Clique em **Concluir carga** (atalho **Alt+Shift+C**). O Feixe marca como concluída e já leva você para a próxima.
 5. Uma carga precisa esperar (falta algo, tem uma dúvida para o supervisor)? Clique em **Pular carga** (atalho **Alt+Shift+P**). Ela volta depois.
