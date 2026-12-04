@@ -23,7 +23,7 @@ from qgis.PyQt.QtWidgets import QLabel, QMessageBox, QPushButton
 
 from .core import ambiente as ambmod
 from .core import atualizacao as at
-from .core import camadas, config, db, dispatch, edicao, log, troca
+from .core import camadas, config, contas_dev, db, dispatch, edicao, log, troca
 from .core.dados import ErroDados
 from .core.dados.local import cargas as lc
 from .core.dados.local import cq as lq
@@ -279,11 +279,15 @@ class FeixePlugin:
     # --- credenciais ---------------------------------------------------------------------------
     def pedir_credenciais(self):
         atual = config.credenciais(self.amb)
+        dev = self.amb.nome == "dev"
         dlg = DialogoCredenciais(
             self.amb,
             atual[0] if atual else "",
             testar=lambda u, s: db.testar(self.amb, u, s),
             parent=self.iface.mainWindow(),
+            # Só em dev: "Entrar como" com as contas de teste do banco de dev (todas com a mesma senha).
+            listar_contas=(lambda u, s: contas_dev.listar(self.amb, u, s)) if dev else None,
+            senha_atual=atual[1] if (dev and atual) else "",
         )
         if not dlg.exec_():
             return
