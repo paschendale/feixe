@@ -9,6 +9,7 @@ import { useAvisar } from '@/lib/avisos'
 import { nomeCompleto, nomeCurto, num, plural } from '@/lib/formato'
 import { enviar, useApi } from '@/lib/useApi'
 import { cn } from '@/lib/utils'
+import { Distribuir } from '../folhas/Distribuir'
 
 // Etapas de um fluxo numa linha: "Aquisição · Revisão".
 function porFluxo(etapas: EtapaSubEquipe[]) {
@@ -22,6 +23,8 @@ function porFluxo(etapas: EtapaSubEquipe[]) {
 export default function SubEquipes({ equipe }: { equipe: Pessoa[] }) {
   const { dados, erro } = useApi<ListaSubEquipes>('/api/sub_equipes', ['equipe', 'fluxo'])
   const [editando, setEditando] = useState<SubEquipe | 'nova' | null>(null)
+  // Depois de tirar alguém (D-204): os lotes dessas etapas que estão com quem saiu, para redistribuir na sub-equipe.
+  const [redistribuir, setRedistribuir] = useState<{ lotes: number[]; sub: number } | null>(null)
   if (!dados) return <Carregando erro={erro} />
   const etapas = [...dados.itens.flatMap((s) => s.etapas), ...dados.sem_sub_equipe]
   const cobertas = dados.itens.reduce((n, s) => n + s.etapas.filter((e) => e.ativo).length, 0)
@@ -112,12 +115,13 @@ export default function SubEquipes({ equipe }: { equipe: Pessoa[] }) {
         </Bloco>
       )}
 
-      <EditarSubEquipe sub={editando} equipe={equipe} etapas={etapas} subs={dados.itens} fechar={() => setEditando(null)} />
+      <EditarSubEquipe sub={editando} equipe={equipe} etapas={etapas} subs={dados.itens} fechar={() => setEditando(null)} redistribuir={(lotes, sub) => setRedistribuir({ lotes, sub })} />
+      {redistribuir && <Distribuir lotes={redistribuir.lotes} subInicial={String(redistribuir.sub)} fechar={() => setRedistribuir(null)} />}
     </>
   )
 }
 
-function EditarSubEquipe({ sub, equipe, etapas, subs, fechar }: { sub: SubEquipe | 'nova' | null; equipe: Pessoa[]; etapas: EtapaSubEquipe[]; subs: SubEquipe[]; fechar: () => void }) {
+function EditarSubEquipe({ sub, equipe, etapas, subs, fechar, redistribuir }: { sub: SubEquipe | 'nova' | null; equipe: Pessoa[]; etapas: EtapaSubEquipe[]; subs: SubEquipe[]; fechar: () => void; redistribuir: (lotes: number[], sub: number) => void }) {
   const avisar = useAvisar()
   const [chave, setChave] = useState<string | null>(null)
   const [nome, setNome] = useState('')
@@ -148,9 +152,13 @@ function EditarSubEquipe({ sub, equipe, etapas, subs, fechar }: { sub: SubEquipe
     setOcupado(true)
     try {
       const corpo = { nome, pessoas: [...pessoas], etapas: [...marcadas] }
-      await enviar(atual ? `/api/sub_equipes/${atual.id}` : '/api/sub_equipes', corpo, atual ? 'PUT' : 'POST')
-      avisar(atual ? `Sub-equipe ${nome.trim()} salva.` : `Sub-equipe ${nome.trim()} criada.`)
+      const r = await enviar<{ id: number; lotes_de_quem_saiu: number[] }>(atual ? `/api/sub_equipes/${atual.id}` : '/api/sub_equipes', corpo, atual ? 'PUT' : 'POST')
       fechar()
+      if (r.lotes_de_quem_saiu.length) {
+        // Quem saiu ainda está com lotes destas etapas: abre o Distribuir com eles, a sugestão já nesta sub-equipe.
+        avisar(`Sub-equipe ${nome.trim()} salva. Quem saiu está com ${plural(r.lotes_de_quem_saiu.length, 'lote', 'lotes')} destas etapas: confira a redistribuição.`)
+        redistribuir(r.lotes_de_quem_saiu, r.id)
+      } else avisar(atual ? `Sub-equipe ${nome.trim()} salva.` : `Sub-equipe ${nome.trim()} criada.`)
     } catch (e) {
       avisar((e as Error).message, 'erro')
     } finally {

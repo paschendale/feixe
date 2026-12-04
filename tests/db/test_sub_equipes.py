@@ -97,3 +97,28 @@ def test_sub_equipe_escolhida_no_dialogo(amb):  # noqa: F811
     (f,) = dfi.sugestao(ex, "DF", [cen.lote], sub_equipe=0)["folhas"]
     assert f["sub_equipe"] is None and f["sugerida"]
     assert _recusa(ex, dfi.sugestao, "DF", [cen.lote], sub_equipe=999999).status == 400
+
+
+def test_tirar_da_sub_equipe_e_redistribuir_nela(amb):  # noqa: F811
+    """D-204: quem sai da sub-equipe deixa os lotes das etapas dela para redistribuir entre quem ficou."""
+    cen, ex = amb
+    le = cen.passagem("aquisicao", "em_andamento")
+    cen.carga(le, x=-44.5)
+    cen.carga(le, x=-44.45)
+    ex.executar("UPDATE mapcartacomp.carga_trabalho SET responsavel = 't_apm_a' WHERE id_lote_etapa = %s", (le,))
+    s = dse.salvar(ex, "DF", None, "Teste saída", ["t_apm_a", "t_apm_b"], [cen.etapa["aquisicao"]])
+    assert s["lotes_de_quem_saiu"] == []
+    # Sem a sub-equipe escolhida no diálogo, o lote fica com quem está (pode ter sido dado de propósito).
+    s = dse.salvar(ex, "DF", s["id"], "Teste saída", ["t_apm_b"], [cen.etapa["aquisicao"]])
+    assert s["lotes_de_quem_saiu"] == [cen.lote]
+    (f,) = dfi.sugestao(ex, "DF", [cen.lote])["folhas"]
+    assert f["sugerida"] is None and [p["conta"] for p in f["com"]] == ["t_apm_a"]
+    # Com ela escolhida, o lote vem sugerido para quem ficou, e distribuir tira as pendentes de quem saiu.
+    (f,) = dfi.sugestao(ex, "DF", [cen.lote], sub_equipe=s["id"])["folhas"]
+    assert f["sugerida"] == "t_apm_b"
+    dfi.distribuir_uma(ex, "DF", le, "t_apm_b")
+    resp = ex.todos("SELECT DISTINCT responsavel FROM mapcartacomp.carga_trabalho WHERE id_lote_etapa = %s", (le,))
+    assert {r["responsavel"] for r in resp} <= {"t_apm_b", None}
+    # Lote com alguém da sub-equipe não é mexido, mesmo com ela escolhida.
+    (f,) = dfi.sugestao(ex, "DF", [cen.lote], sub_equipe=s["id"])["folhas"]
+    assert f["sugerida"] in (None, "t_apm_b")

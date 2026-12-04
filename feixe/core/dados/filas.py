@@ -264,7 +264,12 @@ def sugestao(
         f["sugerida"] = None
         sub = subs.get(f.pop("id_sub_equipe"))
         f["sub_equipe"] = sub
-        if not f["a_atribuir"] or f["na_fila_de"] or f["com"]:
+        com_quem = {p["conta"] for p in f["com"]}
+        # Redistribuir para a sub-equipe (D-204): com uma sub-equipe escolhida no diálogo, o lote que está só com quem
+        # não é dela (porque saiu, ou nunca foi) vem sugerido para alguém dela. Sem a escolha, lote com alguém fica.
+        fora_dela = bool(sub and com_quem and not com_quem & set(sub["contas"]))
+        redistribuir = bool(sub_equipe) and fora_dela and not f["na_fila_de"]
+        if not redistribuir and (not f["a_atribuir"] or f["na_fila_de"] or f["com"]):
             f["sugerida"] = f["na_fila_de"]
             continue
         equipe = equipes[f["cod_projeto"]]
@@ -274,7 +279,10 @@ def sugestao(
         # a sub-equipe: quem fez a passagem anterior só recebe se ninguém mais da unidade puder.
         da_sub = [p for p in pool if sub and p["conta"] in sub["contas"]]
         cegos = [p for p in pool if p["conta"] not in f["anteriores"]]
-        livres = [p for p in da_sub if p["conta"] not in f["anteriores"]] or cegos or da_sub or pool
+        if redistribuir:
+            livres = [p for p in da_sub if p["conta"] not in f["anteriores"]] or da_sub
+        else:
+            livres = [p for p in da_sub if p["conta"] not in f["anteriores"]] or cegos or da_sub or pool
         if not livres:
             continue
 

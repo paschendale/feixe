@@ -108,6 +108,13 @@ def salvar(
         )
     }
     manter = sorted(contas | ficam_fora)
+    saiu = {
+        r["usuario"]
+        for r in ex.todos(
+            "SELECT usuario FROM mapcartacomp.sub_equipe_pessoa WHERE id_sub_equipe = %s AND NOT usuario = ANY(%s)",
+            (id_sub_equipe, manter),
+        )
+    }
     ex.executar(
         "DELETE FROM mapcartacomp.sub_equipe_pessoa WHERE id_sub_equipe = %s AND NOT usuario = ANY(%s)",
         (id_sub_equipe, manter),
@@ -132,7 +139,29 @@ def salvar(
         "AND id_sub_equipe IS DISTINCT FROM %s",
         (id_sub_equipe, ids_etapas, id_sub_equipe),
     )
-    return {"id": id_sub_equipe, "nome": nome, "etapas_movidas": len(movidas)}
+    return {
+        "id": id_sub_equipe,
+        "nome": nome,
+        "etapas_movidas": len(movidas),
+        "lotes_de_quem_saiu": _lotes_de(ex, uf, sorted(saiu), ids_etapas),
+    }
+
+
+def _lotes_de(ex: Executor, uf: str, contas: List[str], ids_etapas: List[int]) -> List[int]:
+    """Os lotes com passagem aberta numa das etapas em que estas pessoas têm cargas (ou amostras) pendentes: o que
+    redistribuir depois de tirá-las da sub-equipe."""
+    if not contas or not ids_etapas:
+        return []
+    return [
+        r["id_lote"]
+        for r in ex.todos(
+            "SELECT DISTINCT le.id_lote FROM mapcartacomp.carga_trabalho c "
+            "JOIN mapcartacomp.lote_etapa le ON le.id = c.id_lote_etapa "
+            "WHERE c.uf = %s AND c.responsavel = ANY(%s) AND NOT c.concluido AND le.id_fluxo_etapa = ANY(%s) "
+            "AND le.situacao IN ('pendente', 'em_andamento') ORDER BY le.id_lote",
+            (uf, contas, ids_etapas),
+        )
+    ]
 
 
 def excluir(ex: Executor, uf: str, id_sub_equipe: int) -> None:
