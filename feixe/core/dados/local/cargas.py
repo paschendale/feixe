@@ -12,6 +12,7 @@ import datetime as dt
 import math
 from typing import Dict, List, Optional
 
+from ...grade import GeocodigoInvalido, ler_geocodigo
 from .. import ErroDados
 from . import SQL_ABERTAS, carga_da_folha, converter, data, rotulo
 
@@ -149,12 +150,35 @@ def desfazer(ex, id_carga: int) -> Dict:
     return {"carga": uma(ex, id_carga), "progresso": progresso(ex, linha["id_lote_etapa"])}
 
 
+def _canto_albers(c: Dict) -> Optional[tuple]:
+    """(leste, norte) do canto da célula em Albers, pelo geocódigo; None sem geocódigo válido."""
+    try:
+        _, x0, y0 = ler_geocodigo(c.get("geocodigo"))
+    except GeocodigoInvalido:
+        return None
+    return x0, y0
+
+
 def varredura(cargas: List[Dict]) -> List[int]:
     """A ordem geográfica de uma passagem: linhas de norte a sul e, em cada linha, de oeste para leste e de volta,
-    alternando (serpentina), como quem varre a folha sem saltar. Ids na ordem. As linhas saem dos centroides (graus,
-    4674): a grade é regular em Albers, então numa linha o centroide sobe ou desce bem menos que meia célula de uma
-    ponta à outra da folha, e uma linha nova começa quando o salto para a de baixo passa de meia célula. Cargas sem
-    centroide vão para o fim, por id."""
+    alternando (serpentina), como quem varre a folha sem saltar. Ids na ordem.
+
+    As linhas são as da grade estatística, em Albers: com geocódigo em todas, a linha é o norte do canto da célula,
+    exato. A grade fica inclinada em graus (4674) longe do meridiano central, e de uma ponta à outra da folha uma
+    linha sobe ou desce mais que meia célula: agrupar pelos centroides em graus juntaria a folha inteira numa linha só
+    e varreria por colunas. Sem geocódigo (a grade de 0,05° do legado do DF, que é regular em graus), as linhas saem
+    dos centroides: uma nova começa quando o salto para a de baixo passa de meia célula. Cargas sem posição vão para o
+    fim, por id."""
+    cantos = {c["id"]: _canto_albers(c) for c in cargas}
+    if cargas and all(cantos.values()):
+        linhas_n: Dict[int, List[Dict]] = {}
+        for c in cargas:
+            linhas_n.setdefault(cantos[c["id"]][1], []).append(c)
+        ordem: List[int] = []
+        for n, norte in enumerate(sorted(linhas_n, reverse=True)):
+            linha = sorted(linhas_n[norte], key=lambda c: (cantos[c["id"]][0], c["id"]), reverse=n % 2 == 1)
+            ordem.extend(c["id"] for c in linha)
+        return ordem
     com = [c for c in cargas if c.get("cx") is not None and c.get("cy") is not None]
     sem = sorted(c["id"] for c in cargas if c.get("cx") is None or c.get("cy") is None)
     if not com:
@@ -167,7 +191,7 @@ def varredura(cargas: List[Dict]) -> List[int]:
             linhas[-1].append(c)
         else:
             linhas.append([c])
-    ordem: List[int] = []
+    ordem = []
     for n, linha in enumerate(linhas):
         linha.sort(key=lambda c: (c["cx"], c["id"]), reverse=n % 2 == 1)
         ordem.extend(c["id"] for c in linha)
@@ -229,7 +253,7 @@ def proxima(
 
     # A varredura sai de todas as minhas cargas da passagem, concluídas também: a ordem não muda com o andamento.
     todas = ex.todos(
-        "SELECT id, cx, cy, ymin, ymax FROM carga_trabalho WHERE id_lote_etapa = ? AND responsavel = ?",
+        "SELECT id, geocodigo, cx, cy, ymin, ymax FROM carga_trabalho WHERE id_lote_etapa = ? AND responsavel = ?",
         (le, ex.usuario),
     )
     ordem = varredura(todas)

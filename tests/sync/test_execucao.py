@@ -142,6 +142,29 @@ def test_varredura_em_serpentina_de_norte_a_sul():
     assert lc.varredura(cargas) == [7, 3, 9, 2, 8, 1, 5, 4, 6, 10]
 
 
+def test_varredura_pelas_linhas_albers_do_geocodigo():
+    # Grade de 2,5 km longe do meridiano central: em graus a linha sobe 0,005° por célula, e de uma ponta à outra
+    # (0,015°) passa de meia célula (0,011°). Pelos centroides a folha viraria uma linha só, varrida por colunas; pelo
+    # geocódigo, as linhas são as da grade.
+    def c(id_, col, lin):
+        x, y = -46.50 + col * 0.024 + lin * 0.0006, -19.84 + col * 0.005 - lin * 0.0225
+        return {
+            "id": id_, "geocodigo": f"2500ME{57800 + col * 25}N{91100 - lin * 25}",
+            "cx": x, "cy": y, "ymin": y - 0.01125, "ymax": y + 0.01125,
+        }  # fmt: skip
+
+    ids = iter([12, 5, 9, 1, 7, 11, 2, 8, 4, 10, 3, 6])
+    cargas = [c(next(ids), col, lin) for col in range(4) for lin in range(3)]
+    pos = {(col, lin): x["id"] for x, (col, lin) in zip(cargas, [(a, b) for a in range(4) for b in range(3)])}
+    esperado = (
+        [pos[(col, 0)] for col in range(4)] + [pos[(col, 1)] for col in reversed(range(4))]
+        + [pos[(col, 2)] for col in range(4)]
+    )  # fmt: skip
+    assert lc.varredura(cargas) == esperado
+    # Sem o geocódigo, a mesma grade cai no agrupamento por centroide (o que acontecia na folha real).
+    assert lc.varredura([{**x, "geocodigo": None} for x in cargas]) != esperado
+
+
 def test_proxima_na_serpentina_com_ids_fora_de_ordem(ws):
     with ws.transacao() as ex:
         ex.executar("DELETE FROM carga_trabalho WHERE id_lote_etapa = 11")
