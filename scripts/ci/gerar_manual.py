@@ -24,6 +24,9 @@ MANUAL = os.path.join(_RAIZ, "manual")
 BARRA = os.path.join(_RAIZ, "feixe", "ui", "barra.py")
 ICONES = os.path.join(_RAIZ, "feixe", "icones")
 
+# Páginas que saíram do manual e cujo endereço já circulou: levam à que as substituiu.
+REDIRECIONAR = {"homologacao.html": "instalar.html"}
+
 GRUPOS: List[Tuple[str, List[str]]] = [
     ("Conexão", ["conectar", "verificar"]),
     ("Camadas e modos", ["camadas", "modo_execucao", "modo_cq", "modo_supervisao"]),
@@ -139,6 +142,16 @@ def main(saida: str) -> None:
         if f.endswith(".svg"):
             shutil.copy(os.path.join(ICONES, f), os.path.join(saida, "icones", f))
     shutil.copy(os.path.join(MANUAL, "estilo.css"), os.path.join(saida, "estilo.css"))
+    img = os.path.join(MANUAL, "img")
+    if os.path.isdir(img):
+        shutil.copytree(img, os.path.join(saida, "img"), dirs_exist_ok=True)
+    for antigo, novo in REDIRECIONAR.items():
+        with open(os.path.join(saida, antigo), "w", encoding="utf-8") as f:
+            f.write(
+                f'<!DOCTYPE html>\n<html lang="pt-BR"><head><meta charset="utf-8">'
+                f'<meta http-equiv="refresh" content="0; url={novo}"><title>Feixe</title></head>'
+                f'<body><p>Esta página mudou: <a href="{novo}">{novo}</a>.</p></body></html>\n'
+            )
     modelo = _ler(os.path.join(MANUAL, "_modelo.html"))
     for i, p in enumerate(paginas):
         atual = ' class="atual"'

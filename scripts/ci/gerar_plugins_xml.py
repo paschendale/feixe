@@ -113,6 +113,26 @@ def entrada(meta: dict, versao: str, url: str, data: str, experimental: bool) ->
 """
 
 
+def versoes_hml_itens(versoes: list) -> list:
+    return [(v["versao"], v) for v in versoes]
+
+
+def baixar(saida: str, itens: list) -> None:
+    """baixar-hml.html: um endereço fixo que leva ao zip da versão de testes mais recente, para o manual (instalar
+    pelo ZIP quando o repositório não funciona)."""
+    if not itens:
+        return
+    versao, v = itens[0]
+    url = escape(v["zip"], {'"': "&quot;"})
+    with open(os.path.join(saida, "baixar-hml.html"), "w", encoding="utf-8") as f:
+        f.write(
+            '<!DOCTYPE html>\n<html lang="pt-BR"><head><meta charset="utf-8">'
+            f'<meta http-equiv="refresh" content="0; url={url}"><title>Feixe {versao}</title></head>'
+            f'<body><p>Baixando o Feixe {versao}. Se não começar, <a href="{url}">clique aqui</a>.</p></body></html>\n'
+        )
+    print(f"baixar-hml.html: {versao}")
+
+
 def main(repo: str, saida: str) -> None:
     meta = metadata()
     estavel, hml = [], []
@@ -140,6 +160,7 @@ def main(repo: str, saida: str) -> None:
         with open(os.path.join(saida, nome), "w", encoding="utf-8") as f:
             f.write('<?xml version="1.0"?>\n<plugins>\n' + "".join(i for _, i in itens) + "</plugins>\n")
         print(f"{nome}: {itens[0][0] if itens else 'sem versão'}")
+    baixar(saida, mais_recente(versoes_hml_itens(versoes_hml)))
     for nome, versoes in (("atualizacao.json", versoes_estavel), ("atualizacao-hml.json", versoes_hml)):
         m = manifesto(versoes)
         with open(os.path.join(saida, nome), "w", encoding="utf-8") as f:
