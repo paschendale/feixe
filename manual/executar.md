@@ -13,6 +13,8 @@ ordem: 4
 4. Trabalhe na carga normalmente, com as ferramentas do QGIS.
 5. Terminou? **Concluir carga** (Alt+Shift+C) conclui a atual e já leva para a próxima.
 
+As cargas vêm em ordem geográfica, sem saltos: o Feixe varre a folha por linhas, de norte a sul, indo de oeste para leste numa linha e voltando de leste para oeste na seguinte. A próxima é sempre a que vem depois da atual (ou da última que você concluiu) nessa ordem; no fim da folha ele volta às que ficaram para trás. O **Continuar no QGIS** do painel segue a mesma ordem.
+
 Se uma carga precisa esperar (falta insumo, dúvida para o supervisor), **Pular** (Alt+Shift+P) deixa para depois e vai para a próxima; ela volta quando acabarem as outras do lote.
 
 A camada **Minhas cargas** mostra o seu trabalho sem esconder a imagem: a atual só com contorno, as pendentes com uma hachura leve, as concluídas recentes em verde e as mais antigas em cinza. **Meus lotes** mostra a moldura dos lotes em que você tem cargas.
