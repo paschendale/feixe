@@ -34,7 +34,8 @@ Controle de qualidade (só quem avalia), do workspace, um subgrupo "CQ · tema" 
   "Próxima amostra" só anda nele e a barra o mostra. A avaliação não passa pelo buffer do QGIS: Amostras é só
   leitura, e Conforme e Não conforme são ações da camada e da barra.
 
-Supervisão (só supervisor, e só com a CCAR respondendo), das passagens abertas dos lotes da UF:
+Supervisão (só supervisor, e só com a CCAR respondendo), das passagens abertas dos lotes da UF (a camada Lotes traz
+todos os lotes cujo fluxo passa pela atividade, D-201):
 - Cargas por responsável: uma cor bem distinta por pessoa, estável entre uma montagem e outra.
 - Cargas a atribuir: sem responsável, esperando o supervisor; sem as amostras de CQ (fase D).
 - Folhas: subgrupo com uma camada por tema ("Folhas · Hidrografia"...), de `ctrl_lote` da UF, rotulada
@@ -491,11 +492,12 @@ def _em(ids: List[int]) -> str:
 
 
 def _folhas_do_grupo(uf: Optional[str], atividades: List[int]) -> str:
-    """Lotes cuja etapa atual, aberta, é de uma atividade do subgrupo (com ou sem cargas geradas)."""
+    """Todos os lotes cujo fluxo passa por uma atividade do subgrupo: os que estão nela, os que já passaram e os que
+    ainda vão chegar (D-201). O supervisor identifica qualquer um no mapa e vê a etapa atual e o andamento."""
     sub = (
-        "SELECT l.id FROM mapcartacomp.lote l JOIN mapcartacomp.lote_etapa le ON le.id_lote = l.id "
-        "JOIN mapcartacomp.fluxo_etapa_atividade fa ON fa.id_fluxo_etapa = le.id_fluxo_etapa "
-        f"WHERE le.situacao IN ('pendente', 'em_andamento') AND fa.id_atividade IN ({_em(atividades)})"
+        "SELECT l.id FROM mapcartacomp.lote l JOIN mapcartacomp.fluxo_etapa fe ON fe.id_fluxo = l.id_fluxo "
+        "JOIN mapcartacomp.fluxo_etapa_atividade fa ON fa.id_fluxo_etapa = fe.id "
+        f"WHERE fa.id_atividade IN ({_em(atividades)})"
     )
     return " AND ".join(p for p in (_filtro_uf(uf), f"id_lote IN ({sub})") if p)
 
