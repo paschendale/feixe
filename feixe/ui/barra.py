@@ -3,7 +3,8 @@
 Da esquerda para a direita: 1. conectar (o ponto diz o estado da conexão; a dica diz conta e modo), 2. carregar
 camadas (o clique carrega; a seta troca o modo de trabalho: Executar, Avaliar ou Supervisionar), 3. abrir o Feixe no
 navegador (o ícone tem a seta de link externo), 4. a atividade ativa (o único botão com texto: o nome da atividade, o
-lote e o andamento; o clique abre a lista para trocar, D-195), 5. próxima carga, 6. pular carga, 7. concluir carga.
+lote e o andamento; o clique abre a lista para trocar, D-195), 5. próxima carga, 6. pular carga, 7. concluir carga,
+8. desfazer conclusão.
 Depois, só para quem tem amostras de CQ (D3c): próxima amostra, conforme, não conforme e registrar ocorrência; só
 com ocorrência esperando a ciência, Ciente; e, só para quem está com uma folha na correção de inspeção (D5), próxima
 ocorrência e tratada. Tudo o mais vive no painel web; a barra é Qt puro e deve continuar pequena.
@@ -109,6 +110,7 @@ class BarraFeixe(QToolBar):
     proxima = pyqtSignal()
     pular = pyqtSignal()
     concluir = pyqtSignal()
+    desfazer = pyqtSignal()
     proxima_amostra = pyqtSignal()
     conforme = pyqtSignal()
     nao_conforme = pyqtSignal()
@@ -134,6 +136,7 @@ class BarraFeixe(QToolBar):
         "proxima": "Alt+Shift+N",
         "pular": "Alt+Shift+P",
         "concluir": "Alt+Shift+C",
+        "desfazer": "Alt+Shift+Z",
         "proxima_amostra": "Alt+Shift+M",
         "conforme": "Alt+Shift+K",
         "nao_conforme": "Alt+Shift+X",
@@ -234,6 +237,12 @@ class BarraFeixe(QToolBar):
             "Conclui a carga atual (contorno magenta) e já passa para a próxima. Se você selecionou outra em Minhas "
             "cargas, conclui a selecionada.", self.concluir,
         )  # fmt: skip
+        self.acao_desfazer = self._acao(
+            "desfazer", "desfazer", "Desfazer conclusão",
+            "Volta a pendente a última carga que você concluiu nesta atividade, e ela vira a carga atual. Se você "
+            "selecionou uma concluída em Minhas cargas, desfaz a selecionada. Vale até 24 horas depois de concluir e "
+            "enquanto o supervisor não encerrar a etapa.", self.desfazer,
+        )  # fmt: skip
         self.acao_pular = self._acao(
             "pular", "pular", "Pular carga",
             "Deixa a carga atual para depois e vai para a próxima. Ela volta quando acabarem as outras deste lote, "
@@ -242,6 +251,7 @@ class BarraFeixe(QToolBar):
         self.addAction(self.acao_proxima)
         self.addAction(self.acao_pular)
         self.addAction(self.acao_concluir)
+        self.addAction(self.acao_desfazer)
 
         # CQ (D3c): só aparecem para quem tem o que fazer (`mostrar_cq`), na barra e no menu Complementos > Feixe.
         self.acoes_cq: Dict[str, QAction] = {
@@ -328,7 +338,7 @@ class BarraFeixe(QToolBar):
         """Para o plugin registrar no QGIS (atalhos configuráveis) e no menu Complementos > Feixe."""
         return [self.acao_conta, self.acao_verificar, self.acao_camadas, *self.acoes_modo.values(),
                 self.acao_painel, self.acao_atualizar, self.acao_atividade, self.acao_proxima, self.acao_pular,
-                self.acao_concluir, *self.acoes_cq.values()]  # fmt: skip
+                self.acao_concluir, self.acao_desfazer, *self.acoes_cq.values()]  # fmt: skip
 
     def mostrar_atualizacao(self, estado: Optional[str], versao: Optional[str] = None) -> None:
         """Versão nova: mostra Atualizar. Versão obrigatória: desliga todos os botões, menos Atualizar e o painel (que
@@ -351,7 +361,10 @@ class BarraFeixe(QToolBar):
         vis = regras.acoes_visiveis(estado, modo)
         for chave, a in self.acoes_cq.items():
             a.setVisible(vis[chave])
-        execucao = {"proxima": self.acao_proxima, "pular": self.acao_pular, "concluir": self.acao_concluir}
+        execucao = {
+            "proxima": self.acao_proxima, "pular": self.acao_pular, "concluir": self.acao_concluir,
+            "desfazer": self.acao_desfazer,
+        }  # fmt: skip
         for chave, a in execucao.items():
             a.setVisible(vis[chave])
         modo_com_lista = vis["proxima"] or vis["proxima_amostra"]  # Executar, ou Avaliar com amostras (D-196)

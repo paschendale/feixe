@@ -8,6 +8,7 @@ def test_acoes_do_avaliador_so_com_amostras_e_ciente_so_com_ocorrencia():
     assert regras.acoes_visiveis({}) == {
         "proxima_amostra": False, "conforme": False, "nao_conforme": False, "ocorrencia": False, "ciente": False,
         "proxima_ocorrencia": False, "tratada": False, "proxima": False, "pular": False, "concluir": False,
+        "desfazer": False,
     }  # fmt: skip
     avaliador = regras.acoes_visiveis({"amostras": 20, "pendentes": 0, "ciencia": 0}, "cq")
     assert all(avaliador[a] for a in regras.ACOES_AVALIADOR) and not avaliador["ciente"]

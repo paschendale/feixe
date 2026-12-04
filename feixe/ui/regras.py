@@ -9,7 +9,7 @@ from typing import Dict, List, Optional
 ACOES_AVALIADOR = ("proxima_amostra", "conforme", "nao_conforme", "ocorrencia")
 ACAO_CIENTE = "ciente"
 ACOES_CORRECAO = ("proxima_ocorrencia", "tratada")  # correção de inspeção (D5)
-ACOES_EXECUCAO = ("proxima", "pular", "concluir")  # as cargas de produção (B2)
+ACOES_EXECUCAO = ("proxima", "pular", "concluir", "desfazer")  # as cargas de produção (B2)
 
 
 def acoes_visiveis(estado: Optional[Dict], modo: Optional[str] = None) -> Dict[str, bool]:
