@@ -53,8 +53,27 @@ O QGIS precisa saber onde buscar o Feixe. Você faz isso uma vez só.
 1. Ainda na mesma janela, na coluna da esquerda, clique em **Todos**.
 2. No campo de busca, no alto, digite **Feixe**.
 3. Clique em **Feixe - Homologação** na lista.
-4. Clique no botão **Instalar complemento**, embaixo à direita, e espere terminar.
+4. Clique no botão de instalar, embaixo à direita, e espere terminar. Nas versões mais novas do QGIS há dois botões: use **Instalar Complemento Experimental** (o **Instalar Complemento** fica apagado, porque a versão de testes é experimental). Nas mais antigas há um só, **Instalar complemento**.
 5. Clique em **Fechar**.
+
+Nas versões mais novas do QGIS, o quadro do Feixe mostra a **Versão disponível (estável)** em branco e o número da versão só em **Versão disponível (experimental)**. É normal: a versão de testes só existe como experimental.
+
+Se o Feixe não aparecer na lista, ou se a instalação der erro (por exemplo, a rede do trabalho bloqueia o endereço), instale pelo arquivo, como no passo seguinte.
+
+## Passo 4 (alternativo). Instale o Feixe pelo arquivo ZIP
+
+Faça este passo só se o Passo 4 não funcionou.
+
+1. No navegador, abra a [página de versões do Feixe](https://github.com/paschendale/feixe/releases).
+2. Procure a versão de testes mais recente, a primeira da página com **rc** no nome (por exemplo, `v0.1.0-rc.10`).
+3. Em **Assets**, clique no arquivo **feixe-<versão>.zip** (por exemplo, `feixe-0.1.0-rc.10.zip`) e salve no computador. Não abra nem descompacte o arquivo.
+4. No QGIS, clique em **Complementos** e depois em **Gerenciar e instalar complementos…**.
+5. Na coluna da esquerda, clique em **Instalar a partir do ZIP**.
+6. Em **Arquivo ZIP**, clique no botão **…** e escolha o arquivo que você baixou.
+7. Clique em **Instalar Complemento**. Se o QGIS mostrar um **Aviso de segurança**, clique em **Sim**.
+8. Espere a mensagem de que o complemento foi instalado e clique em **Fechar**.
+
+Instalado assim, o Feixe avisa e se atualiza do mesmo jeito quando sai uma versão nova.
 
 Pronto: aparece uma nova barra de botões no QGIS, a **barra do Feixe**. Se você não a vê, clique com o botão direito numa área vazia das barras do alto e marque **Feixe**.
 
@@ -97,7 +116,8 @@ Para saber mais, veja o guia [Para quem executa](executar.html).
 
 | O que aconteceu | O que fazer |
 |---|---|
-| O Feixe não aparece na lista do Passo 4 | Volte ao Passo 3: confira se a caixa **Mostrar também complementos experimentais** está marcada e se o endereço foi colado sem erro. Depois clique em **Recarregar todos os repositórios**. |
+| O Feixe não aparece na lista do Passo 4 | Volte ao Passo 3: confira se a caixa **Mostrar também complementos experimentais** está marcada e se o endereço foi colado sem erro. Depois clique em **Recarregar todos os repositórios**. Se ainda assim não aparecer, instale pelo arquivo ZIP (Passo 4 alternativo). |
+| O Feixe aparece sem versão, ou o botão **Instalar Complemento** está apagado | É a versão de testes, que é experimental: clique em **Instalar Complemento Experimental**. Se não houver esse botão, confira a caixa **Mostrar também complementos experimentais** (Passo 3). |
 | Não aparece a barra do Feixe | Clique com o botão direito numa área vazia das barras do alto do QGIS e marque **Feixe**. |
 | "Não conectou" no Passo 5 | Confira usuário e senha. Fora da rede do trabalho o banco não responde: conecte-se à rede e tente de novo. |
 | O ponto do botão Conectar está laranja | O Feixe está sem conexão com o banco. Você pode continuar trabalhando; ele envia tudo quando a conexão voltar. |

@@ -17,7 +17,7 @@ Você precisa do QGIS 3.22 ou mais novo (Windows ou macOS) e do seu usuário e s
 
 4. Clique em **OK** e depois em **Recarregar todos os repositórios**.
 
-Equipes que testam versões novas antes da liberação usam o canal de testes, `https://paschendale.github.io/feixe/plugins-hml.xml`, e marcam **Mostrar também os complementos experimentais**. O passo a passo da versão de testes, para quem executa, está em [Instalar a versão de testes](homologacao.html).
+Equipes que testam versões novas antes da liberação usam o canal de testes, `https://paschendale.github.io/feixe/plugins-hml.xml`, e marcam **Mostrar também os complementos experimentais**. A versão de testes é experimental: nas versões mais novas do QGIS ela aparece em **Versão disponível (experimental)**, com a estável em branco, e se instala pelo botão **Instalar Complemento Experimental**. O passo a passo da versão de testes, para quem executa, está em [Instalar a versão de testes](homologacao.html).
 
 ## 2. Instalar
 
