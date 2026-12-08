@@ -97,6 +97,24 @@ def mensagem_fim_da_atividade(rotulo: str, outras: List[Dict], amostras: bool = 
     return f"{texto} Você ainda tem trabalho em: {lista}. Troque na barra do Feixe."
 
 
+def execucao_habilitada(ativa: Optional[Dict], subgrupos: List[Dict], cargas_no_workspace: int = 0) -> Dict[str, bool]:
+    """O que a barra deixa ligado na Execução quando o trabalho acaba (D-207), pelo que falta no workspace (online ou
+    offline). `cargas`: Próxima carga, Pular e Concluir, só com carga pendente na atividade ativa (sem subgrupo de
+    atividade, a Próxima anda entre todas: qualquer carga pendente). `atividade`: o botão da atividade ativa e o
+    Trocar de atividade, só com alguma coisa pendente (cargas ou ocorrências) em algum subgrupo da Execução. Reabre
+    sozinho: a barra relê isto a cada conclusão, desfazer, troca de atividade e sincronização que muda algo."""
+    if ativa is None:
+        return {"cargas": cargas_no_workspace > 0, "atividade": True}
+    cargas = ((ativa.get("pendentes") or {}).get("cargas") or 0) > 0
+    atividade = any(((s.get("pendentes") or {}).get("total") or 0) > 0 for s in subgrupos)
+    return {"cargas": cargas, "atividade": atividade}
+
+
+SEM_TRABALHO = (
+    "Você terminou todas as suas atividades. Quando o supervisor passar mais trabalho, a barra volta a ligar sozinha."
+)
+
+
 STATUS = {1: "conforme", 0: "não conforme"}
 
 FIM_DAS_AMOSTRAS = (

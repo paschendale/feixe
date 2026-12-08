@@ -804,6 +804,7 @@ class FeixePlugin:
         if not self.barra:
             return
         if camadas.modo_atual() == "cq":
+            self.barra.habilitar_execucao()  # no modo Avaliar o botão é o do elemento; as de carga estão escondidas
             e = camadas.ativa_cq()
             if e is None:
                 self.barra.mostrar_atividade(None)
@@ -815,16 +816,29 @@ class FeixePlugin:
             texto = regras.texto_atividade(e["rotulo"], progresso, pendentes)
             self.barra.mostrar_atividade(e["rotulo"], texto, cq=True)
             return
-        a = camadas.ativa()
+        falta = self._ler(lgrupos.pendentes_por_atividade, {}) or {}
+        subs = [
+            dict(s, pendentes=lgrupos.somar_pendentes(falta, s["atividades"])) for s in camadas.subgrupos_execucao()
+        ]
+        a = next((s for s in subs if s["chave"] == camadas.chave_ativa()), None)
+        self._habilitar_execucao(a, subs, falta)
         if a is None:
             self.barra.mostrar_atividade(None)
             return
         progresso = self._progresso_ativa.get(a["chave"])
-        pendentes = None
-        if progresso is None:
-            falta = self._ler(lgrupos.pendentes_por_atividade, {}) or {}
-            pendentes = lgrupos.somar_pendentes(falta, a["atividades"])
+        pendentes = None if progresso is not None else a["pendentes"]
         self.barra.mostrar_atividade(a["rotulo"], regras.texto_atividade(a["rotulo"], progresso, pendentes))
+
+    def _habilitar_execucao(self, a, subs, falta):
+        """Terminou o trabalho (D-207): a barra esmaece Próxima, Pular e Concluir sem carga pendente na atividade
+        ativa, e o botão da atividade sem nada pendente em nenhuma. Pelo workspace: vale offline, e religa na mesma
+        releitura em que a carga chega (concluir, desfazer, sincronização, troca de atividade)."""
+        no_ws = sum((f or {}).get("cargas", 0) for f in falta.values())
+        h = regras.execucao_habilitada(a, subs, no_ws)
+        fim = ""
+        if a is not None and not h["cargas"]:
+            fim = regras.mensagem_fim_da_atividade(a["rotulo"], [s for s in subs if s is not a])
+        self.barra.habilitar_execucao(h["cargas"], h["atividade"], fim)
 
     def _listar_atividades(self):
         if camadas.modo_atual() == "cq":

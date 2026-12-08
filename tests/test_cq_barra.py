@@ -156,3 +156,26 @@ def test_mensagem_das_camadas_montadas():
         regras.texto_camadas(["execucao", "cq", "supervisao"])
         == "Camadas do Feixe carregadas: Execução, Controle de qualidade e Supervisão."
     )
+
+
+def test_execucao_desabilitada_quando_acaba():
+    """D-207: Próxima, Pular e Concluir só com carga pendente na atividade ativa; o botão da atividade só com algo
+    pendente em alguma atividade da Execução."""
+
+    def sub(chave, cargas=0, ocorrencias=0):
+        return {"chave": chave, "pendentes": {"cargas": cargas, "ocorrencias": ocorrencias,
+                                              "total": cargas + ocorrencias}}  # fmt: skip
+
+    hid, ade, cor = sub("a-1", 3), sub("a-2"), sub("a-3", ocorrencias=2)
+    assert regras.execucao_habilitada(hid, [hid, ade]) == {"cargas": True, "atividade": True}
+    # acabou a ativa, há trabalho em outra: a Próxima desliga, o botão fica para trocar
+    assert regras.execucao_habilitada(ade, [hid, ade]) == {"cargas": False, "atividade": True}
+    # na correção só com ocorrências: Próxima carga não tem o que achar, Próxima ocorrência segue
+    assert regras.execucao_habilitada(cor, [ade, cor]) == {"cargas": False, "atividade": True}
+    # terminou tudo
+    assert regras.execucao_habilitada(ade, [ade, sub("a-4")]) == {"cargas": False, "atividade": False}
+    # chegou carga (sincronização, redistribuição, desfazer): religa
+    assert regras.execucao_habilitada(sub("a-2", 1), [sub("a-2", 1)]) == {"cargas": True, "atividade": True}
+    # sem subgrupo de atividade, a Próxima anda entre todas as cargas do workspace
+    assert regras.execucao_habilitada(None, [], 0) == {"cargas": False, "atividade": True}
+    assert regras.execucao_habilitada(None, [], 5) == {"cargas": True, "atividade": True}
