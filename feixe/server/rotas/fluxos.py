@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ...core.dados import cq_fluxo as dcf
 from ...core.dados import fluxos as df
 from ..api import ErroApi, campo, inteiro
 from .cargas import preparar
@@ -24,6 +25,13 @@ def registrar(r, ctx) -> None:
         uf = None if req.query.get("outras") else uf_de(ctx.eu(), True)
         with ctx.tx() as ex:
             return 200, {"itens": df.listar(ex, uf), "modelo": df.MODELO_CCAR}
+
+    @r.rota("GET", "/api/fluxos/{id}/cq", exige=("supervisor", "gerente"))
+    def _cq(req):
+        # O CQ do fluxo inteiro (Supervisão › CQ): todas as passagens de CQ de cada lote, mesmo depois da decisão.
+        uf = uf_de(ctx.eu(), True)
+        with ctx.tx() as ex:
+            return 200, dcf.fluxo(ex, uf, inteiro(req.params["id"]))
 
     @r.rota("POST", "/api/fluxos", exige=("supervisor",))
     def _criar(req):
