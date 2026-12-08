@@ -432,9 +432,10 @@ class BarraFeixe(QToolBar):
         self._atualizar_dica(self.acao_verificar)
 
 
-def pedir_observacao(parent=None) -> Optional[str]:
-    """Não conforme: observação curta opcional. None = cancelou (nada é avaliado); texto vazio = sem observação."""
-    texto, ok = QInputDialog.getText(parent, "Não conforme", "Observação (opcional):", QLineEdit.Normal, "")
+def pedir_observacao(parent=None, atual: str = "") -> Optional[str]:
+    """Não conforme: observação curta opcional, começando pela atual da amostra (trocar a avaliação vale com a
+    passagem aberta). None = cancelou (nada é avaliado); texto vazio = sem observação."""
+    texto, ok = QInputDialog.getText(parent, "Não conforme", "Observação (opcional):", QLineEdit.Normal, atual)
     return texto.strip() if ok else None
 
 
