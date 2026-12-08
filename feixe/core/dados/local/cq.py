@@ -533,7 +533,7 @@ def tratar(ex, uuid: str, tratado: bool = True) -> Dict:
             else {"tratado": False, "tratado_em": None, "tratado_por": None}
         )
         ex.atualizar("cq_inspecao", uuid, campos)
-    # A correção de inspeção é da produção (D-207): anda a trilha da produção.
+    # A correção de inspeção é da produção (D-210): anda a trilha da produção.
     fila = filas.puxar(ex, ex.usuario, "producao") if _derivar_folha(ex, linha["id_lote"]) else None
     return {
         "ocorrencia": ocorrencia(ex, uuid),

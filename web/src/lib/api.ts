@@ -759,7 +759,7 @@ export type ItemFila = {
   situacao: string
   cargas: number
   a_atribuir: number
-  // Trilha da fila (D-207): 'producao' ou 'cq-<id_tema>'; cada uma tem a sua ordem e anda sozinha.
+  // Trilha da fila (D-210): 'producao' ou 'cq-<id_tema>'; cada uma tem a sua ordem e anda sozinha.
   trilha: string
   trilha_rotulo: string
 }

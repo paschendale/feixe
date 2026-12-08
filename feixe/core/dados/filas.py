@@ -1,7 +1,7 @@
 """Fila de folhas por pessoa (B8, D-65, D-106). Recebe um `Executor` (ver o pacote).
 
 O supervisor enfileira para cada pessoa folhas (passagens abertas com cargas) na ordem em que ela deve pegá-las. A fila
-de uma pessoa tem trilhas (D-207): uma por tema de CQ ("CQ · Hidrografia", o mesmo corte do painel e do QGIS) e uma
+de uma pessoa tem trilhas (D-210): uma por tema de CQ ("CQ · Hidrografia", o mesmo corte do painel e do QGIS) e uma
 da produção (aquisição, revisão, correções). Cada trilha tem a sua ordem e anda sozinha: quando a pessoa conclui a
 última carga pendente que tem na trilha (em etapa aberta), `puxar` atribui a ela as cargas a atribuir do primeiro item
 daquela trilha que ainda tem o que atribuir, na mesma transação da conclusão. Só então: a fila existe para ninguém
@@ -23,7 +23,7 @@ from . import sub_equipes as dse
 
 _ABERTAS = "('pendente', 'em_andamento')"
 
-# Trilha da passagem (D-207), sobre os aliases `fe` (fluxo_etapa), `l` (lote) e `t` (tema): CQ por tema, produção junta.
+# Trilha da passagem (D-210), sobre os aliases `fe` (fluxo_etapa), `l` (lote) e `t` (tema): CQ por tema, produção junta.
 TRILHA = "(CASE WHEN fe.fase = 'cq' THEN 'cq-' || l.id_tema::text ELSE 'producao' END)"
 _TRILHA_ROTULO = "(CASE WHEN fe.fase = 'cq' THEN 'CQ · ' || t.nome ELSE 'Produção' END)"
 # Produção primeiro, depois o CQ por tema.
@@ -132,7 +132,7 @@ def trilha_de(ex: Executor, id_lote_etapa: int) -> Optional[str]:
 
 
 def reordenar(ex: Executor, uf: str, responsavel: str, ids: List[int]) -> None:
-    """Nova ordem de uma trilha da fila da pessoa (D-207): `ids` são todos os itens à espera dela nessa trilha, na
+    """Nova ordem de uma trilha da fila da pessoa (D-210): `ids` são todos os itens à espera dela nessa trilha, na
     ordem nova. As posições que a trilha já ocupa são redistribuídas entre eles; as outras trilhas não mudam."""
     linhas = ex.todos(
         f"SELECT f.id, f.ordem, {TRILHA} AS trilha FROM mapcartacomp.fila_folha f "

@@ -16,7 +16,7 @@ type Candidata = { id_lote_etapa: number; id_lote: number; tipo: string; rotulo:
 
 // Supervisão › Filas (B8, D-106): a fila de folhas de cada pessoa. Quando a pessoa conclui a última carga pendente que
 // tem, o Feixe atribui a ela as cargas a atribuir da primeira folha da fila. Ninguém fica com várias folhas abertas e
-// ninguém fica parado. A fila tem uma trilha por atividade de CQ (por tema) e uma da produção (D-207): cada trilha tem a
+// ninguém fica parado. A fila tem uma trilha por atividade de CQ (por tema) e uma da produção (D-210): cada trilha tem a
 // sua ordem, reordena só entre si e anda sozinha.
 export default function Filas() {
   const avisar = useAvisar()

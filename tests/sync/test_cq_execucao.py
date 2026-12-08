@@ -156,7 +156,7 @@ def test_avaliar_recusas(ws, cq):
 
 
 def test_avaliar_anda_a_trilha_livre_da_fila(ws, cq):
-    """D-207: a fila da produção não espera o CQ. Sem carga pendente na produção, avaliar uma amostra (que conclui a
+    """D-210: a fila da produção não espera o CQ. Sem carga pendente na produção, avaliar uma amostra (que conclui a
     carga dela) já passa a próxima folha da produção, mesmo com amostras do CQ ainda por avaliar; a trilha do CQ, sem
     nada na fila, não entrega nada."""
     with ws.transacao() as ex:

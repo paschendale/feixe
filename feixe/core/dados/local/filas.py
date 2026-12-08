@@ -6,7 +6,7 @@ aberta), a próxima folha da fila é puxada aqui mesmo, na hora, online ou offli
 as cargas que passam para a pessoa, o item da fila marcado como atribuído e, se a passagem ainda não tinha começado,
 a passagem iniciada com a linha no histórico (como o `_iniciar` do `atribuir`, D-109).
 
-Regras da CCAR que valem aqui (D-106, D-207): cada trilha da fila (um tema de CQ, ou a produção) anda sozinha, só
+Regras da CCAR que valem aqui (D-106, D-210): cada trilha da fila (um tema de CQ, ou a produção) anda sozinha, só
 quando não sobrou carga pendente minha em etapa aberta naquela trilha; item sem nada a atribuir é pulado e fica na
 fila; só as cargas a atribuir mudam de mão. Aqui anda um item por chamada (o push manda uma unidade de fila por ação):
 quem chama passa a trilha da carga que acabou de concluir. O perfil da pessoa no SGBC não é conferido no workspace
@@ -21,7 +21,7 @@ from typing import Dict, Optional
 
 from . import SQL_ABERTAS, rotulo
 
-# Trilha da passagem (D-207), como `filas.TRILHA` da CCAR: CQ por tema, a produção junta. Aliases `fe` e `l`.
+# Trilha da passagem (D-210), como `filas.TRILHA` da CCAR: CQ por tema, a produção junta. Aliases `fe` e `l`.
 TRILHA = "(CASE WHEN fe.fase = 'cq' THEN 'cq-' || l.id_tema ELSE 'producao' END)"
 
 

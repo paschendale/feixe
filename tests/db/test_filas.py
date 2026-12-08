@@ -216,7 +216,7 @@ def test_passar_pendentes_segue_a_fila(amb):
 
 
 def test_fila_por_trilha_cada_cq_com_a_sua_ordem(amb):
-    """D-207: uma trilha por tema de CQ e uma da produção. Cada uma tem a sua ordem, reordena só entre si e anda
+    """D-210: uma trilha por tema de CQ e uma da produção. Cada uma tem a sua ordem, reordena só entre si e anda
     sozinha: o pendente numa trilha não segura as outras."""
     cen, ex, eu = amb
     prod = cen.passagem("aquisicao", "em_andamento")

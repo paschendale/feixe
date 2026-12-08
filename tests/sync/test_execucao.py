@@ -255,7 +255,7 @@ def test_concluir_a_ultima_puxa_a_proxima_folha_da_fila(ws):
 
 
 def test_fila_anda_por_trilha_producao_e_cq_de_cada_tema(ws):
-    """D-207: a fila da produção não espera o CQ pendente, e a do CQ de um tema anda sozinha, na ordem dela."""
+    """D-210: a fila da produção não espera o CQ pendente, e a do CQ de um tema anda sozinha, na ordem dela."""
     from tests.sync.conftest import _aud, _u
 
     with ws.transacao() as ex:
