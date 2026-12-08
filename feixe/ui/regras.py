@@ -15,14 +15,15 @@ ACOES_EXECUCAO = ("proxima", "pular", "concluir")  # as cargas de produção (B2
 def acoes_visiveis(estado: Optional[Dict], modo: Optional[str] = None) -> Dict[str, bool]:
     """As do avaliador só para quem tem amostras em passagens abertas (avaliadas ou não: trocar a avaliação e
     registrar ocorrência valem enquanto a passagem está aberta) e está no modo Avaliar, com o grupo Controle de
-    qualidade ligado (D-148); as da execução (cargas, Ciente e correção) só no modo Executar, com o grupo Execução
-    ligado (D-150); o Ciente só com ocorrência à espera da ciência. Sem o grupo Feixe (modo None), nenhuma."""
+    qualidade ligado (D-148); as da execução (cargas e correção) só no modo Executar, com o grupo Execução ligado
+    (D-150). Sem o grupo Feixe (modo None), nenhuma dessas. O Ciente não depende de modo nem de atividade (D-208):
+    aparece sempre que há ocorrência à espera da minha ciência, e sem o grupo Feedback do CQ no projeto, o traz."""
     estado = estado or {}
     avaliador = (estado.get("amostras") or 0) > 0 and modo == "cq"
     execucao = modo == "execucao"
     vis = dict.fromkeys(ACOES_AVALIADOR, avaliador)
     vis.update(dict.fromkeys(ACOES_EXECUCAO, execucao))
-    vis[ACAO_CIENTE] = (estado.get("ciencia") or 0) > 0 and execucao
+    vis[ACAO_CIENTE] = (estado.get("ciencia") or 0) > 0
     # Correção de inspeção: para quem está com uma folha na correção aberta (mesmo com tudo tratado: desmarcar vale
     # enquanto a etapa está aberta).
     for chave in ACOES_CORRECAO:

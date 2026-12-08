@@ -224,7 +224,7 @@ class FeixePlugin:
             self.rotulo_status = None
         dispatch.encerrar()
 
-    def _montar_no_qgis(self, eu, responsaveis, supervisao, execucao, gpkg, modos=None):
+    def _montar_no_qgis(self, eu, responsaveis, supervisao, execucao, gpkg, modos=None, base=None):
         """A montagem pedida pela barra ou pelo painel: o grupo Feixe (todo, ou só os `modos`, D-197) e, junto, as
         ações do CQ e a atividade ativa na barra. Na primeira montagem, a atividade ativa é a da carga atual (D-195)."""
         preferidas = []
@@ -233,7 +233,16 @@ class FeixePlugin:
         if carga is not None:
             preferidas = [g["chave"] for g in execucao if carga.get("id_atividade") in g["atividades"]]
         r = camadas.montar(
-            self.amb, config.authcfg_id(self.amb), eu, responsaveis, supervisao, execucao, gpkg, preferidas, modos
+            self.amb,
+            config.authcfg_id(self.amb),
+            eu,
+            responsaveis,
+            supervisao,
+            execucao,
+            gpkg,
+            preferidas,
+            modos,
+            base,
         )
         if not modos or "execucao" in modos:
             self._progresso_ativa = {}
@@ -953,17 +962,40 @@ class FeixePlugin:
         n = est.get("ciencia") or 0
         if not n:
             return
-        nova = camadas.garantir_ciencia()
-        if not nova and not (antes or {}).get("ciencia"):
-            camadas.ligar(camadas.camada_ciencia())
-        if antes is not None and n > (antes.get("ciencia") or 0):
+        chegou = antes is not None and n > (antes.get("ciencia") or 0)
+        # Chegou ocorrência, ou o grupo Feixe está no projeto sem o Feedback do CQ (montado antes de haver ocorrência).
+        sem_grupo = camadas.camada_ciencia() is None and QgsProject.instance().layerTreeRoot().findGroup(camadas.GRUPO)
+        if chegou or sem_grupo:
+            self._garantir_feedback()
+        if chegou:
             self.iface.messageBar().pushMessage(
                 "Feixe",
-                f"{'Chegou 1 ocorrência' if n == 1 else f'Há {n} ocorrências'} do CQ numa carga sua, na camada "
-                "Ocorrências para ciência. Leia e marque Ciente (barra do Feixe).",
+                f"{'Chegou 1 ocorrência' if n == 1 else f'Há {n} ocorrências'} do CQ numa carga sua, no grupo "
+                "Feedback do CQ. Leia no mapa e marque Ciente (barra do Feixe).",
                 Qgis.Info,
                 10,
             )
+
+    def _garantir_feedback(self):
+        """O grupo Feedback do CQ (D-208), fora dos modos: chegaram ocorrências para a minha ciência (pela
+        sincronização) ou a pessoa pediu Ciente sem o grupo. Remonta só ele; a camada base vem da CCAR se ela responde
+        (sem ela, só as ocorrências, com aviso)."""
+        if self._ws is None:
+            return None
+        base, avisos = (None, [])
+        if self.estado.get("online") and self.ctx is not None:
+            try:
+                base, avisos = rotas_camadas.base_feedback(self.ctx)
+            except Exception as e:  # noqa: BLE001 - a base é extra: as ocorrências vêm mesmo assim
+                log.erro(f"camadas base do feedback: {e}")
+        try:
+            r = camadas.montar_feedback(self._ws.caminho, self.amb, config.authcfg_id(self.amb), base)
+        except Exception as e:  # noqa: BLE001
+            log.erro(f"feedback do CQ: {e}")
+            return None
+        for aviso in avisos + [f"Feedback do CQ: {e}" for e in r.get("erros") or []]:
+            self.iface.messageBar().pushMessage("Feixe", aviso, Qgis.Warning, 8)
+        return r
 
     @staticmethod
     def _sinais_da_barra():
@@ -1181,6 +1213,8 @@ class FeixePlugin:
             return None
         uuid = uuid or camadas.ocorrencia_selecionada("ocorrencias_ciencia")
         if uuid is None:
+            if camadas.camada_ciencia() is None:
+                self._garantir_feedback()  # Ciente sem o grupo Feedback do CQ no projeto: ele vem agora
             camada = camadas.camada_ciencia()
             f = next(camada.getFeatures(), None) if camada is not None else None
             if f is None:

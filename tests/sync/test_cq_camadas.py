@@ -120,3 +120,26 @@ def test_migracao_5_para_6_cria_as_views_do_cq(tmp_path):
             assert ex.todos(f"SELECT * FROM {esquema.VW_AMOSTRA_INFO}") == []
     finally:
         w.fechar()
+
+
+def test_feedback_do_cq_independe_da_atividade_e_da_passagem(ws, cq):  # noqa: F811
+    """D-208: a ocorrência que aponta uma carga minha espera a ciência mesmo com a passagem dela encerrada e a carga
+    noutra atividade que não a ativa (quem já passou para outro tema continua recebendo). Depois do Ciente, sai de
+    Para ciência e vai para Com ciência (30 dias); a de 40 dias atrás não aparece mais."""
+    with ws.transacao() as ex:
+        le = ex.um("SELECT id_lote_etapa FROM carga_trabalho WHERE id = 1001")["id_lote_etapa"]
+        ex.executar("UPDATE lote_etapa SET situacao = 'concluida' WHERE id = ?", (le,))
+        ex.executar("UPDATE carga_trabalho SET id_atividade = 999 WHERE id = 1001")
+    with ws.leitura() as ex:
+        assert lg.feedback(ex) == {"pendentes": 1, "cientes": 0, "uuids": [cq["autor"]]}
+        assert lg.estado_cq(ex)["ciencia"] == 1
+    with ws.transacao() as ex:
+        lq.ciente(ex, cq["autor"])
+    with ws.leitura() as ex:
+        assert lg.feedback(ex) == {"pendentes": 0, "cientes": 1, "uuids": []}
+        assert _ids(ex, "cq_inspecao", lg.FILTRO_CIENTES, "uuid") == [cq["autor"]]
+    with ws.transacao() as ex:
+        ex.executar("UPDATE cq_inspecao SET ciente_em = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-40 days') "
+                    "WHERE uuid = ?", (cq["autor"],))  # fmt: skip
+    with ws.leitura() as ex:
+        assert lg.feedback(ex)["cientes"] == 0

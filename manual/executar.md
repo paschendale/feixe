@@ -35,7 +35,15 @@ O supervisor pode ter deixado uma fila de lotes para você. Quando a última car
 
 ## Ocorrências para ciência
 
-Quando o controle de qualidade encontra um problema numa carga sua, a ocorrência aparece em **Ocorrências para ciência**, no QGIS, e em **Execução › Para ciência**, no painel. Veja o ponto e a anotação e dê **Ciente** (Alt+Shift+I), uma a uma ou o lote todo. Ciência é retorno para o seu aprendizado: a correção é feita depois, na etapa de correção.
+Quando o controle de qualidade encontra um problema numa carga sua, o Feixe avisa e a ocorrência aparece no grupo **Feedback do CQ**, no topo do grupo Feixe no QGIS, e em **Execução › Para ciência**, no painel. O grupo não depende do modo nem da atividade em que você está: quem já passou para outro tema, está avaliando ou supervisionando recebe do mesmo jeito.
+
+O grupo tem:
+
+- **Ocorrências para ciência**: as que esperam a sua ciência, com o pino laranja e a anotação do avaliador;
+- **Com ciência (30 dias)**: as que você já leu, desligada, para consultar;
+- **Camadas base**: as camadas em que o avaliador registrou a ocorrência (por exemplo, a posição geográfica de localidade), só com o que há em volta dos lotes, só para leitura. Elas vêm da CCAR: sem conexão, o grupo vem só com as ocorrências.
+
+Veja o ponto, a anotação e a camada base e dê **Ciente** (Alt+Shift+I), uma a uma ou o lote todo. Sem nada selecionado, o primeiro Ciente leva você à próxima ocorrência; o segundo registra. Ciência é retorno para o seu aprendizado: a correção é feita depois, na etapa de correção. O grupo sai do projeto quando não há mais nada para mostrar.
 
 ## Correção de inspeção
 
