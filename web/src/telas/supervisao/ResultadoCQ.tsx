@@ -127,6 +127,34 @@ export function ElementoCQ({ p, compacto = false }: { p: ResultadoPlano; compact
   )
 }
 
+// Um elemento na linha da folha (D-193): não conformes contra o Ac do plano, vermelho quando passou do aceito, âmbar
+// no limite; o nome e a conta inteira no title.
+export function ChipElemento({ p }: { p: ResultadoPlano }) {
+  const faixa = faixaPlano(p)
+  const nome = p.elemento ?? p.atividade
+  return (
+    <span title={`${p.frase}\n${contaPlano(p)}`} className={cn('flex min-w-0 flex-col rounded-md px-2 py-1 text-nota', faixa ? `${FAIXA[faixa].fundo} ${FAIXA[faixa].texto}` : 'bg-preenchimento-2')}>
+      <span className={cn('truncate text-legenda', !faixa && 'text-muted-foreground')}>{nome}</span>
+      <span className="tab truncate">
+        <b>{num(p.nao_conformes)}</b> de {num(p.faltam ? p.avaliadas : p.amostras)} · até {p.ac ?? '—'}
+      </span>
+    </span>
+  )
+}
+
+// O veredito da folha em palavras: onde passou do aceito (e quanto), onde está no limite, ou que está dentro.
+export function veredito(planos: ResultadoPlano[]) {
+  const nome = (p: ResultadoPlano) => p.elemento ?? p.atividade
+  const acima = planos.filter((p) => faixaPlano(p) === 'acima').sort((a, b) => excesso(b) - excesso(a))
+  if (acima.length) return `Passou do aceito em ${lista(acima.map((p) => `${nome(p)} (${num(p.nao_conformes)})`))}`
+  const limite = planos.filter((p) => faixaPlano(p) === 'no_limite')
+  if (limite.length) return `No limite em ${lista(limite.map(nome))}`
+  if (planos.some((p) => p.ac == null && p.nao_conformes > 0)) return 'Sem Ac no plano: confira os não conformes'
+  return planos.some((p) => p.nao_conformes > 0) ? 'Dentro do aceito' : 'Sem não conformes'
+}
+
+export const excesso = (p: ResultadoPlano) => (p.ac == null ? 0 : p.nao_conformes - p.ac)
+
 const folhas = (xs: ItemDecisaoCQ[]) => (xs.length <= 8 ? lista(xs.map((i) => i.folha_revisao)) : `${lista(xs.slice(0, 6).map((i) => i.folha_revisao))} e mais ${num(xs.length - 6)}`)
 
 // Aprovar ou Nova revisão no CQ (D4), em uma ou várias folhas, com prévia, observação opcional e o aviso explícito
