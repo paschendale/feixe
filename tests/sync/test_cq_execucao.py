@@ -155,13 +155,15 @@ def test_avaliar_recusas(ws, cq):
     assert _outbox(ws) == []
 
 
-def test_avaliar_a_ultima_pendente_anda_a_fila(ws, cq):
-    """Sem nenhuma outra carga pendente, avaliar a última amostra conclui a carga e a fila passa a próxima folha."""
+def test_avaliar_anda_a_trilha_livre_da_fila(ws, cq):
+    """D-207: a fila da produção não espera o CQ. Sem carga pendente na produção, avaliar uma amostra (que conclui a
+    carga dela) já passa a próxima folha da produção, mesmo com amostras do CQ ainda por avaliar; a trilha do CQ, sem
+    nada na fila, não entrega nada."""
     with ws.transacao() as ex:
         ex.executar("UPDATE carga_trabalho SET concluido = 1 WHERE responsavel = ? AND id_cq_plano IS NULL", (USUARIO,))
-        lq.avaliar(ex, 9001, 1)
-        r = lq.avaliar(ex, 9002, 1)
-    assert r["fila"]["id_lote_etapa"] == 21 and r["fila"]["atribuidas"] == 2
+        r = lq.avaliar(ex, 9001, 1)
+        assert r["fila"]["id_lote_etapa"] == 21 and r["fila"]["atribuidas"] == 2
+        assert lq.avaliar(ex, 9002, 1)["fila"] is None
 
 
 def test_pull_nao_desfaz_a_carga_concluida_pela_amostra_antes_do_push(ws, cq):

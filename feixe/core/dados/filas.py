@@ -1,9 +1,12 @@
 """Fila de folhas por pessoa (B8, D-65, D-106). Recebe um `Executor` (ver o pacote).
 
-O supervisor enfileira para cada pessoa folhas (passagens abertas com cargas) na ordem em que ela deve pegá-las. Quando
-a pessoa conclui a última carga pendente que tem (em qualquer etapa aberta), `puxar` atribui a ela as cargas a
-atribuir do primeiro item da fila que ainda tem o que atribuir, na mesma transação da conclusão. Só então: a fila
-existe para ninguém ficar com várias folhas abertas (D-65), então quem ainda tem pendente não recebe outra.
+O supervisor enfileira para cada pessoa folhas (passagens abertas com cargas) na ordem em que ela deve pegá-las. A fila
+de uma pessoa tem trilhas (D-207): uma por tema de CQ ("CQ · Hidrografia", o mesmo corte do painel e do QGIS) e uma
+da produção (aquisição, revisão, correções). Cada trilha tem a sua ordem e anda sozinha: quando a pessoa conclui a
+última carga pendente que tem na trilha (em etapa aberta), `puxar` atribui a ela as cargas a atribuir do primeiro item
+daquela trilha que ainda tem o que atribuir, na mesma transação da conclusão. Só então: a fila existe para ninguém
+ficar com várias folhas abertas da mesma trilha (D-65), então quem ainda tem pendente nela não recebe outra; o que a
+pessoa tem pendente noutra trilha não segura esta.
 
 Item sem nada a atribuir (outra pessoa já pegou as cargas, a etapa foi encerrada) é pulado e continua na fila, para o
 supervisor ver e tirar. Desfazer a conclusão não desatribui.
@@ -20,11 +23,17 @@ from . import sub_equipes as dse
 
 _ABERTAS = "('pendente', 'em_andamento')"
 
+# Trilha da passagem (D-207), sobre os aliases `fe` (fluxo_etapa), `l` (lote) e `t` (tema): CQ por tema, produção junta.
+TRILHA = "(CASE WHEN fe.fase = 'cq' THEN 'cq-' || l.id_tema::text ELSE 'producao' END)"
+_TRILHA_ROTULO = "(CASE WHEN fe.fase = 'cq' THEN 'CQ · ' || t.nome ELSE 'Produção' END)"
+# Produção primeiro, depois o CQ por tema.
+_ORDEM_TRILHA = "(fe.fase = 'cq'), t.nome"
+
 # Itens ainda na fila, com o que cada folha tem a atribuir agora.
 _ITENS = (
     "SELECT f.id, f.responsavel, coalesce(u.nom_usuario::text, f.responsavel) AS nome, f.ordem, f.id_lote_etapa, "
     "le.id_lote, mapcartacomp.f_rotulo(l.tipo, l.nome, le.revisao) AS folha_revisao, t.nome AS tema, "
-    "fe.nome AS etapa, le.situacao, "
+    f"fe.nome AS etapa, le.situacao, {TRILHA} AS trilha, {_TRILHA_ROTULO} AS trilha_rotulo, "
     "(SELECT count(*) FROM mapcartacomp.carga_trabalho c WHERE c.id_lote_etapa = f.id_lote_etapa) AS cargas, "
     "(SELECT count(*) FROM mapcartacomp.carga_trabalho c WHERE c.id_lote_etapa = f.id_lote_etapa "
     " AND c.responsavel IS NULL AND NOT c.concluido) AS a_atribuir "
@@ -38,8 +47,11 @@ _ITENS = (
 
 
 def listar(ex: Executor, uf: str) -> Dict:
-    """Filas da UF (itens à espera, por pessoa e ordem) e o que a fila atribuiu nos últimos 7 dias."""
-    itens = ex.todos(_ITENS + "WHERE f.uf = %s AND f.atribuida_em IS NULL ORDER BY nome, f.ordem", (uf,))
+    """Filas da UF (itens à espera, por pessoa, trilha e ordem) e o que a fila atribuiu nos últimos 7 dias."""
+    itens = ex.todos(
+        _ITENS + f"WHERE f.uf = %s AND f.atribuida_em IS NULL ORDER BY nome, f.responsavel, {_ORDEM_TRILHA}, f.ordem",
+        (uf,),
+    )
     recentes = ex.todos(
         "SELECT f.id, f.responsavel, coalesce(u.nom_usuario::text, f.responsavel) AS nome, f.atribuida_em, "
         "f.atribuidas, mapcartacomp.f_rotulo(l.tipo, l.nome, le.revisao) AS folha_revisao, le.id_lote "
@@ -104,28 +116,46 @@ def adicionar(ex: Executor, uf: str, responsavel: str, id_lote_etapa: int, puxar
         "RETURNING id, ordem",
         (novo_uuid(), id_lote_etapa, responsavel, ordem),
     )
-    # Quem está sem carga pendente não vai concluir nada para a fila andar: recebe já a primeira folha da fila.
-    item["atribuida"] = puxar(ex, responsavel) if puxar_agora else None
+    # Quem está sem carga pendente na trilha não vai concluir nada nela para a fila andar: recebe já a primeira folha.
+    item["atribuida"] = puxar(ex, responsavel, trilha_de(ex, id_lote_etapa)) if puxar_agora else None
     item["fora_da_sub_equipe"] = sub["nome"] if sub and not sub["dela"] else None
     return item
 
 
+def trilha_de(ex: Executor, id_lote_etapa: int) -> Optional[str]:
+    r = ex.um(
+        f"SELECT {TRILHA} AS trilha FROM mapcartacomp.lote_etapa le JOIN mapcartacomp.lote l ON l.id = le.id_lote "
+        "JOIN mapcartacomp.fluxo_etapa fe ON fe.id = le.id_fluxo_etapa WHERE le.id = %s",
+        (id_lote_etapa,),
+    )
+    return r["trilha"] if r else None
+
+
 def reordenar(ex: Executor, uf: str, responsavel: str, ids: List[int]) -> None:
-    """Nova ordem da fila da pessoa: `ids` são todos os itens à espera dela, na ordem nova."""
-    atuais = {
-        r["id"]
-        for r in ex.todos(
-            "SELECT id FROM mapcartacomp.fila_folha WHERE uf = %s AND responsavel = %s AND atribuida_em IS NULL "
-            "FOR UPDATE",
-            (uf, responsavel),
-        )
-    }
-    if set(ids) != atuais or len(ids) != len(atuais):
+    """Nova ordem de uma trilha da fila da pessoa (D-207): `ids` são todos os itens à espera dela nessa trilha, na
+    ordem nova. As posições que a trilha já ocupa são redistribuídas entre eles; as outras trilhas não mudam."""
+    linhas = ex.todos(
+        f"SELECT f.id, f.ordem, {TRILHA} AS trilha FROM mapcartacomp.fila_folha f "
+        "JOIN mapcartacomp.lote_etapa le ON le.id = f.id_lote_etapa JOIN mapcartacomp.lote l ON l.id = le.id_lote "
+        "JOIN mapcartacomp.fluxo_etapa fe ON fe.id = le.id_fluxo_etapa "
+        "WHERE f.uf = %s AND f.responsavel = %s AND f.atribuida_em IS NULL ORDER BY f.ordem, f.id FOR UPDATE OF f",
+        (uf, responsavel),
+    )
+    trilhas = {r["trilha"] for r in linhas if r["id"] in set(ids)}
+    if len(trilhas) > 1:
+        raise ErroDados("reordene uma atividade de cada vez: estes lotes estão em filas de atividades diferentes")
+    atuais = [r for r in linhas if r["trilha"] in trilhas]
+    if not ids or set(ids) != {r["id"] for r in atuais} or len(ids) != len(atuais):
         raise ErroDados("a fila mudou enquanto você reordenava: recarregue e tente de novo")
+    posicoes = sorted(r["ordem"] for r in atuais)
+    if len(set(posicoes)) != len(posicoes):
+        # Posições repetidas (não deveria haver): a trilha vai para o fim da fila, em posições novas.
+        topo = max(r["ordem"] for r in linhas)
+        posicoes = list(range(topo + 1, topo + 1 + len(ids)))
     ex.executar(
-        "UPDATE mapcartacomp.fila_folha f SET ordem = t.o FROM unnest(%s::int[]) WITH ORDINALITY AS t(id, o) "
+        "UPDATE mapcartacomp.fila_folha f SET ordem = t.o FROM unnest(%s::int[], %s::int[]) AS t(id, o) "
         "WHERE f.id = t.id AND f.ordem IS DISTINCT FROM t.o",
-        (list(ids),),
+        (list(ids), posicoes),
     )
 
 
@@ -137,23 +167,36 @@ def remover(ex: Executor, uf: str, id_item: int) -> None:
         raise ErroDados("item não está mais na fila", 404)
 
 
-def puxar(ex: Executor, responsavel: str) -> Optional[Dict]:
-    """Chamada depois que `responsavel` conclui uma carga: se não sobrou carga pendente dele em etapa aberta, atribui
-    a ele as cargas a atribuir do primeiro item da fila com algo a atribuir. Devolve o que foi atribuído, ou None."""
-    falta = ex.um(
-        "SELECT count(*) AS n FROM mapcartacomp.carga_trabalho c "
-        "JOIN mapcartacomp.lote_etapa le ON le.id = c.id_lote_etapa "
-        f"WHERE c.responsavel = %s AND NOT c.concluido AND le.situacao IN {_ABERTAS}",
-        (responsavel,),
-    )["n"]
-    if falta:
-        return None
+def puxar(ex: Executor, responsavel: str, trilha: Optional[str] = None) -> Optional[Dict]:
+    """Chamada depois que `responsavel` conclui uma carga: em cada trilha da fila dele (só `trilha`, se dada) em que
+    não sobrou carga pendente dele em etapa aberta, atribui a ele as cargas a atribuir do primeiro item dessa trilha
+    com algo a atribuir. Devolve o primeiro que foi atribuído, ou None (`puxar_todas` devolve todos)."""
+    r = puxar_todas(ex, responsavel, trilha)
+    return r[0] if r else None
+
+
+def puxar_todas(ex: Executor, responsavel: str, trilha: Optional[str] = None) -> List[Dict]:
+    """O `puxar` de todas as trilhas (ou só de `trilha`): a lista do que cada trilha atribuiu."""
+    ocupadas = {
+        r["trilha"]
+        for r in ex.todos(
+            f"SELECT DISTINCT {TRILHA} AS trilha FROM mapcartacomp.carga_trabalho c "
+            "JOIN mapcartacomp.lote_etapa le ON le.id = c.id_lote_etapa "
+            "JOIN mapcartacomp.lote l ON l.id = le.id_lote "
+            "JOIN mapcartacomp.fluxo_etapa fe ON fe.id = le.id_fluxo_etapa "
+            f"WHERE c.responsavel = %s AND NOT c.concluido AND le.situacao IN {_ABERTAS}",
+            (responsavel,),
+        )
+    }
     fila = ex.todos(
         _ITENS + f"WHERE f.responsavel = %s AND f.atribuida_em IS NULL AND le.situacao IN {_ABERTAS} "
-        "ORDER BY f.ordem FOR UPDATE OF f",
+        "ORDER BY f.ordem, f.id FOR UPDATE OF f",
         (responsavel,),
     )
+    saida: List[Dict] = []
     for item in fila:
+        if item["trilha"] in ocupadas or (trilha is not None and item["trilha"] != trilha):
+            continue
         if not item["a_atribuir"]:
             continue
         uf = ex.um("SELECT uf FROM mapcartacomp.fila_folha WHERE id = %s", (item["id"],))["uf"]
@@ -167,15 +210,18 @@ def puxar(ex: Executor, responsavel: str) -> Optional[Dict]:
             "UPDATE mapcartacomp.fila_folha SET atribuida_em = now(), atribuidas = %s WHERE id = %s",
             (r["atribuidas"], item["id"]),
         )
-        return {
+        ocupadas.add(item["trilha"])
+        saida.append({
             "id": item["id"],
             "id_lote": item["id_lote"],
             "id_lote_etapa": item["id_lote_etapa"],
             "folha_revisao": item["folha_revisao"],
             "tema": item["tema"],
+            "trilha": item["trilha"],
+            "trilha_rotulo": item["trilha_rotulo"],
             "atribuidas": r["atribuidas"],
-        }
-    return None
+        })  # fmt: skip
+    return saida
 
 
 # --- Distribuir (D-109) ----------------------------------------------------------------------------------------------
@@ -353,13 +399,14 @@ def distribuir_uma(ex: Executor, uf: str, id_lote_etapa: int, responsavel: str, 
         "SELECT id, ordem FROM mapcartacomp.fila_folha WHERE id_lote_etapa = %s AND atribuida_em IS NULL",
         (id_lote_etapa,),
     )
+    trilha = trilha_de(ex, id_lote_etapa)
     if ja:
-        item = {**ja, "atribuida": puxar(ex, responsavel) if puxar_agora else None}
+        item = {**ja, "atribuida": puxar(ex, responsavel, trilha) if puxar_agora else None}
     else:
         item = adicionar(ex, uf, responsavel, id_lote_etapa, puxar_agora)
     if puxar_agora:
         for c in liberados:
-            puxar(ex, c)
+            puxar(ex, c, trilha)
     return {**item, "liberados": liberados}
 
 
@@ -413,8 +460,9 @@ def passar_pendentes(ex: Executor, uf: str, de: str, para: Optional[str]) -> Dic
         ):
             adicionar(ex, uf, para, f["id"], puxar_agora=False)
         na_fila.append({"id_lote_etapa": f["id"], "folha_revisao": f["folha_revisao"], "cargas": f["n"]})
-    recebida = puxar(ex, para) if para else None
-    if recebida:
-        agora += recebida["atribuidas"]
-        na_fila = [x for x in na_fila if x["id_lote_etapa"] != recebida["id_lote_etapa"]]
-    return {"agora": agora, "liberadas": liberadas, "na_fila": na_fila, "recebida": recebida}
+    recebidas = puxar_todas(ex, para) if para else []
+    for r in recebidas:
+        agora += r["atribuidas"]
+    vieram = {r["id_lote_etapa"] for r in recebidas}
+    na_fila = [x for x in na_fila if x["id_lote_etapa"] not in vieram]
+    return {"agora": agora, "liberadas": liberadas, "na_fila": na_fila, "recebida": recebidas[0] if recebidas else None}

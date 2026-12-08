@@ -134,7 +134,7 @@ def concluir(ex, id_carga: int) -> Dict:
     fila = None
     if not linha["concluido"]:
         ex.atualizar("carga_trabalho", linha["uuid"], {"concluido": True, "concluido_em": ex.agora})
-        fila = filas.puxar(ex, ex.usuario)
+        fila = filas.puxar(ex, ex.usuario, filas.trilha_da_carga(ex, id_carga))
     return {"carga": uma(ex, id_carga), "progresso": progresso(ex, linha["id_lote_etapa"]), "fila": fila}
 
 
