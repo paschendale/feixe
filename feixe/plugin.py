@@ -1238,6 +1238,8 @@ class FeixePlugin:
         if r is None:
             return None
         restantes = (self._cq or {}).get("ciencia") or 0
+        if not camadas.camadas_do_papel("ocorrencias_cientes"):
+            self._garantir_feedback()  # a primeira ciência: a camada Com ciência só nasce com alguma
         self.iface.messageBar().pushMessage(
             "Feixe", regras.mensagem_ciente(r["ocorrencia"], restantes), Qgis.Success, 6
         )
