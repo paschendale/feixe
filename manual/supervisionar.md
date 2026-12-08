@@ -53,6 +53,8 @@ Ao abrir uma etapa de controle de qualidade, o Feixe cria os planos com o padrã
 
 Para distribuir as amostras, escolha os avaliadores e o peso de cada um (em porcentagem ou em número de amostras). O Feixe lembra a equipe do último controle de qualidade e oferece reutilizá-la. As amostras de todos os lotes escolhidos são somadas e repartidas, cada pessoa com uma fatia de cada elemento, e quem fez a aquisição de um lote fica de fora das amostras desse lote.
 
+A aba **CQ** mostra o controle de qualidade de um fluxo inteiro, folha por folha, inclusive depois da decisão: Esperando você mostra só o que espera decisão, e a gaveta só o controle de qualidade da etapa atual. Escolha o fluxo nas fichas do topo. A barra diz onde cada folha está em relação ao controle de qualidade: esperando você, em avaliação, em nova revisão, aprovada ou antes do controle de qualidade. **Por elemento** soma, no fluxo, a passagem de controle de qualidade mais recente de cada folha: amostras avaliadas, não conformes, nível de conformidade contra a fração crítica e quantas folhas passaram do aceito. Na lista, cada folha mostra as suas passagens ("1º CQ · nova revisão", "2º CQ · 24 de 66"), os não conformes por elemento na última passagem, a decisão e a etapa em que a folha está agora. **Ver detalhe** abre o resultado de cada passagem, da mais nova para a mais antiga. Filtre pelo estado ou busque a folha; a folha avaliada que espera decisão leva a Esperando você, onde se decide.
+
 ## Conflitos
 
 Quando duas pessoas mudam a mesma coisa, uma delas offline, vale a última ação, e nada se perde sem registro. **Supervisão › Conflitos** mostra cada caso, com os dois valores, quem e quando.
