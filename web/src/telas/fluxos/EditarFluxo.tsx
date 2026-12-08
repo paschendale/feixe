@@ -40,6 +40,8 @@ export function EditarFluxo({ fluxo, catalogo, fechar }: { fluxo: FluxoCompleto 
     })
   const ativs = (fase: string) =>
     catalogo.atividades.filter((a) => a.ativo && a.cod_projeto === fluxo.cod_projeto && a.id_tema === fluxo.id_tema && a.fase === fase)
+  // Etapa de CQ sem medida não se grava (D-211): o CQ não teria o que sortear e o lote pararia nela.
+  const cqSemMedida = etapas.some((e) => e.fase === 'cq' && e.atividades.length === 0)
 
   // Régua do CQ trocada (D-193): etapas de CQ já gravadas cujo LQA ou fração crítica mudou. Ao salvar, a prévia mostra
   // as folhas em CQ abertas que mudam, e o supervisor escolhe aplicar a elas ou só aos próximos CQs.
@@ -214,7 +216,14 @@ export function EditarFluxo({ fluxo, catalogo, fechar }: { fluxo: FluxoCompleto 
                     </div>
                   )}
                   <div className="flex flex-wrap gap-x-4 gap-y-1">
-                    {ativs(e.fase).length === 0 && <span className="text-rodape text-muted-foreground">Nenhuma atividade desta fase no catálogo para o tema.</span>}
+                    {ativs(e.fase).length === 0 && e.fase !== 'cq' && <span className="text-rodape text-muted-foreground">Nenhuma atividade desta fase no catálogo para o tema.</span>}
+                    {e.fase === 'cq' && e.atividades.length === 0 && (
+                      <span className="text-rodape font-medium text-alerta">
+                        {ativs('cq').length
+                          ? 'Escolha ao menos uma medida: sem ela o CQ não tem o que sortear e o lote para nesta etapa.'
+                          : 'O catálogo não tem medida de CQ para este tema: tire esta etapa do fluxo até haver uma.'}
+                      </span>
+                    )}
                     {ativs(e.fase).map((a) => (
                       <label key={a.id} className="flex items-center gap-1.5">
                         <input
@@ -257,7 +266,7 @@ export function EditarFluxo({ fluxo, catalogo, fechar }: { fluxo: FluxoCompleto 
           <Button variant="outline" onClick={fechar}>
             Cancelar
           </Button>
-          <Button onClick={salvar} disabled={ocupado || !nome.trim()}>
+          <Button onClick={salvar} disabled={ocupado || !nome.trim() || cqSemMedida}>
             <RotuloEstavel ocupado={ocupado} rotulo="Salvar fluxo" rotuloOcupado="Salvando…" />
           </Button>
         </DialogFooter>

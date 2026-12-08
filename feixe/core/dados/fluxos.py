@@ -18,6 +18,7 @@ ABERTAS = ("pendente", "em_andamento")
 CAMPOS_ETAPA = (
     "ordem", "fase", "nome", "obrigatoria", "repetivel", "conta_revisao", "fracao_critica", "nivel_inspecao", "lqa",
 )  # fmt: skip
+_ORDEM_UNICA = "mapcartacomp.fluxo_etapa_id_fluxo_ordem_key"
 CAMPOS_CQ = ("fracao_critica", "nivel_inspecao", "lqa")  # padrão dos planos de amostragem, só na etapa de CQ (D-135)
 
 # Fluxo modelo da CCAR (D-65): o caminho do DF. Fica no código, não no banco, porque um fluxo no banco é de uma UF.
@@ -100,6 +101,11 @@ def _validar_etapas(ex: Executor, cod_projeto: int, id_tema: int, etapas: List[D
             raise ErroDados(f"etapa {i}: fração crítica só na etapa de CQ, entre 0 e 100%", 400)
         _padrao_cq(e, i)
         ids = e.get("atividades") or []
+        if e["fase"] == "cq" and not ids:
+            # Sem medida a inspecionar, o CQ não tem o que sortear e a folha pararia nele (D-211).
+            raise ErroDados(
+                f"etapa {i} ({e['nome']}): escolha ao menos uma atividade de CQ, a medida a inspecionar", 400
+            )
         if ids:
             ok = ex.um(
                 "SELECT count(*) AS n FROM mapcartacomp.atividade WHERE id = ANY(%s) AND cod_projeto = %s "
@@ -134,7 +140,8 @@ def _gravar_etapas(ex: Executor, id_fluxo: int, etapas: List[Dict]) -> None:
     A ordem é a da lista; a unicidade de (fluxo, ordem) é adiada para permitir reordenar. A sub-equipe da etapa
     (`id_sub_equipe`, D-194) só muda quando vem na etapa: a cópia de outra unidade não leva a sub-equipe."""
     uf = ex.um("SELECT uf FROM mapcartacomp.fluxo WHERE id = %s", (id_fluxo,))["uf"]
-    ex.executar("SET CONSTRAINTS ALL DEFERRED")
+    # Só a unicidade da ordem é adiada aqui: a conferência do CQ com atividade (013) fica para o fim da transação.
+    ex.executar(f"SET CONSTRAINTS {_ORDEM_UNICA} DEFERRED")
     atuais = {
         r["id"]: r
         for r in ex.todos(
@@ -186,7 +193,7 @@ def _gravar_etapas(ex: Executor, id_fluxo: int, etapas: List[Dict]) -> None:
                 "ON CONFLICT DO NOTHING",
                 (id_etapa, a),
             )
-    ex.executar("SET CONSTRAINTS ALL IMMEDIATE")
+    ex.executar(f"SET CONSTRAINTS {_ORDEM_UNICA} IMMEDIATE")
 
 
 def _nome_livre(ex: Executor, uf, cod_projeto, id_tema, nome, exceto=None) -> None:
@@ -264,6 +271,9 @@ def do_modelo(ex: Executor, uf: str, cod_projeto: int, id_tema: int, nome: str) 
         # A revisão fica sem atividade: no catálogo, as de fase revisão são revisões pontuais de cada GGC, e quem
         # escolhe é o supervisor ao ajustar o fluxo.
         do_tipo = [] if e["fase"] == "revisao" else [a["id"] for a in ativs if a["fase"] == e["fase"]]
+        if e["fase"] == "cq" and not do_tipo:
+            # Tema sem medida de CQ no catálogo: o fluxo nasce sem CQ; a GGC acrescenta a etapa quando houver (D-211).
+            continue
         etapas.append({**e, "atividades": do_tipo})
     return criar(ex, uf, cod_projeto, id_tema, nome, etapas)
 
