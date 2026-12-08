@@ -2,6 +2,8 @@
 
 Ferramentas do ambiente de desenvolvimento (stack `feixe-db` no host de dev: `feixe-ggc` PostgreSQL 9.6 + PostGIS 2.5 na porta 5433, o mais perto do PostGIS 2.4 do DF de produção e `feixe-ccar` PostgreSQL 17 + PostGIS 3.5 na porta 5434). Senha e URLs em `.dev.env` na raiz do repo (symlink para `~/.config/feixe/dev.env`, fora do Git). O plugin de dev (`make deploy-local`) usa o `feixe-ggc` (URL `FEIXE_GGC`), o banco 9.6, como a homologação; o `feixe-ccar` fica para os testes de compatibilidade com o 17.
 
+As imagens e animações da página de instalação do manual são gravadas pelos scripts de [`manual/`](manual/README.md).
+
 ## Restaurar os dumps de apoio
 
 Os dumps (`apoio/banco_df.sql` = GGC-DF, `apoio/banco_rj.sql` = CCAR) são do pg_dump 17 em formato custom. O `pg_restore` do 9.6 não lê esse formato, e os dumps referenciam schemas que não foram exportados (`dominios`, `bc100ggcdf_hist`, `bc100grj_hist`, `ccar`). Por isso a restauração é em três passos, com a DDL adaptada:
