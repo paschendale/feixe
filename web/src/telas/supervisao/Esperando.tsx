@@ -4,16 +4,16 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Bloco, Campo, Carregando, Conteudo, Espera, Nota, RotuloEstavel, Selo, TituloBloco, Vazio } from '@/components/ds'
-import type { DecisaoCQ, GrupoEsperando, ResultadoAvanco, ResultadoPlano } from '@/lib/api'
+import type { DecisaoCQ, GrupoEsperando, ResultadoAvanco } from '@/lib/api'
 import { textoAndamento, useAndamento } from '@/lib/andamento'
 import { useAvisar } from '@/lib/avisos'
-import { contarLotes, diaMes, lista, num, plural, soFolhas } from '@/lib/formato'
+import { contarLotes, diaMes, num, plural, soFolhas } from '@/lib/formato'
 import { href } from '@/lib/rotas'
 import { enviar } from '@/lib/useApi'
 import { cn } from '@/lib/utils'
 import { Distribuir } from '../folhas/Distribuir'
 import { comCargas, resumoPreparo } from '../folhas/preparo'
-import { contaPlano, DecidirCQ, ElementoCQ, FAIXA, faixaFolha, faixaPlano, RESULTADO, SeloResultado } from './ResultadoCQ'
+import { ChipElemento, DecidirCQ, ElementoCQ, excesso, FAIXA, faixaFolha, faixaPlano, RESULTADO, SeloResultado, veredito } from './ResultadoCQ'
 
 const VISIVEIS = 12
 
@@ -34,33 +34,6 @@ function resumirRecusas(erros: { id_lote: number; erro: string }[], nome: (id: n
     .join(' · ')
 }
 
-// Um elemento na linha da folha (D-193): não conformes contra o Ac do plano, vermelho quando passou do aceito, âmbar
-// no limite; o nome e a conta inteira no title.
-function ChipElemento({ p }: { p: ResultadoPlano }) {
-  const faixa = faixaPlano(p)
-  const nome = p.elemento ?? p.atividade
-  return (
-    <span title={`${p.frase}\n${contaPlano(p)}`} className={cn('flex min-w-0 flex-col rounded-md px-2 py-1 text-nota', faixa ? `${FAIXA[faixa].fundo} ${FAIXA[faixa].texto}` : 'bg-preenchimento-2')}>
-      <span className={cn('truncate text-legenda', !faixa && 'text-muted-foreground')}>{nome}</span>
-      <span className="tab truncate">
-        <b>{num(p.nao_conformes)}</b> de {num(p.faltam ? p.avaliadas : p.amostras)} · até {p.ac ?? '—'}
-      </span>
-    </span>
-  )
-}
-
-// O veredito da folha em palavras: onde passou do aceito (e quanto), onde está no limite, ou que está dentro.
-function veredito(planos: ResultadoPlano[]) {
-  const nome = (p: ResultadoPlano) => p.elemento ?? p.atividade
-  const acima = planos.filter((p) => faixaPlano(p) === 'acima').sort((a, b) => excesso(b) - excesso(a))
-  if (acima.length) return `Passou do aceito em ${lista(acima.map((p) => `${nome(p)} (${num(p.nao_conformes)})`))}`
-  const limite = planos.filter((p) => faixaPlano(p) === 'no_limite')
-  if (limite.length) return `No limite em ${lista(limite.map(nome))}`
-  if (planos.some((p) => p.ac == null && p.nao_conformes > 0)) return 'Sem Ac no plano: confira os não conformes'
-  return planos.some((p) => p.nao_conformes > 0) ? 'Dentro do aceito' : 'Sem não conformes'
-}
-
-const excesso = (p: ResultadoPlano) => (p.ac == null ? 0 : p.nao_conformes - p.ac)
 
 // Reprovadas: as que mais passaram do aceito primeiro; aprovadas: as no limite primeiro. Empate: a ordem de antes.
 function ordenar(folhas: GrupoEsperando['folhas']) {
