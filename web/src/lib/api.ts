@@ -815,3 +815,37 @@ export type MeuSyncLog = {
   motivo: string | null
   frase: string
 }
+
+// --- CQ do fluxo (Supervisão › CQ) ---
+
+// Onde a folha está em relação ao CQ, pela passagem de CQ mais recente: ainda não chegou, amostras por avaliar,
+// avaliada esperando a decisão, aprovada (seguiu no fluxo) ou reprovada com nova revisão aberta.
+export type EstadoCQ = 'antes' | 'em_avaliacao' | 'esperando' | 'aprovada' | 'nova_revisao'
+
+export type PassagemCQ = {
+  id_lote_etapa: number
+  folha_revisao: string
+  etapa: string
+  // 1 = 1º CQ do lote, 2 = o CQ depois da primeira nova revisão...
+  ordem: number
+  situacao: string
+  // Decisão do supervisor (D4): aprovada ou reprovada; nula enquanto a passagem está aberta. Sem decisão gravada
+  // (concluída à mão ou convertida do DF), o servidor deduz pelo que abriu em seguida.
+  decisao: 'aprovada' | 'reprovada' | null
+  decidida_em: string | null
+  cq: ResultadoPassagemCQ & { planos: ResultadoPlano[] }
+}
+
+export type LoteCQ = {
+  id_lote: number
+  tipo: 'folha' | 'livre'
+  nome: string
+  estado: EstadoCQ
+  // A etapa em que o lote está agora (aberta, ou a última que terminou).
+  agora: { folha_revisao: string; etapa: string; situacao: string; responsaveis: string[] } | null
+  passagens: PassagemCQ[]
+}
+
+export type ElementoFluxoCQ = { elemento: string; amostras: number; avaliadas: number; nao_conformes: number; fracao_critica: number | null; lotes: number; acima: number }
+
+export type CQFluxo = { id_fluxo: number; fluxo: string; tema: string; lotes: LoteCQ[]; elementos: ElementoFluxoCQ[] }
