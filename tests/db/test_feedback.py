@@ -146,3 +146,34 @@ def _uuid_ocorrencia(cur, cen, amostra):
         (u, cen.lote, amostra),
     )
     return u
+
+
+def test_ciencia_por_atividade_desligada_em_hidrografia_e_mantida_ao_reaplicar(banco):
+    """013 (D-212): a coluna nasce ligada, com Hidrografia desligada; reaplicar a migração não desfaz o que o gerente
+    mudou depois no Catálogo."""
+    aplicar(banco, ate=12)
+    with banco.cursor() as cur:
+        cur.execute("ALTER TABLE mapcartacomp.atividade DROP COLUMN IF EXISTS ciencia")
+        cur.execute("SELECT id FROM mapcartacomp.tema WHERE nome = 'Hidrografia'")
+        linha = cur.fetchone()
+        novo_tema = "INSERT INTO mapcartacomp.tema (nome) VALUES (%s) RETURNING id"
+        hidro = linha[0] if linha else _um(cur, novo_tema, ("Hidrografia",))
+        outro = _um(cur, novo_tema, ("teste_ciencia",))
+        sql = (
+            "INSERT INTO mapcartacomp.atividade (cod_projeto, id_tema, fase, nome) "
+            "VALUES (5, %s, 'aquisicao', %s) RETURNING id"
+        )
+        a_hidro, a_outro = _um(cur, sql, (hidro, "teste ciência h")), _um(cur, sql, (outro, "teste ciência o"))
+
+        def ciencia():
+            cur.execute("SELECT id, ciencia FROM mapcartacomp.atividade WHERE id IN (%s, %s)", (a_hidro, a_outro))
+            return dict(cur.fetchall())
+
+        aplicar(banco, ate=13)
+        assert ciencia() == {a_hidro: False, a_outro: True}
+        cur.execute("UPDATE mapcartacomp.atividade SET ciencia = NOT ciencia WHERE id IN (%s, %s)", (a_hidro, a_outro))
+        aplicar(banco, ate=13)
+        assert ciencia() == {a_hidro: True, a_outro: False}
+        novo = _um(cur, sql, (outro, "teste ciência n"))
+        cur.execute("SELECT ciencia FROM mapcartacomp.atividade WHERE id = %s", (novo,))
+        assert cur.fetchone()[0] is True
