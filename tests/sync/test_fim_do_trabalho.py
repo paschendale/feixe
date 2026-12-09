@@ -1,5 +1,6 @@
-"""D-207 com banco: a barra esmaece quando o executor conclui a última carga e religa quando a sincronização traz
-carga nova, sem reiniciar o QGIS (marcador `db`, nos dois bancos de dev).
+"""D-207 e D-213 com banco: a barra esmaece quando o executor conclui a última carga e religa quando a sincronização
+traz carga nova, sem reiniciar o QGIS; com duas atividades, terminar uma leva à outra; e a sincronização que traz uma
+atividade nova pede a montagem dela e leva a ela quem já tinha terminado tudo (marcador `db`, nos dois bancos de dev).
 
 A barra relê `regras.execucao_habilitada` sobre `pendentes_por_atividade` do workspace, na mesma releitura do botão da
 atividade (`FeixePlugin._mostrar_atividade`), que a sincronização dispara quando `mudou` (`_aplicar_sincronizacao` >
@@ -75,7 +76,9 @@ class Cenario:
             (_uid(), self.lote, self.etapa),
         )
         self.uuids = []
+        self.extras = []  # (lote, atividade) das outras atividades, apagados no fim
         self.minhas = [self.carga(x) for x in (-44.9, -44.8)]
+        self.tag = tag
 
     def um(self, sql, params=()):
         with self.conn, self.conn.cursor() as cur:
@@ -106,23 +109,57 @@ class Cenario:
             )
             return cod
 
-    def carga(self, x):
+    def carga(self, x, le=None, ativ=None):
         """Uma carga minha na passagem (o supervisor atribuindo, quando chamada depois do primeiro pull)."""
         u = _uid()
         self.uuids.append(u)
         return self.um(
             f"INSERT INTO {S}.carga_trabalho (uuid, id_lote_etapa, id_atividade, responsavel, geom) VALUES "
             "(%s, %s, %s, %s, ST_Multi(ST_MakeEnvelope(%s, -20.0, %s + 0.05, -19.95, 4674))) RETURNING id",
-            (u, self.le, self.ativ, self.eu, x, x),
+            (u, le or self.le, ativ or self.ativ, self.eu, x, x),
         )
+
+    def outra_atividade(self, sufixo, xs):
+        """Outra atividade minha (o supervisor planejando mais trabalho): uma etapa nova no fluxo do cenário, um lote
+        livre com a passagem em andamento nela e as cargas em `xs`. Devolve (id da atividade, ids das cargas)."""
+        ativ = self.um(
+            f"INSERT INTO {S}.atividade (cod_projeto, id_tema, fase, nome) VALUES (5, %s, 'aquisicao', %s) "
+            "RETURNING id",
+            (self.tema, f"teste fim {self.tag} {sufixo}"),
+        )
+        etapa = self.um(
+            f"INSERT INTO {S}.fluxo_etapa (id_fluxo, ordem, fase, nome, conta_revisao, repetivel) "
+            "VALUES (%s, %s, 'aquisicao', %s, true, true) RETURNING id",
+            (self.fluxo, len(self.extras) + 2, f"Aquisição {sufixo}"),
+        )
+        self.um(
+            f"INSERT INTO {S}.fluxo_etapa_atividade (id_fluxo_etapa, id_atividade) VALUES (%s, %s) RETURNING 1",
+            (etapa, ativ),
+        )
+        lote = self.um(
+            f"INSERT INTO {S}.lote (uuid, cod_projeto, id_tema, id_fluxo, uf, tipo, nome, geom) VALUES "
+            "(%s, 5, %s, %s, 'DF', 'livre', %s, ST_Multi(ST_MakeEnvelope(-45, -20.5, -44, -19.5, 4674))) RETURNING id",
+            (_uid(), self.tema, self.fluxo, f"F{self.tag}{sufixo}"),
+        )
+        self.extras.append((lote, ativ))
+        le = self.um(
+            f"INSERT INTO {S}.lote_etapa (uuid, id_lote, id_fluxo_etapa, situacao, iniciada_em) VALUES "
+            "(%s, %s, %s, 'em_andamento', now()) RETURNING id",
+            (_uid(), lote, etapa),
+        )
+        return ativ, [self.carga(x, le, ativ) for x in xs]
 
     def concluida(self, id_):
         return self.um(f"SELECT concluido FROM {S}.carga_trabalho WHERE id = %s", (id_,))
 
     def limpar(self):
         self.conn.rollback()
+        for lote, _ in self.extras:
+            self.executar(f"DELETE FROM {S}.lote WHERE id = %s", (lote,))
         self.executar(f"DELETE FROM {S}.lote WHERE id = %s", (self.lote,))
         self.executar(f"DELETE FROM {S}.fluxo WHERE id = %s", (self.fluxo,))
+        for _, ativ in self.extras:
+            self.executar(f"DELETE FROM {S}.atividade WHERE id = %s", (ativ,))
         self.executar(f"DELETE FROM {S}.atividade WHERE id = %s", (self.ativ,))
         self.executar(f"DELETE FROM {S}.tema WHERE id = %s", (self.tema,))
         if self.uuids:
@@ -218,3 +255,67 @@ def test_ultima_carga_esmaece_e_carga_nova_religa_na_sincronizacao(conn, cen, ws
     assert sinc.sincronizar()["estado"] == "ok"
     assert terminou[-1]["mudou"] is True
     assert _barra(ws, cen) == ({"cargas": True, "atividade": True}, 1)
+
+
+def _subgrupos(ws):
+    """Os subgrupos da Execução como o plugin os lê depois de montar (`FeixePlugin._atividades`): os grupos do
+    workspace, na ordem da montagem, sem os de CQ, cada um com o que falta."""
+    with ws.leitura() as ex:
+        grupos = lg.execucao(ex)
+        falta = lg.pendentes_por_atividade(ex)
+    return [
+        dict(g, correcao=g.get("fase") == "correcao_inspecao", pendentes=lg.somar_pendentes(falta, g["atividades"]))
+        for g in grupos
+        if g.get("fase") != "cq"
+    ]
+
+
+def _concluir(ws, ids):
+    for i in ids:
+        with ws.transacao() as ex:
+            lc.concluir(ex, i)
+
+
+def test_terminar_uma_atividade_leva_a_outra_e_atividade_nova_chega_pela_sincronizacao(conn, cen, ws):
+    """D-213: com duas atividades, acabar a ativa leva à outra (com o aviso que diz qual); acabando as duas, nada de
+    troca e a barra esmaece; a sincronização que traz carga numa atividade nova pede a montagem dela e leva a ela."""
+    ativ_b, cargas_b = cen.outra_atividade("b", (-44.6,))
+    terminou = []
+    sinc = _sincronizacao(conn, ws, terminou)
+    assert sinc.sincronizar()["estado"] == "ok"
+    subs = _subgrupos(ws)
+    assert [s["atividades"] for s in subs] == [[cen.ativ], [ativ_b]]  # a ordem do seletor
+    a, b = subs
+    assert regras.atividade_para_redirecionar(a, subs) is None  # ainda há trabalho na ativa: fica
+
+    # Conclui as duas da ativa: o Feixe leva à outra, e o aviso diz para onde.
+    _concluir(ws, cen.minhas)
+    subs = _subgrupos(ws)
+    para = regras.atividade_para_redirecionar(subs[0], subs)
+    assert para is not None and para["chave"] == b["chave"]
+    t = regras.texto_troca_de_atividade(subs[0]["rotulo"], para)
+    assert f"Você terminou {a['rotulo']}." in t["texto"] and f"{b['rotulo']} (1 carga)" in t["texto"]
+
+    # Conclui a da outra também: acabou tudo, sem troca, e a barra esmaece (D-207).
+    _concluir(ws, cargas_b)
+    assert sinc.sincronizar()["estado"] == "ok"
+    subs = _subgrupos(ws)
+    ativa = next(s for s in subs if s["chave"] == b["chave"])
+    assert regras.atividade_para_redirecionar(ativa, subs) is None
+    assert regras.execucao_habilitada(ativa, subs) == {"cargas": False, "atividade": False}
+
+    # O supervisor passa cargas numa terceira atividade, que a Execução montada não tem. A sincronização as traz: a
+    # Execução precisa de um subgrupo novo, e quem tinha terminado tudo vai para ele.
+    ativ_c, _ = cen.outra_atividade("c", (-44.5, -44.4))
+    terminou.clear()
+    r = sinc.sincronizar()
+    assert r["estado"] == "ok" and terminou[-1]["mudou"] is True
+    with ws.leitura() as ex:
+        grupos = lg.execucao(ex)
+    montadas = [a["chave"], b["chave"]]
+    assert regras.ha_atividade_nova(montadas, grupos)
+    subs = _subgrupos(ws)
+    ativa = next((s for s in subs if s["chave"] == b["chave"]), None)  # a passagem de b segue aberta, sem pendente
+    para = regras.atividade_para_redirecionar(ativa, subs)
+    assert para is not None and para["atividades"] == [ativ_c] and para["pendentes"]["cargas"] == 2
+    assert regras.execucao_habilitada(para, subs) == {"cargas": True, "atividade": True}
