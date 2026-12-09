@@ -397,6 +397,7 @@ export type Ocorrencia = {
   enviada: boolean
   pode_editar: boolean
   pode_ciente: boolean
+  ciencia: boolean
   // Correção de inspeção (D5): estou com a folha na passagem de correção aberta, então marco e desmarco.
   pode_tratar: boolean
   revisao: number | null
@@ -404,6 +405,7 @@ export type Ocorrencia = {
 }
 
 export type OcorrenciaDaFolha = {
+  ciencia: boolean
   id: number
   uuid: string
   id_lote_etapa: number | null
@@ -598,6 +600,7 @@ export type Atividade = {
   id_medidadequalidade: number | null
   medida: string | null
   ativo: boolean
+  ciencia: boolean
   em_uso: boolean
   tem_cargas: boolean
 }

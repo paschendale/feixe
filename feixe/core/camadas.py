@@ -4,7 +4,7 @@ A execução lê o workspace local (C4, D-111): as camadas de quem executa abrem
 offline e mostram na hora o que a pessoa fez (a conclusão local, antes do push). A supervisão lê a CCAR, com a mesma
 credencial do Authentication Manager (authcfg). Roda na thread principal (mexe no projeto e na árvore de camadas).
 
-Três subgrupos, um por modo de trabalho; só um fica ligado (a barra troca o modo, sem recarregar):
+Três subgrupos, um por modo de trabalho; só um fica ligado (a barra troca o modo, sem recarregar), e o Feedback do CQ:
 
 Execução (todos), do workspace, um subgrupo por atividade (D-195), com o nome dela, mesmo com uma só. Só um fica
 ligado: a atividade ativa, a que "Próxima carga" percorre e a barra mostra. Ligar outro subgrupo na árvore troca a
@@ -19,8 +19,7 @@ atividade ativa (e desliga o anterior), como escolher no seletor da barra.
   passa pelas regras da execução e pela outbox (`core/edicao.py`).
 - Minhas folhas: a view `vw_minhas_folhas` (só leitura), moldura e rótulo das folhas em que a pessoa tem cargas de
   passagens abertas.
-- Ocorrências para ciência (o operador): as que apontam uma carga minha, ainda sem ciência; só quando houver alguma.
-  Correções a fazer: na revisão planejada com "incluir correções a serem feitas", as não tratadas da folha.
+- Correções a fazer: na revisão planejada com "incluir correções a serem feitas", as não tratadas da folha.
 - Correção de inspeção (D5), num subgrupo "Correção · tema": Ocorrências pendentes (as não tratadas da folha, de
   todas as revisões; a ocorrência atual com o pino maior em magenta), Ocorrências tratadas (desligada) e Minhas
   folhas; Minhas cargas só se a etapa tem cargas pela grade além da carga da folha, que nunca aparece (é a folha
@@ -33,6 +32,12 @@ Controle de qualidade (só quem avalia), do workspace, um subgrupo "CQ · tema" 
   como a carga atual). Um elemento ativo por vez (D-196): só as camadas dele e o subgrupo do tema dele ficam ligados,
   "Próxima amostra" só anda nele e a barra o mostra. A avaliação não passa pelo buffer do QGIS: Amostras é só
   leitura, e Conforme e Não conforme são ações da camada e da barra.
+
+Feedback do CQ (D-208), no topo e fora dos modos: não é modo, e trocar de modo ou de atividade não o desliga. Só existe
+  com alguma ocorrência para mostrar. Ocorrências para ciência (o operador: as que apontam uma carga minha, de qualquer
+  atividade, ainda sem ciência), Com ciência (as que dei nos últimos 30 dias, desligada) e Camadas base: as camadas da
+  EDGV vinculadas à atividade de CQ em que as ocorrências foram registradas (`dados.feedback`), da CCAR, filtradas pela
+  extensão dos lotes e só leitura. Sem a CCAR, o grupo vem sem a base.
 
 Supervisão (só supervisor, e só com a CCAR respondendo), das passagens abertas dos lotes da UF (a camada Lotes traz
 todos os lotes cujo fluxo passa pela atividade, D-201):
@@ -64,6 +69,7 @@ from qgis.core import (
     QgsRuleBasedRenderer,
     QgsSimpleFillSymbolLayer,
     QgsSingleSymbolRenderer,
+    QgsSymbol,
     QgsTextBufferSettings,
     QgsTextFormat,
     QgsVectorLayer,
@@ -321,10 +327,13 @@ VAR_AMOSTRA = "feixe_amostra_atual"  # a amostra atual (a carga de CQ), separada
 _AMOSTRA_ATUAL = f'coalesce("id" = to_int(@{VAR_AMOSTRA}), false)'
 PINO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "icones", "pino.svg")
 COR_OCORRENCIA = {
-    "ocorrencias": "#FF3B30", "ocorrencias_ciencia": "#FF9F0A", "correcoes": "#FFD60A",
-    "correcao_pendentes": "#FFD60A", "correcao_tratadas": "#34C759",
+    "ocorrencias": "#FF3B30", "ocorrencias_ciencia": "#FF9F0A", "ocorrencias_cientes": "#8E8E93",
+    "correcoes": "#FFD60A", "correcao_pendentes": "#FFD60A", "correcao_tratadas": "#34C759",
 }  # fmt: skip
 NOME_CIENCIA, NOME_CORRECOES = "Ocorrências para ciência", "Correções a fazer"
+NOME_CIENTES = f"Com ciência ({lgrupos.DIAS_CIENTES} dias)"
+FEEDBACK, NOME_BASE = "Feedback do CQ", "Camadas base"  # grupo fora dos modos (D-208) e o subgrupo da base
+COR_BASE = "#6B7B8C"  # a EDGV de fundo, neutra: o que chama o olho é o pino da ocorrência
 NOME_PENDENTES, NOME_TRATADAS = "Ocorrências pendentes", "Ocorrências tratadas"  # correção de inspeção (D5)
 VAR_OCORRENCIA = "feixe_ocorrencia_atual"  # o uuid da ocorrência atual na correção
 _OCORRENCIA_ATUAL = f'coalesce("uuid" = @{VAR_OCORRENCIA}, false)'
@@ -468,6 +477,7 @@ def camada_com_ocorrencia(uuid: str, *papeis: str) -> Optional[QgsVectorLayer]:
 
 EXECUCAO, CONTROLE, SUPERVISAO = "Execução", "Controle de qualidade", "Supervisão"
 _PAPEL = "feixe/papel"  # propriedade da camada (e do subgrupo) que diz o que ela é, sem depender do nome
+PAPEL_FEEDBACK = "feedback"  # o grupo Feedback do CQ (D-208), que não é modo
 # Atividade ativa (D-195): a chave e as atividades de cada subgrupo da Execução, e a chave da ativa no grupo Execução.
 _CHAVE, _ATIVIDADES, _ATIVA = "feixe/chave", "feixe/atividades", "feixe/ativa"
 _ATIVIDADE = "feixe/atividade"  # a atividade (o elemento) das camadas Amostras e Ocorrências do CQ (D-196)
@@ -592,8 +602,9 @@ def _sub_do_modo(grupo: QgsLayerTreeGroup, chave: str) -> QgsLayerTreeGroup:
         return existente
     ordem = list(MODOS.values())
     antes = sum(
-        1 for n in grupo.children() if isinstance(n, QgsLayerTreeGroup) and n.name() in ordem[: ordem.index(nome)]
-    )
+        1 for n in grupo.children() if isinstance(n, QgsLayerTreeGroup)
+        and (n.name() in ordem[: ordem.index(nome)] or n.customProperty(_PAPEL) == PAPEL_FEEDBACK)
+    )  # fmt: skip
     return grupo.insertGroup(antes, nome)
 
 
@@ -621,6 +632,7 @@ def montar(
     gpkg: str,
     preferidas: Optional[List[Optional[str]]] = None,
     modos: Optional[List[str]] = None,
+    feedback: Optional[Dict] = None,
 ) -> Dict:
     """(Re)monta o grupo Feixe no topo do projeto, por tarefa (D-101) e por atividade em produção (D-102).
 
@@ -637,6 +649,9 @@ def montar(
       um ligado por vez. Só o ligado vem com as camadas (Lotes, Cargas por responsável e Cargas a atribuir); os outros
       ficam vazios e se enchem quando alguém os liga na árvore (`acompanhar_supervisao`). `grupos_supervisao` None = a
       CCAR não respondeu: o grupo vem sem a Supervisão.
+
+    O grupo Feedback do CQ (D-208) não é modo: vem na montagem toda e, montando só um modo, quando ainda não existe.
+    `feedback` traz as camadas base das ocorrências (`dados.feedback.camadas_base`), ou None sem a CCAR.
 
     `grupos_*` vêm de `dados.grupos` (a execução, de `dados.local.grupos`); `responsaveis` de
     `dados.grupos.responsaveis` (por atividade). Devolve o modo ligado, os modos montados e o nome de cada camada.
@@ -691,7 +706,8 @@ def montar(
         _montar_supervisao(_sub_do_modo(grupo, "supervisao"), amb, authcfg, uf, responsaveis, grupos_supervisao,
                            sup_antes, carregadas)  # fmt: skip
 
-    if not grupo.children():
+    fb = montar_feedback(gpkg, amb, authcfg, feedback) if modos is None or not tem_feedback() else None
+    if raiz.findGroup(GRUPO) is grupo and not grupo.children():
         raiz.removeChildNode(grupo)  # pediu um modo que não tem (CQ sem amostras): nada de grupo Feixe vazio
     # O modo ligado: o pedido; com tudo, o do papel (supervisão para o supervisor; CQ para quem só tem amostras).
     if modos:
@@ -716,6 +732,7 @@ def montar(
         "grupos": {"execucao": [g["rotulo"] for g in grupos_execucao],
                    "supervisao": [g["rotulo"] for g in grupos_supervisao] if supervisor else []},
         "camadas": [{"nome": c.name()} for c in carregadas],
+        "feedback": fb,
     }  # fmt: skip
 
 
@@ -734,12 +751,10 @@ def _por(sub: QgsLayerTreeGroup, camada: QgsVectorLayer, papel_: str, carregadas
 
 
 def _montar_execucao(execucao: QgsLayerTreeGroup, plano: List[Dict], gpkg: str, infos: _Infos, carregadas) -> None:
-    """Os subgrupos da Execução (produção e correção de inspeção), do workspace; a ciência no topo, se houver."""
+    """Os subgrupos da Execução (produção e correção de inspeção), do workspace. A ciência não fica aqui: tem o
+    grupo Feedback do CQ, fora dos modos (D-208)."""
     from . import formularios
 
-    ciencia = camada_ciencia_nova(gpkg, infos)
-    if ciencia is not None:
-        _por(execucao, ciencia, "ocorrencias_ciencia", carregadas)
     for spec in plano:
         if spec["tipo"] == "cq":
             continue
@@ -994,23 +1009,107 @@ def camada_ciencia_nova(gpkg: str, infos: Optional[_Infos] = None) -> Optional[Q
     return camada
 
 
-def garantir_ciencia() -> bool:
-    """Depois de uma sincronização: se chegaram ocorrências para a minha ciência e a camada não existe (não havia
-    nenhuma ao montar), ela entra no topo da Execução, ligada. Volta True se criou."""
+def _camada_cientes(gpkg: str, infos: Optional[_Infos] = None) -> Optional[QgsVectorLayer]:
+    """Com ciência: as que dei nos últimos dias (cinza, desligada), para reler depois. Só se houver alguma."""
+    camada = _camada_gpkg(gpkg, "cq_inspecao", NOME_CIENTES, lgrupos.FILTRO_CIENTES)
+    if not _tem_feicao(camada):
+        return None
+    from . import formularios
+
+    _juntar_info(camada, (infos or _Infos(gpkg)).de(PAPEL_INFO_OCORRENCIA), "uuid")
+    estilo_ocorrencias(camada, "ocorrencias_cientes")
+    formularios.ocorrencias(camada, "ocorrencias_cientes")
+    _esconder_colunas(camada)
+    camada.setReadOnly(True)
+    return camada
+
+
+def _uri_base(amb: Ambiente, authcfg: str, b: Dict) -> str:
+    u = QgsDataSourceUri()
+    u.setConnection(amb.host, str(amb.porta), amb.banco, "", "", _modo_ssl(amb.sslmode), authcfg)
+    u.setDataSource(b["esquema"], b["camada"], b["geom"], b.get("filtro") or "", b.get("chave") or "")
+    if b.get("srid"):
+        u.setSrid(str(b["srid"]))
+    tipo = QgsWkbTypes.parseType(str(b.get("tipo") or ""))
+    if tipo != QgsWkbTypes.Unknown:
+        u.setWkbType(tipo)
+    u.setUseEstimatedMetadata(True)
+    u.setParam("checkPrimaryKeyUnicity", "0")
+    return u.uri(False)
+
+
+def _camada_base(amb: Ambiente, authcfg: str, b: Dict) -> QgsVectorLayer:
+    """Uma camada base (a EDGV que o avaliador inspecionou), da CCAR, filtrada pela extensão dos lotes das
+    ocorrências e só leitura: a ciência não corrige (D-66)."""
+    camada = QgsVectorLayer(_uri_base(amb, authcfg, b), b["camada"], "postgres")
+    if not camada.isValid():
+        raise RuntimeError(f"camada base {b['esquema']}.{b['camada']}: {camada.dataProvider().error().message()}")
+    camada.setReadOnly(True)
+    simbolo = QgsSymbol.defaultSymbol(camada.geometryType())
+    if simbolo is not None:  # cor fixa: a camada é remontada a cada sincronização, e a cor sorteada mudaria
+        simbolo.setColor(QColor(COR_BASE))
+        camada.setRenderer(QgsSingleSymbolRenderer(simbolo))
+    return camada
+
+
+def _feedback() -> Optional[QgsLayerTreeGroup]:
     grupo = QgsProject.instance().layerTreeRoot().findGroup(GRUPO)
-    execucao = grupo.findGroup(EXECUCAO) if grupo is not None else None
-    if execucao is None or camada_ciencia() is not None:
-        return False
-    gpkg = _gpkg_do_grupo()
-    if gpkg is None:
-        return False
-    camada = camada_ciencia_nova(gpkg)
-    if camada is None:
-        return False
-    camada.setCustomProperty(_PAPEL, "ocorrencias_ciencia")
-    QgsProject.instance().addMapLayer(camada, False)
-    execucao.insertLayer(0, camada).setItemVisibilityChecked(True)
-    return True
+    return grupo.findGroup(FEEDBACK) if grupo is not None else None
+
+
+def tem_feedback() -> bool:
+    return _feedback() is not None
+
+
+def montar_feedback(gpkg: str, amb: Optional[Ambiente] = None, authcfg: str = "",
+                    base: Optional[Dict] = None) -> Dict:  # fmt: skip
+    """(Re)monta o grupo Feedback do CQ (D-208), no topo do grupo Feixe e fora dos modos: trocar de modo ou de
+    atividade não o desliga. Ocorrências para ciência (ligada), Com ciência (desligada) e, com a CCAR respondendo, as
+    Camadas base em que o avaliador as registrou (`dados.feedback.camadas_base`).
+    Sem ocorrência para mostrar, o grupo sai. Devolve as contagens, as camadas base e os erros de carregar a base."""
+    projeto = QgsProject.instance()
+    raiz = projeto.layerTreeRoot()
+    grupo = raiz.findGroup(GRUPO)
+    antigo = grupo.findGroup(FEEDBACK) if grupo is not None else None
+    ligado = antigo.itemVisibilityChecked() if antigo is not None else True
+    if antigo is not None:
+        projeto.removeMapLayers([c.layerId() for c in antigo.findLayers()])
+        grupo.removeChildNode(antigo)
+    infos = _Infos(gpkg, renovar=True)
+    ciencia = camada_ciencia_nova(gpkg, infos)
+    cientes = _camada_cientes(gpkg, infos)
+    saida: Dict = {"pendentes": 0, "cientes": 0, "base": [], "erros": []}
+    if ciencia is None and cientes is None:
+        if grupo is not None and not grupo.children():
+            raiz.removeChildNode(grupo)
+        return saida
+    if grupo is None:
+        grupo = raiz.insertGroup(0, GRUPO)
+    fb = grupo.insertGroup(0, FEEDBACK)
+    fb.setCustomProperty(_PAPEL, PAPEL_FEEDBACK)
+    carregadas: List[QgsVectorLayer] = []
+    if ciencia is not None:
+        _por(fb, ciencia, "ocorrencias_ciencia", carregadas)
+        saida["pendentes"] = ciencia.featureCount()
+    if cientes is not None:
+        _por(fb, cientes, "ocorrencias_cientes", carregadas, False)
+        saida["cientes"] = cientes.featureCount()
+    if ciencia is not None and amb is not None and authcfg and (base or {}).get("camadas"):
+        sub = fb.addGroup(NOME_BASE)
+        sub.setCustomProperty(_PAPEL, "feedback_base")
+        for b in base["camadas"]:
+            try:
+                camada = _camada_base(amb, authcfg, b)
+            except RuntimeError as e:
+                saida["erros"].append(str(e))
+                continue
+            _por(sub, camada, "feedback_base", carregadas)
+            saida["base"].append(f"{b['esquema']}.{b['camada']}")
+        if not sub.children():
+            fb.removeChildNode(sub)
+    fb.setItemVisibilityChecked(ligado)
+    fb.setExpanded(True)
+    return saida
 
 
 def ligar(camada) -> None:

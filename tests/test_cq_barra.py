@@ -21,15 +21,23 @@ def test_acoes_do_avaliador_so_com_amostras_e_ciente_so_com_ocorrencia():
 
 
 def test_barra_da_execucao_so_no_modo_executar():
-    # D-150: próxima, pular e concluir, Ciente e as da correção só com o grupo Execução ligado; sem o grupo, nada.
+    # D-150: próxima, pular e concluir e as da correção só com o grupo Execução ligado; sem o grupo, nada.
     cheio = {"amostras": 20, "ciencia": 2, "correcao": 3}
     exe = regras.acoes_visiveis(cheio, "execucao")
     assert all(exe[a] for a in (*regras.ACOES_EXECUCAO, "ciente", *regras.ACOES_CORRECAO))
     assert not any(exe[a] for a in regras.ACOES_AVALIADOR)
     for modo in (None, "cq", "supervisao"):
         vis = regras.acoes_visiveis(cheio, modo)
-        assert not any(vis[a] for a in (*regras.ACOES_EXECUCAO, "ciente", *regras.ACOES_CORRECAO)), modo
-    assert not any(regras.acoes_visiveis(cheio, None).values())
+        assert not any(vis[a] for a in (*regras.ACOES_EXECUCAO, *regras.ACOES_CORRECAO)), modo
+    assert [a for a, v in regras.acoes_visiveis(cheio, None).items() if v] == ["ciente"]
+
+
+def test_ciente_em_qualquer_modo():
+    """D-208: quem está avaliando, supervisionando ou noutra atividade dá ciência sem trocar de modo; sem ocorrência
+    à espera, o Ciente não aparece em modo nenhum."""
+    for modo in (None, "execucao", "cq", "supervisao"):
+        assert regras.acoes_visiveis({"ciencia": 1}, modo)["ciente"], modo
+        assert not regras.acoes_visiveis({"ciencia": 0}, modo)["ciente"], modo
 
 
 def test_texto_da_barra_de_status():

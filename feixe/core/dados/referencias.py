@@ -46,6 +46,7 @@ def atividades(ex: Executor, id_atividade: Optional[int] = None) -> List[Dict]:
     sql = (
         "SELECT a.id, a.nome, a.cod_projeto, p.nom_projeto AS projeto, a.id_tema, t.nome AS tema, a.fase, "
         "f.nome AS fase_nome, a.geracao, a.grade_nivel, a.id_medidadequalidade, m.nome::text AS medida, a.ativo, "
+        "a.ciencia, "
         f"{_EM_USO} AS em_uso, "
         "EXISTS (SELECT 1 FROM mapcartacomp.carga_trabalho c WHERE c.id_atividade = a.id) AS tem_cargas "
         "FROM mapcartacomp.atividade a JOIN mapcartacomp.tema t ON t.id = a.id_tema "
@@ -92,13 +93,16 @@ def _nome_livre(ex: Executor, cod_projeto: int, nome: str, exceto: Optional[int]
         raise ErroDados(f"já existe a atividade {nome} neste projeto")
 
 
-CAMPOS = ("cod_projeto", "id_tema", "fase", "nome", "geracao", "grade_nivel", "id_medidadequalidade", "ativo")
+CAMPOS = (
+    "cod_projeto", "id_tema", "fase", "nome", "geracao", "grade_nivel", "id_medidadequalidade", "ativo", "ciencia",
+)  # fmt: skip
 
 
 def criar_atividade(ex: Executor, a: Dict) -> Dict:
     a = {k: a.get(k) for k in CAMPOS}
     a["nome"] = (a["nome"] or "").strip()
     a["ativo"] = a["ativo"] is not False
+    a["ciencia"] = a["ciencia"] is not False  # ciência de erros (D-212): ligada por padrão
     _validar(ex, a)
     _nome_livre(ex, a["cod_projeto"], a["nome"])
     novo = ex.um(
@@ -110,7 +114,9 @@ def criar_atividade(ex: Executor, a: Dict) -> Dict:
 
 
 def alterar_atividade(ex: Executor, id_atividade: int, mudancas: Dict) -> Dict:
-    """Muda nome, geração, nível da grade e ativo à vontade. Projeto, tema, fase e medida só enquanto a atividade não
+    """Muda nome, geração, nível da grade, ativo e ciência de erros à vontade.
+
+    Projeto, tema, fase e medida só enquanto a atividade não
     tem carga nem está numa etapa de fluxo (as cargas e etapas dependem deles). Inativar só fora de fluxo ativo."""
     atual = (atividades(ex, id_atividade) or [None])[0]
     if atual is None:

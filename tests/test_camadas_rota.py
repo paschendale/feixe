@@ -64,8 +64,9 @@ def test_supervisor_recebe_subgrupos_e_responsaveis_da_uf(ctx_de, ws):
     ctx, ex, chamadas, eventos = ctx_de(["supervisor"])
     status, obj = criar_roteador(ctx).despachar("POST", "/api/camadas/montar", {}, None)
     assert status == 200 and obj["camadas"][0]["nome"] == "Minhas cargas" and obj["avisos"] == []
-    nome, (eu, responsaveis, supervisao, execucao, gpkg) = chamadas[0]
+    nome, (eu, responsaveis, supervisao, execucao, gpkg, modos, base) = chamadas[0]
     assert nome == "montar_camadas" and responsaveis[0]["conta"] == "u_1" and gpkg == ws.caminho
+    assert modos is None and base is None  # ninguém com ocorrência para ciência: nem vai à CCAR pela base
     assert supervisao == [
         {"chave": "a-7", "rotulo": "Aquisição BC100 - Hidrografia", "id_tema": 1, "tema": "Hidrografia",
          "fase": "aquisicao", "atividades": [7], "lotes": 2}
@@ -88,7 +89,7 @@ def test_sem_a_ccar_monta_so_a_execucao_com_aviso(ctx_de):
     ctx, ex, chamadas, _ = ctx_de(["supervisor"], online=lambda: False)
     status, obj = criar_roteador(ctx).despachar("POST", "/api/camadas/montar", {}, None)
     assert status == 200 and obj["avisos"] == [SUPERVISAO_SEM_CCAR]
-    _, (eu, responsaveis, supervisao, execucao, _) = chamadas[0]
+    _, (eu, responsaveis, supervisao, execucao, _, _, _) = chamadas[0]
     assert ex.sqls == [] and supervisao is None and responsaveis == [] and execucao == EXECUCAO
 
 
@@ -109,21 +110,21 @@ def test_conexao_que_cai_no_meio_vira_o_mesmo_aviso(ctx_de):
 
 def test_um_modo_so_consulta_o_que_ele_usa(ctx_de):
     """A seta do botão de camadas (D-197): a Supervisão só vai à CCAR; a Execução e o CQ só ao workspace. O modo vai
-    ao QGIS como sexto argumento; sem modo, a chamada é a de sempre (cinco)."""
+    ao QGIS como sexto argumento (None sem modo); o sétimo é a base do Feedback do CQ (D-208)."""
     ctx, ex, chamadas, _ = ctx_de(["supervisor"])
     corpo = {"modo": "supervisao"}
     assert criar_roteador(ctx).despachar("POST", "/api/camadas/montar", {}, corpo)[0] == 200
-    eu, responsaveis, supervisao, execucao, _, modos = chamadas[-1][1]
+    eu, responsaveis, supervisao, execucao, _, modos, _ = chamadas[-1][1]
     assert modos == ["supervisao"] and execucao == [] and supervisao[0]["chave"] == "a-7" and len(ex.sqls) == 2
 
     ctx, ex, chamadas, _ = ctx_de(["supervisor"])
     assert criar_roteador(ctx).despachar("POST", "/api/camadas/montar", {}, {"modo": "cq"})[0] == 200
-    _, responsaveis, supervisao, execucao, _, modos = chamadas[-1][1]
+    _, responsaveis, supervisao, execucao, _, modos, _ = chamadas[-1][1]
     assert modos == ["cq"] and ex.sqls == [] and supervisao is None and execucao == EXECUCAO
 
     ctx, _, chamadas, _ = ctx_de(["operador"])
     criar_roteador(ctx).despachar("POST", "/api/camadas/montar", {}, None)
-    assert len(chamadas[0][1]) == 5
+    assert len(chamadas[0][1]) == 7 and chamadas[0][1][5] is None
 
 
 def test_modo_desconhecido_e_recusado(ctx_de):

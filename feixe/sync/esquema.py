@@ -30,8 +30,8 @@ from .geometria import SRID
 # escrita e os gatilhos que só deixam o plugin mudar as tabelas, e as views das camadas da execução (C4). 4: as colunas
 # do CQ da fase D (D0, em 002/004 da CCAR): fração crítica do plano, passagem de CQ e carga avaliada da ocorrência. 5: o
 # elemento de qualidade da atividade de CQ (o nome da medida no SGBC), que a ocorrência registrada offline grava (D3a).
-# 6: as views das camadas do CQ no QGIS (amostras e ocorrências, D3c).
-VERSAO = 6
+# 6: as views das camadas do CQ no QGIS (amostras e ocorrências, D3c). 7: a ciência de erros da atividade (D-212).
+VERSAO = 7
 
 _AUDITORIA = [
     ("criado_em", "DATETIME"),
@@ -105,7 +105,7 @@ TABELAS: Dict[str, Tabela] = {
              ("nome", "TEXT NOT NULL"), ("geracao", "TEXT"), ("celula_largura", "DOUBLE"),
              ("celula_altura", "DOUBLE"), ("celula_unidade", "TEXT"), ("id_medidadequalidade", "INTEGER"),
              ("camada_alvo", "TEXT"), ("grade_nivel", "INTEGER"), ("ativo", "BOOLEAN"),
-             ("atualizado_em", "DATETIME"), ("elemento", "TEXT")],
+             ("atualizado_em", "DATETIME"), ("elemento", "TEXT"), ("ciencia", "BOOLEAN")],
             chave="id", sincroniza=False, descricao="Atividades (referência da CCAR)",
         ),
         Tabela(
@@ -368,6 +368,15 @@ _COLUNAS_V4 = {
 }
 
 
+def _v6_para_v7(conn) -> None:
+    """A ciência de erros da atividade (D-212). Como no v5, sem o md5 guardado o próximo pull relê a tabela inteira,
+    já com a coluna; até lá ela fica nula, e nula conta como ciência ligada (o padrão da CCAR)."""
+    existentes = {r[1] for r in conn.execute("PRAGMA table_info(atividade)")}
+    if "ciencia" not in existentes:
+        conn.execute("ALTER TABLE atividade ADD COLUMN ciencia BOOLEAN")
+    conn.execute("DELETE FROM meta WHERE chave = 'resumo.atividade'")
+
+
 def _v5_para_v6(conn) -> None:
     """As views das camadas do CQ (D3c) num workspace que já existe: só views, nada a reler do pull."""
     for cmd in VIEWS_CQ:
@@ -424,7 +433,14 @@ def _v1_para_v2(conn) -> None:
 
 
 # Migrações do esquema do workspace: versão de origem -> função(conexão) que leva à seguinte.
-MIGRACOES: Dict[int, object] = {1: _v1_para_v2, 2: _v2_para_v3, 3: _v3_para_v4, 4: _v4_para_v5, 5: _v5_para_v6}
+MIGRACOES: Dict[int, object] = {
+    1: _v1_para_v2,
+    2: _v2_para_v3,
+    3: _v3_para_v4,
+    4: _v4_para_v5,
+    5: _v5_para_v6,
+    6: _v6_para_v7,
+}
 
 
 # --- núcleo do GeoPackage 1.2 (requisitos 10 a 13 e 21 a 23) ----------------------------------------------------------

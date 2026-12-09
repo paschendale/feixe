@@ -107,7 +107,7 @@ function Tabela({ f, acoes }: { f: FolhaCorrecao; acoes: ReturnType<typeof useTr
             <td className="truncate text-muted-foreground">
               <NomePessoa nome={o.avaliador} conta={o.responsavel} />
             </td>
-            <td className="tab text-muted-foreground">{o.ciente_em ? `ciente ${diaMes(o.ciente_em)}` : 'sem ciência'}</td>
+            <td className="tab text-muted-foreground">{o.ciente_em ? `ciente ${diaMes(o.ciente_em)}` : o.ciencia ? 'sem ciência' : '—'}</td>
             <td className="tab">{o.tratado ? <span className="text-muted-foreground">tratada {diaMes(o.tratado_em)}</span> : 'por tratar'}</td>
             <td className="py-1.5">
               <span className="flex justify-end gap-1.5">

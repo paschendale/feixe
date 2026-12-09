@@ -218,8 +218,31 @@ def filtro_ocorrencias(id_atividade: int) -> str:
 
 
 # Para ciência (D-66): apontam uma carga minha (sou quem fez a carga avaliada) e ainda sem ciência, de qualquer
-# passagem (a ciência vale com a passagem encerrada).
-FILTRO_CIENCIA = f"ciente_em IS NULL AND id_carga_avaliada IN (SELECT id FROM carga_trabalho WHERE responsavel = {EU})"
+# passagem (a ciência vale com a passagem encerrada) e de qualquer atividade: o grupo Feedback do CQ (D-208) fica fora
+# dos modos e da atividade ativa.
+# Só as de atividade com ciência de erros (D-212): sem ela (Hidrografia, no DF), a ocorrência não pede o Ciente. A
+# ciência nula (workspace que ainda não releu as atividades) conta como ligada, o padrão da CCAR.
+COM_CIENCIA = "coalesce(a.ciencia, 1) <> 0"
+_MINHAS = (
+    "id_carga_avaliada IN (SELECT c.id FROM carga_trabalho c LEFT JOIN atividade a ON a.id = c.id_atividade "
+    f"WHERE c.responsavel = {EU} AND {COM_CIENCIA})"
+)
+FILTRO_CIENCIA = f"ciente_em IS NULL AND {_MINHAS}"
+DIAS_CIENTES = 30  # Com ciência: as que dei nos últimos dias, como a aba Para ciência do painel
+# ciente_em é texto ISO em UTC no GeoPackage (`iso`): a comparação de texto vale como a de datas.
+FILTRO_CIENTES = (
+    f"ciente_em IS NOT NULL AND {_MINHAS} "
+    f"AND ciente_em >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-{DIAS_CIENTES} days')"
+)
+
+
+def feedback(ex) -> Dict[str, object]:
+    """O que o grupo Feedback do CQ mostra (D-208): quantas esperam a minha ciência, quantas dei nos últimos
+    `DIAS_CIENTES` dias e os uuids de umas e outras (a camada base, que serve às duas camadas, sai da CCAR por eles,
+    `dados.feedback`)."""
+    pendentes = [r["uuid"] for r in ex.todos(f"SELECT uuid FROM cq_inspecao WHERE {FILTRO_CIENCIA} ORDER BY uuid")]
+    cientes = [r["uuid"] for r in ex.todos(f"SELECT uuid FROM cq_inspecao WHERE {FILTRO_CIENTES} ORDER BY uuid")]
+    return {"pendentes": len(pendentes), "cientes": len(cientes), "uuids": pendentes + cientes}
 
 
 def filtro_correcoes(atividades: Optional[List[int]] = None) -> str:
@@ -258,8 +281,8 @@ def estado_cq(ex) -> Dict[str, int]:
         (ex.usuario,),
     )
     c = ex.um(
-        "SELECT count(*) AS n FROM cq_inspecao WHERE ciente_em IS NULL "
-        "AND id_carga_avaliada IN (SELECT id FROM carga_trabalho WHERE responsavel = ?)",
+        "SELECT count(*) AS n FROM cq_inspecao WHERE ciente_em IS NULL AND id_carga_avaliada IN (SELECT c.id FROM "
+        f"carga_trabalho c LEFT JOIN atividade a ON a.id = c.id_atividade WHERE c.responsavel = ? AND {COM_CIENCIA})",
         (ex.usuario,),
     )
     corr = ex.um(
