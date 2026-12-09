@@ -69,6 +69,7 @@ from qgis.core import (
     QgsRuleBasedRenderer,
     QgsSimpleFillSymbolLayer,
     QgsSingleSymbolRenderer,
+    QgsSymbol,
     QgsTextBufferSettings,
     QgsTextFormat,
     QgsVectorLayer,
@@ -332,6 +333,7 @@ COR_OCORRENCIA = {
 NOME_CIENCIA, NOME_CORRECOES = "Ocorrências para ciência", "Correções a fazer"
 NOME_CIENTES = f"Com ciência ({lgrupos.DIAS_CIENTES} dias)"
 FEEDBACK, NOME_BASE = "Feedback do CQ", "Camadas base"  # grupo fora dos modos (D-208) e o subgrupo da base
+COR_BASE = "#6B7B8C"  # a EDGV de fundo, neutra: o que chama o olho é o pino da ocorrência
 NOME_PENDENTES, NOME_TRATADAS = "Ocorrências pendentes", "Ocorrências tratadas"  # correção de inspeção (D5)
 VAR_OCORRENCIA = "feixe_ocorrencia_atual"  # o uuid da ocorrência atual na correção
 _OCORRENCIA_ATUAL = f'coalesce("uuid" = @{VAR_OCORRENCIA}, false)'
@@ -1043,6 +1045,10 @@ def _camada_base(amb: Ambiente, authcfg: str, b: Dict) -> QgsVectorLayer:
     if not camada.isValid():
         raise RuntimeError(f"camada base {b['esquema']}.{b['camada']}: {camada.dataProvider().error().message()}")
     camada.setReadOnly(True)
+    simbolo = QgsSymbol.defaultSymbol(camada.geometryType())
+    if simbolo is not None:  # cor fixa: a camada é remontada a cada sincronização, e a cor sorteada mudaria
+        simbolo.setColor(QColor(COR_BASE))
+        camada.setRenderer(QgsSingleSymbolRenderer(simbolo))
     return camada
 
 
@@ -1058,8 +1064,8 @@ def tem_feedback() -> bool:
 def montar_feedback(gpkg: str, amb: Optional[Ambiente] = None, authcfg: str = "",
                     base: Optional[Dict] = None) -> Dict:  # fmt: skip
     """(Re)monta o grupo Feedback do CQ (D-208), no topo do grupo Feixe e fora dos modos: trocar de modo ou de
-    atividade não o desliga. Ocorrências para ciência (ligada), Com ciência (desligada) e, com ocorrência esperando a
-    ciência e a CCAR respondendo, as Camadas base em que o avaliador as registrou (`dados.feedback.camadas_base`).
+    atividade não o desliga. Ocorrências para ciência (ligada), Com ciência (desligada) e, com a CCAR respondendo, as
+    Camadas base em que o avaliador as registrou (`dados.feedback.camadas_base`).
     Sem ocorrência para mostrar, o grupo sai. Devolve as contagens, as camadas base e os erros de carregar a base."""
     projeto = QgsProject.instance()
     raiz = projeto.layerTreeRoot()

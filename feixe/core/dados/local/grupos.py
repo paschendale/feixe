@@ -232,10 +232,11 @@ FILTRO_CIENTES = (
 
 def feedback(ex) -> Dict[str, object]:
     """O que o grupo Feedback do CQ mostra (D-208): quantas esperam a minha ciência, quantas dei nos últimos
-    `DIAS_CIENTES` dias e os uuids das que esperam (a camada base sai da CCAR por eles, `dados.feedback`)."""
+    `DIAS_CIENTES` dias e os uuids de umas e outras (a camada base, que serve às duas camadas, sai da CCAR por eles,
+    `dados.feedback`)."""
     pendentes = [r["uuid"] for r in ex.todos(f"SELECT uuid FROM cq_inspecao WHERE {FILTRO_CIENCIA} ORDER BY uuid")]
-    cientes = ex.um(f"SELECT count(*) AS n FROM cq_inspecao WHERE {FILTRO_CIENTES}")
-    return {"pendentes": len(pendentes), "cientes": int(cientes["n"]), "uuids": pendentes}
+    cientes = [r["uuid"] for r in ex.todos(f"SELECT uuid FROM cq_inspecao WHERE {FILTRO_CIENTES} ORDER BY uuid")]
+    return {"pendentes": len(pendentes), "cientes": len(cientes), "uuids": pendentes + cientes}
 
 
 def filtro_correcoes(atividades: Optional[List[int]] = None) -> str:

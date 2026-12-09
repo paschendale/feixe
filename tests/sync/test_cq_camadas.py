@@ -136,7 +136,7 @@ def test_feedback_do_cq_independe_da_atividade_e_da_passagem(ws, cq):  # noqa: F
     with ws.transacao() as ex:
         lq.ciente(ex, cq["autor"])
     with ws.leitura() as ex:
-        assert lg.feedback(ex) == {"pendentes": 0, "cientes": 1, "uuids": []}
+        assert lg.feedback(ex) == {"pendentes": 0, "cientes": 1, "uuids": [cq["autor"]]}  # a base serve à Com ciência
         assert _ids(ex, "cq_inspecao", lg.FILTRO_CIENTES, "uuid") == [cq["autor"]]
     with ws.transacao() as ex:
         ex.executar("UPDATE cq_inspecao SET ciente_em = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-40 days') "

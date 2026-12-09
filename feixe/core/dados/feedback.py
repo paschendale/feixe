@@ -51,15 +51,16 @@ def camadas_vinculadas(ex: Executor, uuids: Sequence[str]) -> List[Dict]:
 
 
 def extensao(ex: Executor, uuids: Sequence[str]) -> Optional[List[float]]:
-    """xmin, ymin, xmax, ymax (EPSG:4674) dos lotes das ocorrências, com os pontos (lote livre sem geometria), mais a
-    margem. None sem ocorrência."""
+    """xmin, ymin, xmax, ymax (EPSG:4674) dos lotes das ocorrências (o lote folha pela articulação, que ele não guarda
+    em `geom`), com os pontos, mais a margem. None sem ocorrência."""
     if not uuids:
         return None
     r = ex.um(
         "SELECT ST_XMin(e) AS xmin, ST_YMin(e) AS ymin, ST_XMax(e) AS xmax, ST_YMax(e) AS ymax FROM ("
         "SELECT ST_Extent(g) AS e FROM ("
-        f"SELECT l.geom AS g FROM {S}.lote l WHERE l.id IN (SELECT id_lote FROM {S}.cq_inspecao "
-        "WHERE uuid::text = ANY(%s)) "
+        f"SELECT coalesce(l.geom, ST_Multi(ar.geom)) AS g FROM {S}.lote l "
+        "LEFT JOIN mapcartctrl.t_articulacao_scn ar ON ar.id_articulacao_scn = l.id_articulacao_scn "
+        f"WHERE l.id IN (SELECT id_lote FROM {S}.cq_inspecao WHERE uuid::text = ANY(%s)) "
         f"UNION ALL SELECT i.geom FROM {S}.cq_inspecao i WHERE i.uuid::text = ANY(%s)) x) y",
         (list(uuids), list(uuids)),
     )
