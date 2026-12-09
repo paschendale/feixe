@@ -165,8 +165,9 @@ def test_cq_sem_atividade_nao_se_grava(amb):
     # Pela API (editor de fluxos): recusa ao criar e ao alterar.
     assert "atividade de CQ" in _recusa(ex, df.criar, "DF", 5, cen.tema, "sem medida", [aq, _etapa("cq")]).mensagem
     fluxo = df.criar(ex, "DF", 5, cen.tema, "com medida", [aq, _cq(cen)])
+    # A API devolve as atividades da etapa como objetos; o editor manda de volta só os ids.
     cq = {**fluxo["etapas"][1], "atividades": []}
-    etapas = [fluxo["etapas"][0], cq]
+    etapas = [{**fluxo["etapas"][0], "atividades": [cen.ativ["aquisicao"]]}, cq]
     assert "atividade de CQ" in _recusa(ex, df.alterar, "DF", fluxo["id"], None, None, etapas).mensagem
     # Modelo da CCAR: tema sem medida de CQ ativa no catálogo nasce sem a etapa de CQ.
     ex.executar("UPDATE mapcartacomp.atividade SET ativo = false WHERE id = ANY(%s)", (list(cen.ativ_cq.values()),))
@@ -176,7 +177,7 @@ def test_cq_sem_atividade_nao_se_grava(amb):
 
 
 def test_cq_sem_atividade_recusado_no_banco(amb):
-    """013: escrevendo direto no banco (como a conversão), a conferência no fim da transação recusa o CQ vazio."""
+    """014: escrevendo direto no banco (como a conversão), a conferência no fim da transação recusa o CQ vazio."""
     cen, ex = amb
 
     def conferir():
