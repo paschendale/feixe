@@ -81,6 +81,7 @@ def _lambda_do_plugin(atributo, barra):
                 "self": types.SimpleNamespace(iface=types.SimpleNamespace(mainWindow=lambda: janela)),
                 "pedir_observacao": barra.pedir_observacao,
                 "pedir_anotacao": barra.pedir_anotacao,
+                "avisar_troca_de_atividade": barra.avisar_troca_de_atividade,
             }
             return eval(compile(ast.Expression(n.value), str(PLUGIN), "eval"), ns), janela
     raise AssertionError(f"self.{atributo} não encontrado em plugin.py")
@@ -103,3 +104,50 @@ def test_registrar_ocorrencia_abre_o_dialogo(barra):
     _Dialogo.resposta = ("faltou drenagem", True)
     assert pedir("Área Densamente Edificada", "2605-2") == "faltou drenagem"
     assert _Dialogo.chamadas[-1][:3] == ("getMultiLineText", janela, "Registrar ocorrência")
+
+
+class _Caixa:
+    """QMessageBox falso: guarda o que foi montado e o exec_."""
+
+    Information, AcceptRole = 1, 0
+    ultima = None
+
+    def __init__(self, parent=None):
+        self.parent, self.botoes, self.executada = parent, [], False
+        _Caixa.ultima = self
+
+    def setIcon(self, i):
+        pass
+
+    def setWindowTitle(self, t):
+        self.titulo = t
+
+    def setTextFormat(self, f):
+        pass
+
+    def setText(self, t):
+        self.texto = t
+
+    def addButton(self, texto, papel):
+        self.botoes.append(texto)
+        return texto
+
+    def setDefaultButton(self, b):
+        self.padrao = b
+
+    def setEscapeButton(self, b):
+        self.esc = b
+
+    def exec_(self):
+        self.executada = True
+
+
+def test_troca_de_atividade_abre_o_aviso_com_um_botao(barra, monkeypatch):
+    """D-213: o aviso da troca automática tem um botão só, que também é o do Esc: a troca não é uma pergunta."""
+    monkeypatch.setattr(barra, "QMessageBox", _Caixa)
+    monkeypatch.setattr(barra, "Qt", types.SimpleNamespace(RichText=1))
+    avisar, janela = _lambda_do_plugin("avisar_troca", barra)
+    avisar({"titulo": "Atividade terminada", "texto": "Você terminou X.", "botao": "Ir para Y"})
+    c = _Caixa.ultima
+    assert c.parent is janela and c.executada and c.botoes == ["Ir para Y"] and c.padrao == c.esc == "Ir para Y"
+    assert c.titulo == "Feixe · Atividade terminada" and c.texto == "Você terminou X."

@@ -32,6 +32,7 @@ from qgis.PyQt.QtWidgets import (
     QLabel,
     QLineEdit,
     QMenu,
+    QMessageBox,
     QPushButton,
     QToolBar,
     QToolButton,
@@ -221,6 +222,7 @@ class BarraFeixe(QToolBar):
         self.bt_atividade.setStyleSheet("QToolButton#FeixeAtividade { font-weight: bold; padding: 0 6px; }")
         self.acao_bt_atividade = self.addWidget(self.bt_atividade)
         self._texto_atividade = ""
+        self._habilitada = {"cargas": True, "atividade": True, "fim": ""}
         self.mostrar_atividade(None)
 
         # 5 a 7. Ações de alta frequência (B2). As de CQ entram na fase D, antes da âncora.
@@ -322,6 +324,9 @@ class BarraFeixe(QToolBar):
 
     def _atualizar_dica(self, a: QAction) -> None:
         titulo, texto = self._dicas[a]
+        fim = getattr(self, "_habilitada", {}).get("fim")
+        if fim and not a.isEnabled() and a.objectName() in ("feixe_proxima", "feixe_pular", "feixe_concluir"):
+            texto = f"{fim}<br>{texto}"  # desligada porque o trabalho acabou (D-207): a dica diz onde ainda há
         a.setToolTip(_dica(titulo, texto, a.shortcut().toString()))  # o Qt só emite changed se o texto mudar
 
     def todas_acoes(self) -> List[QAction]:
@@ -338,11 +343,26 @@ class BarraFeixe(QToolBar):
             titulo = f"Atualizar o Feixe para a {versao}"
             self._dicas[self.acao_atualizar] = (titulo, self._dicas[self.acao_atualizar][1])
             self.acao_atualizar.setText(titulo)
-        bloqueada = estado == "obrigatoria"
+        self._bloqueada = estado == "obrigatoria"
         for a in self.todas_acoes():
             if a not in (self.acao_atualizar, self.acao_painel):
-                a.setEnabled(not bloqueada)
-        self.bt_camadas.setEnabled(not bloqueada)
+                a.setEnabled(not self._bloqueada)
+        self.bt_camadas.setEnabled(not self._bloqueada)
+        self.habilitar_execucao(**self._habilitada)  # sem o bloqueio, volta o que o trabalho permite (D-207)
+
+    def habilitar_execucao(self, cargas: bool = True, atividade: bool = True, fim: str = "") -> None:
+        """Terminou o trabalho (D-207, `regras.execucao_habilitada`): Próxima carga, Pular e Concluir desligam sem
+        carga pendente na atividade ativa (a dica diz onde ainda há trabalho, `fim`), e o botão da atividade, sem nada
+        pendente em nenhuma. Ficam visíveis, só esmaecidos, e religam quando chega trabalho. A versão obrigatória
+        desliga tudo por cima disso."""
+        self._habilitada = {"cargas": cargas, "atividade": atividade, "fim": fim}
+        livre = not getattr(self, "_bloqueada", False)
+        for a in (self.acao_proxima, self.acao_pular, self.acao_concluir):
+            a.setEnabled(livre and cargas)
+            self._atualizar_dica(a)
+        self.acao_atividade.setEnabled(livre and atividade)
+        self.bt_atividade.setEnabled(livre and atividade)
+        self._dica_atividade()
 
     def mostrar_cq(self, estado: Optional[Dict], modo: Optional[str] = None) -> Dict[str, bool]:
         """Mostra as ações do CQ conforme o estado (amostras e ocorrências para ciência) e o modo (as do avaliador só no
@@ -374,9 +394,17 @@ class BarraFeixe(QToolBar):
                 titulo = f"Atividade: {rotulo}"
                 texto_dica = "Próxima carga, Pular e Concluir andam só nesta atividade. Clique para trocar."
             dica = _dica(titulo, texto_dica, self.acao_atividade.shortcut().toString())
-        self.bt_atividade.setToolTip(dica)
+        self._dica_atividade_ativa = dica
+        self._dica_atividade()
         if not rotulo:
             self.acao_bt_atividade.setVisible(False)
+
+    def _dica_atividade(self) -> None:
+        """A dica do botão da atividade; desligado (D-207), diz que acabou tudo e que volta sozinho."""
+        dica = getattr(self, "_dica_atividade_ativa", "")
+        if dica and not self._habilitada["atividade"]:
+            dica = _dica(self.bt_atividade.text(), regras.SEM_TRABALHO, "")
+        self.bt_atividade.setToolTip(dica)
 
     def preencher_atividades(self, itens: List[Dict]) -> None:
         """O seletor: uma linha por subgrupo da Execução ({chave, texto, ativa}), a ativa marcada."""
@@ -446,6 +474,20 @@ def pedir_anotacao(parent=None, elemento: str = "", folha: str = "") -> Optional
         parent, "Registrar ocorrência", f"Anotação{f' ({onde})' if onde else ''}:", ""
     )
     return texto.strip() if ok else None
+
+
+def avisar_troca_de_atividade(parent=None, titulo: str = "", texto: str = "", botao: str = "") -> None:
+    """A troca automática de atividade (D-213): um aviso que para o trabalho e diz para onde a pessoa está indo, com
+    um botão só. Fechar de outro jeito (Esc, o x da janela) também segue: a troca não é uma pergunta."""
+    caixa = QMessageBox(parent)
+    caixa.setIcon(QMessageBox.Information)
+    caixa.setWindowTitle(f"Feixe · {titulo}")
+    caixa.setTextFormat(Qt.RichText)
+    caixa.setText(texto)
+    ir = caixa.addButton(botao, QMessageBox.AcceptRole)
+    caixa.setDefaultButton(ir)
+    caixa.setEscapeButton(ir)
+    caixa.exec_()
 
 
 class DialogoCredenciais(QDialog):

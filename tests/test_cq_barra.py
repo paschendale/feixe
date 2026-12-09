@@ -156,3 +156,61 @@ def test_mensagem_das_camadas_montadas():
         regras.texto_camadas(["execucao", "cq", "supervisao"])
         == "Camadas do Feixe carregadas: Execução, Controle de qualidade e Supervisão."
     )
+
+
+def test_execucao_desabilitada_quando_acaba():
+    """D-207: Próxima, Pular e Concluir só com carga pendente na atividade ativa; o botão da atividade só com algo
+    pendente em alguma atividade da Execução."""
+
+    def sub(chave, cargas=0, ocorrencias=0):
+        return {"chave": chave, "pendentes": {"cargas": cargas, "ocorrencias": ocorrencias,
+                                              "total": cargas + ocorrencias}}  # fmt: skip
+
+    hid, ade, cor = sub("a-1", 3), sub("a-2"), sub("a-3", ocorrencias=2)
+    assert regras.execucao_habilitada(hid, [hid, ade]) == {"cargas": True, "atividade": True}
+    # acabou a ativa, há trabalho em outra: a Próxima desliga, o botão fica para trocar
+    assert regras.execucao_habilitada(ade, [hid, ade]) == {"cargas": False, "atividade": True}
+    # na correção só com ocorrências: Próxima carga não tem o que achar, Próxima ocorrência segue
+    assert regras.execucao_habilitada(cor, [ade, cor]) == {"cargas": False, "atividade": True}
+    # terminou tudo
+    assert regras.execucao_habilitada(ade, [ade, sub("a-4")]) == {"cargas": False, "atividade": False}
+    # chegou carga (sincronização, redistribuição, desfazer): religa
+    assert regras.execucao_habilitada(sub("a-2", 1), [sub("a-2", 1)]) == {"cargas": True, "atividade": True}
+    # sem subgrupo de atividade, a Próxima anda entre todas as cargas do workspace
+    assert regras.execucao_habilitada(None, [], 0) == {"cargas": False, "atividade": True}
+    assert regras.execucao_habilitada(None, [], 5) == {"cargas": True, "atividade": True}
+
+
+def test_proxima_atividade_quando_a_ativa_acaba():
+    """D-213: terminou a ativa, o Feixe leva à primeira outra com trabalho, na ordem dos subgrupos; quem ainda tem
+    trabalho onde está não sai de lá; sem trabalho em nenhuma, não há troca (a barra esmaece, D-207)."""
+
+    def sub(chave, rotulo, cargas=0, ocorrencias=0, correcao=False):
+        return {"chave": chave, "rotulo": rotulo, "correcao": correcao,
+                "pendentes": {"cargas": cargas, "ocorrencias": ocorrencias, "total": cargas + ocorrencias}}  # fmt: skip
+
+    hid, ade, lml = sub("a-1", "Hidrografia"), sub("a-2", "ADE", 12), sub("a-3", "LML", 30)
+    assert regras.atividade_para_redirecionar(hid, [hid, ade, lml]) is ade  # a ordem do seletor, não a maior
+    assert regras.atividade_para_redirecionar(lml, [hid, ade, lml]) is None  # a ativa ainda tem trabalho
+    assert regras.atividade_para_redirecionar(hid, [hid, sub("a-2", "ADE")]) is None  # acabou tudo
+    cor = sub("c-1", "Correção · Hidrografia", ocorrencias=4, correcao=True)
+    assert regras.atividade_para_redirecionar(hid, [hid, cor]) is cor  # ocorrências por tratar também são trabalho
+    assert regras.atividade_para_redirecionar(None, [ade]) is ade  # não havia ativa: chegou trabalho
+    assert regras.proxima_atividade("a-2", [hid, ade, lml]) is lml
+
+    t = regras.texto_troca_de_atividade("Hidrografia", ade)
+    assert t["titulo"] == "Atividade terminada" and t["botao"] == "Ir para ADE"
+    assert "Você terminou Hidrografia." in t["texto"] and "<b>ADE (12 cargas)</b>" in t["texto"]
+    t = regras.texto_troca_de_atividade(None, cor)
+    assert t["titulo"] == "Trabalho novo" and "Correção · Hidrografia (4 ocorrências)" in t["texto"]
+    longo = sub("a-9", "Aquisição BC100 - Hidrografia - Revisão pontual de drenagem", 1)
+    assert len(regras.texto_troca_de_atividade("x", longo)["botao"]) <= len("Ir para ") + 40
+
+
+def test_atividade_nova_da_sincronizacao_pede_montagem():
+    """D-213: a sincronização trouxe carga numa atividade sem subgrupo na Execução (o CQ fica no Avaliar)."""
+    grupos = [{"chave": "a-1", "fase": "aquisicao"}, {"chave": "cq-7", "fase": "cq"}]
+    assert not regras.ha_atividade_nova(["a-1"], grupos)
+    assert regras.ha_atividade_nova(["a-1"], [*grupos, {"chave": "a-2", "fase": "revisao"}])
+    assert regras.ha_atividade_nova([], [{"chave": "a-2", "fase": "aquisicao"}])  # Execução sem subgrupo até agora
+    assert not regras.ha_atividade_nova(["a-1"], [])

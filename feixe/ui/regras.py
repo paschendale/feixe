@@ -87,14 +87,69 @@ def item_atividade(rotulo: str, pendentes: Optional[Dict]) -> str:
 
 
 def mensagem_fim_da_atividade(rotulo: str, outras: List[Dict], amostras: bool = False) -> str:
-    """Próxima carga sem pendente na atividade ativa: diz que acabou ali e onde ainda há trabalho, sem trocar
-    sozinho (quem escolhe a atividade é a pessoa, pelo que o supervisor combinou)."""
+    """Próxima carga sem pendente na atividade ativa: diz que acabou ali e onde ainda há trabalho. Na Execução, com
+    trabalho em outra, o Feixe já troca sozinho (D-213): a lista só sobra para quando a troca não acontece."""
     texto = f"Acabaram as suas {'amostras' if amostras else 'cargas'} em {rotulo}."
     com_trabalho = [o for o in outras if (o.get("pendentes") or {}).get("total")]
     if not com_trabalho:
         return texto
     lista = "; ".join(f"{o['rotulo']} ({texto_pendentes(o['pendentes'])})" for o in com_trabalho)
     return f"{texto} Você ainda tem trabalho em: {lista}. Troque na barra do Feixe."
+
+
+def execucao_habilitada(ativa: Optional[Dict], subgrupos: List[Dict], cargas_no_workspace: int = 0) -> Dict[str, bool]:
+    """O que a barra deixa ligado na Execução quando o trabalho acaba (D-207), pelo que falta no workspace (online ou
+    offline). `cargas`: Próxima carga, Pular e Concluir, só com carga pendente na atividade ativa (sem subgrupo de
+    atividade, a Próxima anda entre todas: qualquer carga pendente). `atividade`: o botão da atividade ativa e o
+    Trocar de atividade, só com alguma coisa pendente (cargas ou ocorrências) em algum subgrupo da Execução. Reabre
+    sozinho: a barra relê isto a cada conclusão, desfazer, troca de atividade e sincronização que muda algo."""
+    if ativa is None:
+        return {"cargas": cargas_no_workspace > 0, "atividade": True}
+    cargas = ((ativa.get("pendentes") or {}).get("cargas") or 0) > 0
+    atividade = any(((s.get("pendentes") or {}).get("total") or 0) > 0 for s in subgrupos)
+    return {"cargas": cargas, "atividade": atividade}
+
+
+def _total(s: Optional[Dict]) -> int:
+    return ((s or {}).get("pendentes") or {}).get("total") or 0
+
+
+def proxima_atividade(chave_ativa: Optional[str], subgrupos: List[Dict]) -> Optional[Dict]:
+    """Para onde o Feixe leva quem terminou a atividade ativa (D-213): a primeira outra com trabalho pendente (cargas
+    ou ocorrências), na ordem dos subgrupos da Execução, que é a do seletor da barra. Nenhuma: None."""
+    return next((s for s in subgrupos if s["chave"] != chave_ativa and _total(s) > 0), None)
+
+
+def atividade_para_redirecionar(ativa: Optional[Dict], subgrupos: List[Dict]) -> Optional[Dict]:
+    """A troca automática (D-213) só acontece quando a atividade ativa não tem mais nada pendente (ou não há ativa) e
+    outra tem: quem ainda tem trabalho onde está nunca é tirado de lá."""
+    if _total(ativa) > 0:
+        return None
+    return proxima_atividade(ativa["chave"] if ativa else None, subgrupos)
+
+
+def texto_troca_de_atividade(de: Optional[str], para: Dict) -> Dict[str, str]:
+    """O aviso da troca automática (D-213): título, texto e o botão único. `de` None: a pessoa não tinha atividade
+    (chegou trabalho pela sincronização depois de terminar tudo)."""
+    destino = f"{para['rotulo']} ({texto_pendentes(para.get('pendentes'))})"
+    if de:
+        titulo = "Atividade terminada"
+        texto = f"Você terminou {de}.<br><br>Agora você vai para <b>{destino}</b>."
+    else:
+        titulo = "Trabalho novo"
+        texto = f"Chegou trabalho para você.<br><br>Agora você vai para <b>{destino}</b>."
+    return {"titulo": titulo, "texto": texto, "botao": f"Ir para {_curto(para['rotulo'], 40)}"}
+
+
+def ha_atividade_nova(montadas: List[str], grupos_execucao: List[Dict]) -> bool:
+    """A sincronização trouxe carga numa atividade sem subgrupo na Execução (`grupos_execucao` do workspace; os de CQ
+    ficam no modo Avaliar): a Execução precisa ser montada de novo para ela aparecer (D-213)."""
+    return any(g.get("fase") != "cq" and g["chave"] not in montadas for g in grupos_execucao)
+
+
+SEM_TRABALHO = (
+    "Você terminou todas as suas atividades. Quando o supervisor passar mais trabalho, a barra volta a ligar sozinha."
+)
 
 
 STATUS = {1: "conforme", 0: "não conforme"}

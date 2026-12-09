@@ -633,6 +633,7 @@ def montar(
     preferidas: Optional[List[Optional[str]]] = None,
     modos: Optional[List[str]] = None,
     feedback: Optional[Dict] = None,
+    ligar: bool = True,
 ) -> Dict:
     """(Re)monta o grupo Feixe no topo do projeto, por tarefa (D-101) e por atividade em produção (D-102).
 
@@ -653,6 +654,9 @@ def montar(
     O grupo Feedback do CQ (D-208) não é modo: vem na montagem toda e, montando só um modo, quando ainda não existe.
     `feedback` traz as camadas base das ocorrências (`dados.feedback.camadas_base`), ou None sem a CCAR.
 
+    `ligar` False (a sincronização trouxe uma atividade nova, D-213) remonta os `modos` sem trocar o modo ligado:
+    quem está avaliando continua no Avaliar.
+
     `grupos_*` vêm de `dados.grupos` (a execução, de `dados.local.grupos`); `responsaveis` de
     `dados.grupos.responsaveis` (por atividade). Devolve o modo ligado, os modos montados e o nome de cada camada.
     """
@@ -665,6 +669,7 @@ def montar(
     raiz = projeto.layerTreeRoot()
     grupo = raiz.findGroup(GRUPO)
     ativa_antes, elemento_antes, sup_antes = chave_ativa(), elemento_ativo(), _supervisao_ativa()
+    modo_antes = modo_atual()
     if modos is None and grupo is not None:
         projeto.removeMapLayers([c.layerId() for c in grupo.findLayers()])
         raiz.removeChildNode(grupo)
@@ -710,7 +715,9 @@ def montar(
     if raiz.findGroup(GRUPO) is grupo and not grupo.children():
         raiz.removeChildNode(grupo)  # pediu um modo que não tem (CQ sem amostras): nada de grupo Feixe vazio
     # O modo ligado: o pedido; com tudo, o do papel (supervisão para o supervisor; CQ para quem só tem amostras).
-    if modos:
+    if not ligar and modo_antes is not None:
+        inicial = modo_antes
+    elif modos:
         inicial = modos[0]
     elif tem_modo("supervisao"):
         inicial = "supervisao"
@@ -1174,6 +1181,12 @@ def _camadas_cq() -> List[QgsVectorLayer]:
 def cq_em_edicao() -> bool:
     """Alguma camada do CQ está em edição (o filtro de uma camada em edição não muda: o elemento fica)."""
     return any(c.isEditable() for c in _camadas_cq())
+
+
+def execucao_em_edicao() -> bool:
+    """Alguma camada da Execução está em edição: remontar a Execução agora jogaria a edição fora (D-213)."""
+    ex = _execucao()
+    return ex is not None and any(n.layer() is not None and n.layer().isEditable() for n in ex.findLayers())
 
 
 def ativar_elemento(id_atividade: Optional[int]) -> Optional[Dict]:
