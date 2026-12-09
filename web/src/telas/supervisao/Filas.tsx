@@ -77,7 +77,7 @@ export default function Filas() {
         // Fora da sub-equipe da etapa (D-194) entra do mesmo jeito: só o aviso.
         const aviso = sub ? ` ${nomeCurto(pessoa.nome)} não é da sub-equipe ${sub}, que faz esta etapa.` : ''
         return a
-          ? `${nomeCurto(pessoa.nome)} estava sem carga: ${c.tipo === 'folha' ? 'a' : 'o'} ${a.folha_revisao} já foi ${c.tipo === 'folha' ? 'atribuída' : 'atribuído'} (${num(a.atribuidas)} cargas).${aviso}`
+          ? `${nomeCurto(pessoa.nome)} estava sem carga nesta atividade: ${c.tipo === 'folha' ? 'a' : 'o'} ${a.folha_revisao} já foi ${c.tipo === 'folha' ? 'atribuída' : 'atribuído'} (${num(a.atribuidas)} cargas).${aviso}`
           : `${c.rotulo.split(' · ')[0]} na fila de ${nomeCurto(pessoa.nome)}.${aviso}`
       },
     )
@@ -148,7 +148,8 @@ export default function Filas() {
                                   {item.folha_revisao}
                                 </a>
                                 <span className="text-nota text-muted-foreground">
-                                  {item.tema} · {item.etapa}
+                                  {/* Na trilha de CQ o tema já está no título dela. */}
+                                {item.trilha === 'producao' ? `${item.tema} · ${item.etapa}` : item.etapa}
                                 </span>
                                 <span className={cn('text-nota', !item.a_atribuir && 'font-semibold text-alerta')}>
                                   {item.a_atribuir ? `${num(item.a_atribuir)} a atribuir` : 'nada a atribuir: vai ser pulada'}
