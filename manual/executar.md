@@ -45,6 +45,8 @@ O grupo tem:
 
 Veja o ponto, a anotação e a camada base e dê **Ciente** (Alt+Shift+I), uma a uma ou o lote todo. Sem nada selecionado, o primeiro Ciente leva você à próxima ocorrência; o segundo registra. Ciência é retorno para o seu aprendizado: a correção é feita depois, na etapa de correção. O grupo sai do projeto quando não há mais nada para mostrar.
 
+Só pedem ciência as ocorrências das atividades com **ciência de erros**, uma escolha do gerente no Catálogo. Numa atividade sem ela, as ocorrências não chegam a você para Ciente: ficam para a correção de inspeção.
+
 ## Correção de inspeção
 
 Se você recebe uma carga de correção, ela é o lote inteiro com todas as ocorrências a tratar:
