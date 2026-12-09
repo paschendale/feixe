@@ -43,15 +43,16 @@ function SecaoTema({ t, atividades, abrir, gerente, editar }: { t: Tema; ativida
           {atividades.length === 0 ? (
             <p className="px-5 py-4 text-muted-foreground">Nenhuma atividade.</p>
           ) : (
-            <Tabela solta fixa largura={820} className="px-5">
+            <Tabela solta fixa largura={910} className="px-5">
               {/* Mesmas larguras em todos os temas: as colunas ficam alinhadas de um bloco para o outro. */}
-              <Colunas larguras={[undefined, 150, 120, 210, 150, ...(gerente ? [110] : [])]} />
+              <Colunas larguras={[undefined, 150, 120, 210, 90, 150, ...(gerente ? [110] : [])]} />
               <thead>
                 <tr>
                   <th>Atividade</th>
                   <th>Fase</th>
                   <th>Gera cargas</th>
                   <th>Medida de qualidade</th>
+                  <th>Ciência</th>
                   <th>Uso</th>
                   {gerente && <th />}
                 </tr>
@@ -63,6 +64,7 @@ function SecaoTema({ t, atividades, abrir, gerente, editar }: { t: Tema; ativida
                     <td>{a.fase_nome}</td>
                     <td>{geraCargas(a)}</td>
                     <td>{a.medida ?? '—'}</td>
+                    <td>{a.fase === 'cq' ? '—' : a.ciencia ? 'sim' : 'não'}</td>
                     <td>{uso(a)}</td>
                     {gerente && (
                       <td className="text-right">

@@ -9,7 +9,7 @@ import { useAvisar } from '@/lib/avisos'
 import { GERACAO, nivelGrade } from '@/lib/formato'
 import { enviar } from '@/lib/useApi'
 
-type Campos = Pick<Atividade, 'cod_projeto' | 'id_tema' | 'fase' | 'nome' | 'geracao' | 'grade_nivel' | 'id_medidadequalidade' | 'ativo'>
+type Campos = Pick<Atividade, 'cod_projeto' | 'id_tema' | 'fase' | 'nome' | 'geracao' | 'grade_nivel' | 'id_medidadequalidade' | 'ativo' | 'ciencia'>
 
 const PRECISAM_GRADE = ['grade', 'amostra_area']
 
@@ -23,6 +23,7 @@ function vazio(c: Catalogo): Campos {
     grade_nivel: 5000,
     id_medidadequalidade: null,
     ativo: true,
+    ciencia: true,
   }
 }
 
@@ -135,6 +136,11 @@ export function FormAtividade({ catalogo, atividade, aberto, fechar }: { catalog
           <label className="col-span-2 flex items-center gap-2">
             <input type="checkbox" checked={f.ativo} onChange={(e) => mudar('ativo', e.target.checked)} /> Ativa (aparece para as GGCs montarem fluxos)
           </label>
+          {f.fase !== 'cq' && (
+            <label className="col-span-2 flex items-center gap-2">
+              <input type="checkbox" checked={f.ciencia} onChange={(e) => mudar('ciencia', e.target.checked)} /> Ciência de erros (quem faz a carga recebe as ocorrências do CQ para dar Ciente)
+            </label>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={fechar}>

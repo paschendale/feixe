@@ -403,8 +403,9 @@ class _Push:
         if not ids:
             return
         for r in self.rx.todos(
-            "SELECT t.id, t.uuid::text AS uuid, t.responsavel, t.id_lote_etapa, t.id_cq_plano "
-            f"FROM {S}.carga_trabalho t WHERE t.id = ANY(%s) ORDER BY t.id FOR UPDATE OF t",
+            "SELECT t.id, t.uuid::text AS uuid, t.responsavel, t.id_lote_etapa, t.id_cq_plano, a.ciencia "
+            f"FROM {S}.carga_trabalho t LEFT JOIN {S}.atividade a ON a.id = t.id_atividade "
+            "WHERE t.id = ANY(%s) ORDER BY t.id FOR UPDATE OF t",
             (ids,),
         ):
             self.cargas_cq[r["id"]] = r
@@ -590,9 +591,11 @@ class _Push:
     def regras_ocorrencia(self, srv: Dict, campos) -> Optional[str]:
         campos = set(campos)
         if campos & {"ciente_em", "ciente_por"}:
-            autor = (self.cargas_cq.get(srv.get("id_carga_avaliada")) or {}).get("responsavel")
-            if autor != self.usuario:
+            avaliada = self.cargas_cq.get(srv.get("id_carga_avaliada")) or {}
+            if avaliada.get("responsavel") != self.usuario:
                 return "só quem fez a carga apontada pela ocorrência dá ciência"
+            if avaliada.get("ciencia") is False:
+                return "a atividade desta carga não tem ciência de erros"
         if campos & TRATAR and srv.get("id_lote") not in self.correcao:
             return (
                 "o lote não está com você numa correção de inspeção aberta (o supervisor encerrou a etapa ou passou "

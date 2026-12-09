@@ -225,10 +225,11 @@ _OCORRENCIA = (
     "i.responsavel, i.tratado, i.tratado_em, i.tratado_por, i.ciente_em, i.ciente_por, i.criado_em, "
     "i.cx AS x, i.cy AS y, i.sujo, le.revisao, "
     f"(CASE WHEN le.id IS NULL THEN l.nome ELSE {rotulo()} END) AS folha_revisao, fe.nome AS etapa, "
-    "le.situacao AS situacao_etapa, ca.responsavel AS autor, cq.responsavel AS responsavel_carga_cq "
+    "le.situacao AS situacao_etapa, ca.responsavel AS autor, cq.responsavel AS responsavel_carga_cq, "
+    "coalesce(aa.ciencia, 1) <> 0 AS ciencia "
     "FROM cq_inspecao i JOIN lote l ON l.id = i.id_lote "
     "LEFT JOIN lote_etapa le ON le.id = i.id_lote_etapa LEFT JOIN fluxo_etapa fe ON fe.id = le.id_fluxo_etapa "
-    "LEFT JOIN carga_trabalho ca ON ca.id = i.id_carga_avaliada "
+    "LEFT JOIN carga_trabalho ca ON ca.id = i.id_carga_avaliada LEFT JOIN atividade aa ON aa.id = ca.id_atividade "
     "LEFT JOIN carga_trabalho cq ON cq.id = i.id_carga_trabalho "
 )
 
@@ -238,7 +239,7 @@ def _ocorrencia(ex, linha: Optional[Dict], correcao: Optional[Dict[int, Dict]] =
         return None
     if correcao is None:
         correcao = em_correcao(ex)
-    converter(linha, datas=("tratado_em", "ciente_em", "criado_em"), bools=("tratado",))
+    converter(linha, datas=("tratado_em", "ciente_em", "criado_em"), bools=("tratado", "ciencia"))
     eu = ex.usuario
     minha = linha["responsavel"] == eu
     autor = linha.pop("autor") == eu
@@ -247,7 +248,8 @@ def _ocorrencia(ex, linha: Optional[Dict], correcao: Optional[Dict[int, Dict]] =
     linha["sou_autor"] = autor
     linha["enviada"] = linha["id"] is not None and not linha.pop("sujo")
     linha["pode_editar"] = minha and linha["situacao_etapa"] in ABERTAS
-    linha["pode_ciente"] = autor and linha["ciente_em"] is None
+    # Ciência de erros (D-212): só quando a atividade da carga avaliada tem ciência.
+    linha["pode_ciente"] = autor and linha["ciencia"] and linha["ciente_em"] is None
     # Correção de inspeção (D5): estou com a folha na passagem de correção aberta, então marco e desmarco.
     linha["pode_tratar"] = linha["id_lote"] in correcao
     # Por que a pessoa vê a ocorrência: registrou (ou é da sua amostra), é da carga dela, ou é lista de correção.
@@ -358,14 +360,17 @@ def apagar(ex, uuid: str) -> Dict:
 def ciente(ex, uuid: str) -> Dict:
     """Ciência do operador autor da carga apontada pela ocorrência (D-66). De novo, não faz nada."""
     linha = ex.um(
-        "SELECT i.uuid, i.ciente_em, ca.responsavel AS autor FROM cq_inspecao i "
-        "LEFT JOIN carga_trabalho ca ON ca.id = i.id_carga_avaliada WHERE i.uuid = ?",
+        "SELECT i.uuid, i.ciente_em, ca.responsavel AS autor, coalesce(a.ciencia, 1) <> 0 AS ciencia "
+        "FROM cq_inspecao i LEFT JOIN carga_trabalho ca ON ca.id = i.id_carga_avaliada "
+        "LEFT JOIN atividade a ON a.id = ca.id_atividade WHERE i.uuid = ?",
         (uuid,),
     )
     if not linha:
         raise ErroDados("ocorrência não encontrada", 404)
     if linha["autor"] != ex.usuario:
         raise ErroDados("só quem fez a carga apontada pela ocorrência dá ciência", 403)
+    if not linha["ciencia"]:
+        raise ErroDados("a atividade desta carga não tem ciência de erros", 409)
     if linha["ciente_em"] is None:
         ex.atualizar("cq_inspecao", uuid, {"ciente_em": ex.agora, "ciente_por": ex.usuario})
     return {"ocorrencia": ocorrencia(ex, uuid)}
@@ -425,7 +430,7 @@ def para_ciencia(ex, dias: int = 30) -> Dict:
     """As ocorrências que apontam uma carga minha (D-66): as ainda sem ciência e as que já dei nos últimos `dias`,
     com o geocódigo da minha carga apontada. A lista de correção (revisão com `expor_ocorrencias`) não entra: ali não
     sou o autor, e o que vejo vem pela regra de visibilidade de sempre."""
-    itens = [o for o in ocorrencias(ex) if o["sou_autor"] and not o["minha"]]
+    itens = [o for o in ocorrencias(ex) if o["sou_autor"] and not o["minha"] and o["ciencia"]]
     ids = sorted({o["id_carga_avaliada"] for o in itens if o["id_carga_avaliada"] is not None})
     geo: Dict[int, Optional[str]] = {}
     if ids:

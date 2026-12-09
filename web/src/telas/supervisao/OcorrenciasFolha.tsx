@@ -15,7 +15,7 @@ function Estado({ o }: { o: OcorrenciaDaFolha }) {
   const partes = []
   if (o.tratado) partes.push(<span key="t">tratada {diaMes(o.tratado_em)}</span>)
   if (o.ciente_em) partes.push(<span key="c">ciente {diaMes(o.ciente_em)}</span>)
-  else if (o.autor) partes.push(<span key="s" className="text-alerta">sem ciência</span>)
+  else if (o.autor && o.ciencia) partes.push(<span key="s" className="text-alerta">sem ciência</span>)
   if (!partes.length) return <span className="text-muted-foreground">—</span>
   return <span className="flex flex-wrap gap-x-1.5">{partes.reduce<React.ReactNode[]>((a, p, i) => (i ? [...a, ' · ', p] : [p]), [])}</span>
 }

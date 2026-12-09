@@ -258,6 +258,30 @@ def test_ciente_do_apm_autor(ws, cq):
     assert item["campos"] == {"ciente_em": "2026-11-26T08:00:00.000Z", "ciente_por": USUARIO}
 
 
+def test_sem_ciencia_na_atividade(ws, cq):
+    """D-212: com a ciência de erros desligada na atividade da carga avaliada, a ocorrência não pede o Ciente: some da
+    lista do painel, da camada e da barra, e o Ciente é recusado."""
+    from feixe.core.dados.local import grupos
+
+    with ws.transacao() as ex:
+        ex.executar("UPDATE atividade SET ciencia = 0 WHERE id = 100")
+    with ws.leitura() as ex:
+        o = lq.ocorrencia(ex, cq["autor"])
+        assert o["sou_autor"] and o["ciencia"] is False and o["pode_ciente"] is False
+        assert cq["autor"] not in [x["uuid"] for x in lq.para_ciencia(ex)["pendentes"]]
+        assert grupos.estado_cq(ex)["ciencia"] == 0
+        assert grupos.feedback(ex)["pendentes"] == 0
+    with ws.transacao() as ex:
+        with pytest.raises(ErroDados, match="não tem ciência") as e:
+            lq.ciente(ex, cq["autor"])
+        assert e.value.status == 409
+    # Ligada de novo (ou nula, workspace que ainda não releu as atividades): volta a pedir.
+    with ws.transacao() as ex:
+        ex.executar("UPDATE atividade SET ciencia = NULL WHERE id = 100")
+    with ws.leitura() as ex:
+        assert lq.ocorrencia(ex, cq["autor"])["pode_ciente"] is True
+
+
 def test_visibilidade_do_d66(ws, cq):
     """A revisão seguinte é às cegas: com carga na passagem 13 (revisão 2) eu não vejo a ocorrência da 1009; com
     "incluir correções a serem feitas" (expor_ocorrencias) na 13, vejo as não tratadas como lista de correção."""

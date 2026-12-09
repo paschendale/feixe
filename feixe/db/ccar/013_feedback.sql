@@ -78,3 +78,21 @@ BEGIN
     RETURN NEW;
 END
 $$;
+
+-- Ciência de erros por atividade (D-212): a ocorrência pede o Ciente a quem fez a carga avaliada só quando a atividade
+-- dessa carga tem ciência. O valor inicial liga a ciência em tudo e a desliga nas atividades de Hidrografia, onde a
+-- GGC-DF não dá ciência de erros; depois, quem muda é o gerente, no Catálogo. A carga inicial só roda quando a coluna
+-- nasce: reaplicar a migração não desfaz o que o gerente mudou.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'mapcartacomp' AND table_name = 'atividade' AND column_name = 'ciencia') THEN
+        ALTER TABLE mapcartacomp.atividade ADD COLUMN ciencia boolean NOT NULL DEFAULT true;
+        UPDATE mapcartacomp.atividade a SET ciencia = false
+          FROM mapcartacomp.tema t WHERE t.id = a.id_tema AND t.nome = 'Hidrografia';
+    END IF;
+END
+$$;
+
+COMMENT ON COLUMN mapcartacomp.atividade.ciencia IS
+    'Ciência de erros (D-212): as ocorrências do CQ que apontam uma carga desta atividade pedem o Ciente a quem a fez.';
