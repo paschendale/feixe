@@ -325,7 +325,7 @@ class BarraFeixe(QToolBar):
         titulo, texto = self._dicas[a]
         fim = getattr(self, "_habilitada", {}).get("fim")
         if fim and not a.isEnabled() and a.objectName() in ("feixe_proxima", "feixe_pular", "feixe_concluir"):
-            texto = f"{fim} {texto}"  # desligada porque o trabalho acabou (D-207): a dica diz onde ainda há
+            texto = f"{fim}<br>{texto}"  # desligada porque o trabalho acabou (D-207): a dica diz onde ainda há
         a.setToolTip(_dica(titulo, texto, a.shortcut().toString()))  # o Qt só emite changed se o texto mudar
 
     def todas_acoes(self) -> List[QAction]:
