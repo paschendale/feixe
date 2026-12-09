@@ -3,6 +3,7 @@ em cada passo e nada mudando de etapa sem ação explícita. Transações desfei
 
 from __future__ import annotations
 
+import psycopg2.errors
 import psycopg2.extras
 import pytest
 from feixe.core.dados import ErroDados, ExecutorPg
@@ -30,6 +31,11 @@ def _recusa(ex, fn, *args, **kw):
         fn(ex, *args, **kw)
     ex.cur.execute("ROLLBACK TO SAVEPOINT s")
     return e.value
+
+
+def _cq(cen, **kw):
+    """Etapa de CQ com uma medida: sem atividade ela não se grava (D-211)."""
+    return _etapa("cq", atividades=[next(iter(cen.ativ_cq.values()))], **kw)
 
 
 def _etapa(fase, conta=False, repetivel=True, obrigatoria=True, **kw):
@@ -64,7 +70,7 @@ def test_cenario_df_completo(amb):
     cen, ex = amb
     fluxo = df.criar(ex, "DF", 5, cen.tema, "DF completo", [
         _etapa("aquisicao", conta=True, repetivel=False, atividades=[cen.ativ["aquisicao"]]),
-        _etapa("cq", obrigatoria=False),
+        _cq(cen, obrigatoria=False),
         _etapa("revisao", conta=True, obrigatoria=False),
         _etapa("correcao_inspecao", obrigatoria=False),
         _etapa("correcao_topologica"),
@@ -108,7 +114,7 @@ def test_cenario_go_e_devolucao(amb):
 def test_regras_do_andar(amb):
     cen, ex = amb
     fluxo = df.criar(ex, "DF", 5, cen.tema, "DF regras", [
-        _etapa("aquisicao", conta=True, repetivel=False), _etapa("cq", obrigatoria=False), _etapa("envio_gcq"),
+        _etapa("aquisicao", conta=True, repetivel=False), _cq(cen, obrigatoria=False), _etapa("envio_gcq"),
     ])  # fmt: skip
     lote, e = _folha(ex, "DF", fluxo)
     le = _aberta(ex, lote)
@@ -135,9 +141,9 @@ def test_editar_copiar_e_modelo(amb):
     aq = fluxo["etapas"][0]
     # Reordena e acrescenta; a etapa com passagem não sai nem muda de fase.
     com_ativ = {**aq, "atividades": [cen.ativ["aquisicao"]]}
-    f2 = df.alterar(ex, "DF", fluxo["id"], None, None, [_etapa("cq", obrigatoria=False), com_ativ])
+    f2 = df.alterar(ex, "DF", fluxo["id"], None, None, [_cq(cen, obrigatoria=False), com_ativ])
     assert [x["fase"] for x in f2["etapas"]] == ["cq", "aquisicao"]
-    assert "passagens" in _recusa(ex, df.alterar, "DF", fluxo["id"], None, None, [_etapa("cq")]).mensagem
+    assert "passagens" in _recusa(ex, df.alterar, "DF", fluxo["id"], None, None, [_cq(cen)]).mensagem
     assert (
         "fase não muda"
         in _recusa(
@@ -151,3 +157,55 @@ def test_editar_copiar_e_modelo(amb):
     assert [x["fase"] for x in modelo["etapas"]] == [m["fase"] for m in df.MODELO_CCAR]
     aq_mod = next(x for x in modelo["etapas"] if x["fase"] == "aquisicao")
     assert [a["id"] for a in aq_mod["atividades"]] == [cen.ativ["aquisicao"]]
+
+
+def test_cq_sem_atividade_nao_se_grava(amb):
+    cen, ex = amb
+    aq = _etapa("aquisicao", conta=True, repetivel=False, atividades=[cen.ativ["aquisicao"]])
+    # Pela API (editor de fluxos): recusa ao criar e ao alterar.
+    assert "atividade de CQ" in _recusa(ex, df.criar, "DF", 5, cen.tema, "sem medida", [aq, _etapa("cq")]).mensagem
+    fluxo = df.criar(ex, "DF", 5, cen.tema, "com medida", [aq, _cq(cen)])
+    # A API devolve as atividades da etapa como objetos; o editor manda de volta só os ids.
+    cq = {**fluxo["etapas"][1], "atividades": []}
+    etapas = [{**fluxo["etapas"][0], "atividades": [cen.ativ["aquisicao"]]}, cq]
+    assert "atividade de CQ" in _recusa(ex, df.alterar, "DF", fluxo["id"], None, None, etapas).mensagem
+    # Modelo da CCAR: tema sem medida de CQ ativa no catálogo nasce sem a etapa de CQ.
+    ex.executar("UPDATE mapcartacomp.atividade SET ativo = false WHERE id = ANY(%s)", (list(cen.ativ_cq.values()),))
+    modelo = df.do_modelo(ex, "DF", 5, cen.tema, "Modelo sem CQ")
+    assert "cq" not in [x["fase"] for x in modelo["etapas"]]
+    assert [x["fase"] for x in modelo["etapas"]] == [m["fase"] for m in df.MODELO_CCAR if m["fase"] != "cq"]
+
+
+def test_cq_sem_atividade_recusado_no_banco(amb):
+    """014: escrevendo direto no banco (como a conversão), a conferência no fim da transação recusa o CQ vazio."""
+    cen, ex = amb
+
+    def conferir():
+        ex.cur.execute("SET CONSTRAINTS mapcartacomp.t90_cq_com_atividade IMMEDIATE")
+        ex.cur.execute("SET CONSTRAINTS mapcartacomp.t90_cq_com_atividade DEFERRED")
+
+    def recusa(sql, params):
+        ex.cur.execute("SAVEPOINT s")
+        ex.cur.execute(sql, params)
+        with pytest.raises(psycopg2.errors.CheckViolation, match="precisa de ao menos uma atividade"):
+            conferir()
+        ex.cur.execute("ROLLBACK TO SAVEPOINT s")
+
+    novo = "INSERT INTO mapcartacomp.fluxo_etapa (id_fluxo, ordem, fase, nome) VALUES (%s, 99, 'cq', 'CQ vazio')"
+    recusa(novo, (cen.fluxo,))
+    # Etapa e atividade na mesma transação: passa.
+    ex.cur.execute(novo + " RETURNING id", (cen.fluxo,))
+    nova = ex.cur.fetchone()["id"]
+    ex.cur.execute(
+        "INSERT INTO mapcartacomp.fluxo_etapa_atividade (id_fluxo_etapa, id_atividade) VALUES (%s, %s)",
+        (nova, next(iter(cen.ativ_cq.values()))),
+    )
+    conferir()
+    # Tirar a última atividade de uma etapa de CQ, ou virar CQ uma etapa sem atividade: recusa.
+    recusa("DELETE FROM mapcartacomp.fluxo_etapa_atividade WHERE id_fluxo_etapa = %s", (cen.etapa["cq"],))
+    ex.cur.execute(
+        "INSERT INTO mapcartacomp.fluxo_etapa (id_fluxo, ordem, fase, nome) VALUES (%s, 98, 'revisao', 'R') "
+        "RETURNING id",
+        (cen.fluxo,),
+    )
+    recusa("UPDATE mapcartacomp.fluxo_etapa SET fase = 'cq' WHERE id = %s", (ex.cur.fetchone()["id"],))
