@@ -32,6 +32,7 @@ from qgis.PyQt.QtWidgets import (
     QLabel,
     QLineEdit,
     QMenu,
+    QMessageBox,
     QPushButton,
     QToolBar,
     QToolButton,
@@ -473,6 +474,20 @@ def pedir_anotacao(parent=None, elemento: str = "", folha: str = "") -> Optional
         parent, "Registrar ocorrência", f"Anotação{f' ({onde})' if onde else ''}:", ""
     )
     return texto.strip() if ok else None
+
+
+def avisar_troca_de_atividade(parent=None, titulo: str = "", texto: str = "", botao: str = "") -> None:
+    """A troca automática de atividade (D-213): um aviso que para o trabalho e diz para onde a pessoa está indo, com
+    um botão só. Fechar de outro jeito (Esc, o x da janela) também segue: a troca não é uma pergunta."""
+    caixa = QMessageBox(parent)
+    caixa.setIcon(QMessageBox.Information)
+    caixa.setWindowTitle(f"Feixe · {titulo}")
+    caixa.setTextFormat(Qt.RichText)
+    caixa.setText(texto)
+    ir = caixa.addButton(botao, QMessageBox.AcceptRole)
+    caixa.setDefaultButton(ir)
+    caixa.setEscapeButton(ir)
+    caixa.exec_()
 
 
 class DialogoCredenciais(QDialog):

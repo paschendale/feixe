@@ -40,7 +40,7 @@ from .sync.sincronizar import Sincronizacao, aviso_de_rede, hora_local
 from .sync.trabalhador import Trabalhador
 from .ui import atualizar as atualizar_ui
 from .ui import regras
-from .ui.barra import BarraFeixe, DialogoCredenciais, pedir_anotacao, pedir_observacao
+from .ui.barra import BarraFeixe, DialogoCredenciais, avisar_troca_de_atividade, pedir_anotacao, pedir_observacao
 from .ui.ferramentas import FerramentaFolha, FerramentaPonto, SemSelecao, selecao_wkt
 
 
@@ -89,6 +89,8 @@ class FeixePlugin:
         # Diálogos mínimos do CQ, trocáveis nos testes (headless não abre diálogo).
         self.pedir_observacao = lambda atual="": pedir_observacao(self.iface.mainWindow(), atual)
         self.pedir_anotacao = lambda elemento="", folha="": pedir_anotacao(self.iface.mainWindow(), elemento, folha)
+        self.avisar_troca = lambda t: avisar_troca_de_atividade(self.iface.mainWindow(), **t)
+        self._redirecionando = False  # o aviso da troca (D-213) está aberto: outra sincronização não abre outro
         self._cq = None  # último estado do CQ visto pela barra (amostras, pendentes, ciência)
         self._malha = None  # {no_feixe, escolhidas} da malha de escolher folhas, enquanto ela está no mapa
         # Cargas puladas, por passagem (id_lote_etapa), na ordem em que foram puladas. Só na memória (D-102): voltam
@@ -140,7 +142,7 @@ class FeixePlugin:
         self.barra.abrir_painel.connect(self.abrir_painel)
         self.barra.conta.connect(self.pedir_credenciais)
         self.barra.camadas.connect(self.montar_camadas)
-        self.barra.modo.connect(self.trocar_modo)
+        self.barra.modo.connect(self._trocar_modo_pela_barra)
         self.barra.sincronizar.connect(self.sincronizar_agora)
         self.barra.proxima.connect(self.proxima_carga)
         self.barra.pular.connect(self.pular_carga)
@@ -224,7 +226,7 @@ class FeixePlugin:
             self.rotulo_status = None
         dispatch.encerrar()
 
-    def _montar_no_qgis(self, eu, responsaveis, supervisao, execucao, gpkg, modos=None, base=None):
+    def _montar_no_qgis(self, eu, responsaveis, supervisao, execucao, gpkg, modos=None, base=None, ligar=True):
         """A montagem pedida pela barra ou pelo painel: o grupo Feixe (todo, ou só os `modos`, D-197) e, junto, as
         ações do CQ e a atividade ativa na barra. Na primeira montagem, a atividade ativa é a da carga atual (D-195)."""
         preferidas = []
@@ -243,6 +245,7 @@ class FeixePlugin:
             preferidas,
             modos,
             base,
+            ligar,
         )
         if not modos or "execucao" in modos:
             self._progresso_ativa = {}
@@ -462,6 +465,7 @@ class FeixePlugin:
             # supervisor, a recusa que desfez o local) e as da supervisão, o que o push gravou lá.
             camadas.recarregar_cargas()
             self._atualizar_cq()
+            self._trabalho_chegou()
         for aviso in est.get("avisos") or []:
             self.iface.messageBar().pushMessage("Feixe", aviso, Qgis.Warning, 10)
 
@@ -643,7 +647,8 @@ class FeixePlugin:
         return self._executar(rotas_cargas.proxima, referencia, excluir(), id_lote, ativas)
 
     def _sem_proxima(self):
-        """Acabaram as cargas da atividade ativa: diz onde ainda há trabalho, sem trocar sozinho (D-195)."""
+        """Acabaram as cargas da atividade ativa e a troca automática não aconteceu (D-213): diz onde ainda há
+        trabalho (fora do modo Executar) ou que acabou tudo, e a barra esmaece (D-207)."""
         a = camadas.ativa()
         if a is None:
             self.iface.messageBar().pushMessage("Feixe", "Você não tem carga pendente.", Qgis.Info, 5)
@@ -658,7 +663,7 @@ class FeixePlugin:
             return
         r = self._proxima(camadas.carga_selecionada() or camadas.carga_atual())
         if r is not None and r["carga"] is None:
-            self._sem_proxima()
+            self._fim_da_atividade()
 
     def concluir_carga(self):
         """Conclui a carga selecionada em Minhas cargas (escolha à mão) ou, sem seleção, a carga atual, e passa para a
@@ -695,7 +700,7 @@ class FeixePlugin:
         if prox is not None and prox["carga"] is None:
             camadas.definir_atual(None)  # a concluída não fica como atual: Concluir de novo não teria o que concluir
             if not f:
-                self._sem_proxima()
+                self._fim_da_atividade()
 
     def pular_carga(self, id_carga=None):
         """Deixa a carga para depois: ela volta no fim da fila da folha (ou quando o QGIS reabre). Só na memória."""
@@ -898,9 +903,9 @@ class FeixePlugin:
             Qgis.Info, 6,
         )  # fmt: skip
 
-    def _ativa_mudou(self):
+    def _ativa_mudou(self, avisar=True):
         """Outra atividade: a carga atual de outra atividade deixa de ser a atual (Concluir sem seleção não pode
-        concluir uma carga que não está à vista), e a barra diz o que fazer."""
+        concluir uma carga que não está à vista), e a barra diz o que fazer (sem `avisar`, quem chama já disse)."""
         a = camadas.ativa()
         if a is None:
             return
@@ -909,6 +914,8 @@ class FeixePlugin:
         if carga is not None and carga.get("id_atividade") not in a["atividades"]:
             camadas.definir_atual(None)
             self._passagem_atual = (None, None)
+        if not avisar:
+            return
         falta = self._ler(lgrupos.pendentes_por_atividade, {}) or {}
         p = lgrupos.somar_pendentes(falta, a["atividades"])
         proximo = "Próxima ocorrência" if a["correcao"] and not p["cargas"] else "Próxima carga"
@@ -928,6 +935,57 @@ class FeixePlugin:
         if chave is not None and chave != camadas.chave_ativa():
             camadas.ativar(chave)
             self._mostrar_atividade()
+
+    # --- troca de atividade quando o trabalho acaba (D-213) --------------------------------------------------------
+    # Acabou a atividade ativa e há trabalho em outra: o Feixe leva a pessoa para a outra, com um aviso que para o
+    # trabalho e diz para onde ela vai (só a barra mudando, ela podia seguir nas camadas da antiga). Só no modo
+    # Executar: no Avaliar a troca espera a volta ao Executar. Sem trabalho em nenhuma, a barra esmaece (D-207).
+    def _fim_da_atividade(self):
+        """Concluir ou Próxima carga sem carga pendente na atividade ativa."""
+        if not self._redirecionar():
+            self._sem_proxima()
+
+    def _redirecionar(self) -> bool:
+        """Se a atividade ativa não tem mais nada pendente e outra tem, avisa e vai para a outra: liga o subgrupo dela e
+        leva o mapa à primeira carga (ou ocorrência, na correção de inspeção). Devolve se trocou."""
+        if self._redirecionando or not self.barra or camadas.modo_atual() != "execucao":
+            return False
+        subs = self._atividades()
+        ativa = next((s for s in subs if s["chave"] == camadas.chave_ativa()), None)
+        para = regras.atividade_para_redirecionar(ativa, subs)
+        if para is None:
+            return False
+        self._redirecionando = True
+        try:
+            self.avisar_troca(regras.texto_troca_de_atividade(ativa["rotulo"] if ativa else None, para))
+        finally:
+            self._redirecionando = False
+        if camadas.chave_ativa() != para["chave"]:
+            camadas.ativar(para["chave"])
+            self._ativa_mudou(avisar=False)
+        if para["correcao"] and not para["pendentes"]["cargas"]:
+            self.proxima_ocorrencia()
+        else:
+            self._proxima(None)
+        self._mostrar_atividade()
+        return True
+
+    def _trabalho_chegou(self):
+        """A sincronização mudou o workspace. Carga numa atividade sem subgrupo na Execução: monta a Execução de novo,
+        sem trocar o modo, para ela aparecer no seletor; e quem já tinha terminado a atividade ativa vai para a que
+        tem trabalho, com o aviso (D-213)."""
+        if self._ws is None or not camadas.tem_modo("execucao"):
+            return
+        grupos = self._ler(lgrupos.execucao, None)
+        montadas = [s["chave"] for s in camadas.subgrupos_execucao()]
+        if grupos and regras.ha_atividade_nova(montadas, grupos) and not camadas.execucao_em_edicao():
+            try:
+                r = self._montar_no_qgis(self.ctx.eu(), [], None, grupos, self._ws.caminho, ["execucao"], ligar=False)
+                self.broker.publicar("qgis", {"acao": "camadas", **r, "avisos": []})
+            except Exception as e:  # noqa: BLE001 - sem a remontagem, a atividade nova aparece na próxima montagem
+                log.erro(f"montar a atividade nova: {e}")
+        self._redirecionar()
+        self._mostrar_atividade()
 
     def _lotes_da_correcao_ativa(self):
         """Com uma correção de inspeção como atividade ativa, as folhas dela (Próxima ocorrência fica nelas); senão
@@ -1563,6 +1621,13 @@ class FeixePlugin:
                 "Feixe", regras.texto_camadas(r.get("modos") or [], modo), Qgis.Success, 4
             )
         return r
+
+    def _trocar_modo_pela_barra(self, chave):
+        """A seta do botão de camadas. Voltando ao Executar com a atividade ativa terminada e trabalho em outra (a
+        sincronização trouxe enquanto a pessoa avaliava), a troca automática acontece agora (D-213)."""
+        self.trocar_modo(chave)
+        if chave == "execucao":
+            self._redirecionar()
 
     def trocar_modo(self, chave):
         """Seta do botão de camadas: liga o subgrupo do modo (Execução, Controle de qualidade ou Supervisão). O modo
