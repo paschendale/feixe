@@ -1,4 +1,4 @@
--- 013: etapa de CQ sem atividade não existe (D-211). Uma etapa de CQ sem medida a inspecionar não tem o que sortear: a
+-- 014: etapa de CQ sem atividade não existe (D-211). Uma etapa de CQ sem medida a inspecionar não tem o que sortear: a
 -- folha que entra nela fica parada, sem planos nem cargas. O editor de fluxos e a API já recusam; aqui a regra vale
 -- também para quem escreve direto no banco (foi assim que a conversão do DF deixou o CQ do fluxo de nome local vazio).
 -- A conferência é adiada para o fim da transação, porque a etapa é gravada antes das atividades dela, e roda quando a

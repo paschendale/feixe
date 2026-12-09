@@ -140,7 +140,7 @@ def _gravar_etapas(ex: Executor, id_fluxo: int, etapas: List[Dict]) -> None:
     A ordem é a da lista; a unicidade de (fluxo, ordem) é adiada para permitir reordenar. A sub-equipe da etapa
     (`id_sub_equipe`, D-194) só muda quando vem na etapa: a cópia de outra unidade não leva a sub-equipe."""
     uf = ex.um("SELECT uf FROM mapcartacomp.fluxo WHERE id = %s", (id_fluxo,))["uf"]
-    # Só a unicidade da ordem é adiada aqui: a conferência do CQ com atividade (013) fica para o fim da transação.
+    # Só a unicidade da ordem é adiada aqui: a conferência do CQ com atividade (014) fica para o fim da transação.
     ex.executar(f"SET CONSTRAINTS {_ORDEM_UNICA} DEFERRED")
     atuais = {
         r["id"]: r
