@@ -80,3 +80,30 @@ def test_cq_de_fluxo_de_outra_unidade_nao_abre(amb):  # noqa: F811
         dcf.fluxo(ex, "BA", cen.fluxo)
     assert e.value.status == 404
     assert dcf.fluxo(ex, None, cen.fluxo)["id_fluxo"] == cen.fluxo  # gerente vê todas
+
+
+def test_cq_convertido_sem_decisao_conta_pela_revisao_seguinte(amb):  # noqa: F811
+    """Como no DF convertido: o CQ concluído sem decisão gravada seguido da aquisição reaberta na revisão seguinte é
+    nova revisão; seguido da correção de inspeção ou de uma revisão pontual, na mesma revisão, é aprovada."""
+    cen, ex = amb
+    voltou, seguiu, pontual = cen.lote, _folha(cen, ex, "2535"), _folha(cen, ex, "2536")
+    for lote in (voltou, seguiu, pontual):
+        _passagem(cen, lote, "aquisicao", "concluida")
+        _passagem(cen, lote, "cq", "concluida")
+    _passagem(cen, voltou, "aquisicao", "em_andamento")
+    _passagem(cen, seguiu, "correcao_inspecao", "em_andamento")
+    cen.etapa["revisao"] = ex.um(
+        "INSERT INTO mapcartacomp.fluxo_etapa (id_fluxo, ordem, fase, nome, repetivel) "
+        "VALUES (%s, 99, 'revisao', 'Revisão pontual', true) RETURNING id",
+        (cen.fluxo,),
+    )["id"]
+    _passagem(cen, pontual, "revisao", "em_andamento")
+
+    lotes = {lo["id_lote"]: lo for lo in dcf.fluxo(ex, "DF", cen.fluxo)["lotes"]}
+    (pv,) = lotes[voltou]["passagens"]
+    assert pv["decisao"] == "reprovada" and pv["folha_revisao"].endswith("-1")
+    assert lotes[voltou]["agora"]["folha_revisao"].endswith("-2")
+    assert lotes[voltou]["estado"] == "nova_revisao"
+    assert [p["decisao"] for p in lotes[seguiu]["passagens"]] == ["aprovada"]
+    assert [p["decisao"] for p in lotes[pontual]["passagens"]] == ["aprovada"]
+    assert lotes[pontual]["agora"]["folha_revisao"].endswith("-1")

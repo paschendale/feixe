@@ -17,10 +17,13 @@ def _passagem(decisao, planos, faltam=0):
 def test_decisao_gravada_ou_deduzida_pelo_que_abriu_depois():
     assert dcf.decisao({"situacao": "em_andamento", "resultado": None}) is None
     assert dcf.decisao({"situacao": "concluida", "resultado": "reprovada"}) == "reprovada"
-    assert dcf.decisao({"situacao": "concluida", "resultado": "aprovada", "fase_seguinte": "revisao"}) == "aprovada"
-    assert dcf.decisao({"situacao": "concluida", "resultado": None, "fase_seguinte": "revisao"}) == "reprovada"
-    assert dcf.decisao({"situacao": "concluida", "resultado": None, "fase_seguinte": "correcao_inspecao"}) == "aprovada"
-    assert dcf.decisao({"situacao": "concluida", "resultado": None, "fase_seguinte": None}) == "aprovada"
+    sem = {"situacao": "concluida", "resultado": None, "revisao": 1}
+    assert dcf.decisao({**sem, "resultado": "aprovada", "revisao_seguinte": 2}) == "aprovada"  # a gravada vale
+    # Sem decisão gravada (convertida do DF): a nova revisão reabre a aquisição na revisão seguinte (cq(1) >
+    # aquisicao(2)); a correção de inspeção ou uma revisão pontual na mesma revisão é aprovada; sem seguinte, também.
+    assert dcf.decisao({**sem, "revisao_seguinte": 2}) == "reprovada"
+    assert dcf.decisao({**sem, "revisao_seguinte": 1}) == "aprovada"
+    assert dcf.decisao({**sem, "revisao_seguinte": None}) == "aprovada"
 
 
 def test_estado_pela_passagem_mais_recente():

@@ -10,7 +10,9 @@ Estado do lote em relação ao CQ, pela passagem de CQ mais recente (as puladas 
 - `em_avaliacao`: a passagem está aberta e falta avaliar amostra (ou ainda não há amostras sorteadas);
 - `esperando`: aberta, com todas as amostras avaliadas: espera Aprovar ou Nova revisão (Esperando você);
 - `aprovada` / `nova_revisao`: o supervisor decidiu. A passagem concluída sem decisão gravada (concluída à mão, ou
-  convertida do DF) conta pelo que abriu em seguida: uma revisão é `nova_revisao`, o resto é `aprovada`.
+  convertida do DF) conta pelo que abriu em seguida: uma passagem na revisão seguinte é `nova_revisao` (a nova revisão
+  reabre a etapa que conta revisão, que no DF é a aquisição, na revisão seguinte); o resto é `aprovada`, inclusive uma
+  revisão pontual na mesma revisão.
 """
 
 from __future__ import annotations
@@ -24,12 +26,14 @@ ABERTAS = ("pendente", "em_andamento")
 
 
 def decisao(p: Dict) -> Optional[str]:
-    """`aprovada`, `reprovada` ou None (passagem aberta). Sem decisão gravada, a fase da passagem seguinte decide."""
+    """`aprovada`, `reprovada` ou None (passagem aberta). Sem decisão gravada, a passagem seguinte decide: na revisão
+    seguinte, a folha voltou (`reprovada`)."""
     if p["situacao"] in ABERTAS:
         return None
     if p.get("resultado") in ("aprovada", "reprovada"):
         return p["resultado"]
-    return "reprovada" if p.get("fase_seguinte") == "revisao" else "aprovada"
+    seguinte = p.get("revisao_seguinte")
+    return "reprovada" if seguinte is not None and seguinte > (p.get("revisao") or 0) else "aprovada"
 
 
 def estado(passagens: List[Dict]) -> str:
@@ -81,12 +85,14 @@ def fluxo(ex: Executor, uf: Optional[str], id_fluxo: int) -> Dict:
         (id_fluxo,),
     )
     passagens = ex.todos(
-        "SELECT le.id AS id_lote_etapa, le.id_lote, le.situacao, le.resultado, le.concluida_em AS decidida_em, "
-        "fe.nome AS etapa, mapcartacomp.f_rotulo(l.tipo, l.nome, le.revisao) AS folha_revisao, "
-        "(SELECT fx.fase FROM mapcartacomp.lote_etapa x JOIN mapcartacomp.fluxo_etapa fx ON fx.id = x.id_fluxo_etapa "
-        "WHERE x.id_lote = le.id_lote AND x.id > le.id ORDER BY x.id LIMIT 1) AS fase_seguinte "
+        "SELECT le.id AS id_lote_etapa, le.id_lote, le.situacao, le.resultado, le.revisao, "
+        "le.concluida_em AS decidida_em, fe.nome AS etapa, "
+        "mapcartacomp.f_rotulo(l.tipo, l.nome, le.revisao) AS folha_revisao, "
+        "s.revisao AS revisao_seguinte "
         "FROM mapcartacomp.lote_etapa le JOIN mapcartacomp.lote l ON l.id = le.id_lote "
         "JOIN mapcartacomp.fluxo_etapa fe ON fe.id = le.id_fluxo_etapa "
+        "LEFT JOIN LATERAL (SELECT x.revisao FROM mapcartacomp.lote_etapa x "
+        "WHERE x.id_lote = le.id_lote AND x.id > le.id AND x.situacao <> 'pulada' ORDER BY x.id LIMIT 1) s ON true "
         "WHERE l.id_fluxo = %s AND fe.fase = 'cq' AND le.situacao <> 'pulada' ORDER BY le.id_lote, le.id",
         (id_fluxo,),
     )
