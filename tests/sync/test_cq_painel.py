@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import datetime as dt
 
+import pytest
 from feixe.core.dados.local import cq as lq
 
 from tests.sync.conftest import USUARIO
@@ -32,6 +33,7 @@ def test_resumo_por_folha_e_elemento(ws, cq):  # noqa: F811
     assert a["ultima"] == dt.datetime(2026, 11, 25, 9, 0, tzinfo=UTC)
 
 
+@pytest.mark.usefixtures("ciencia_ligada")
 def test_para_ciencia_so_as_da_minha_carga(ws, cq):  # noqa: F811
     with ws.leitura() as ex:
         r = lq.para_ciencia(ex)
@@ -47,6 +49,7 @@ def test_para_ciencia_so_as_da_minha_carga(ws, cq):  # noqa: F811
         assert [o["uuid"] for o in lq.para_ciencia(ex)["pendentes"]] == [cq["autor"]]
 
 
+@pytest.mark.usefixtures("ciencia_ligada")
 def test_ciente_em_todas_da_folha(ws, cq):  # noqa: F811
     with ws.transacao(dt.datetime(2026, 11, 25, 10, 0, tzinfo=UTC)) as ex:
         r = lq.ciente_da_folha(ex, 1)

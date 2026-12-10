@@ -34,9 +34,11 @@ import math
 import struct
 from typing import Any, Dict, List, Optional
 
+from ... import recursos
 from .. import ErroDados
 from . import ABERTAS, SQL_ABERTAS, carga_da_folha, converter, rotulo
 from . import cargas as lc
+from . import grupos as lg
 
 STATUS = {1: "conforme", 0: "não conforme"}
 _NADA = object()
@@ -220,18 +222,21 @@ def em_correcao(ex) -> Dict[int, Dict]:
     return {r["id_lote"]: r for r in linhas}
 
 
-_OCORRENCIA = (
-    "i.id, i.uuid, i.id_lote, i.id_lote_etapa, i.id_carga_trabalho, i.id_carga_avaliada, i.elemento, i.anotacao, "
-    "i.responsavel, i.tratado, i.tratado_em, i.tratado_por, i.ciente_em, i.ciente_por, i.criado_em, "
-    "i.cx AS x, i.cy AS y, i.sujo, le.revisao, "
-    f"(CASE WHEN le.id IS NULL THEN l.nome ELSE {rotulo()} END) AS folha_revisao, fe.nome AS etapa, "
-    "le.situacao AS situacao_etapa, ca.responsavel AS autor, cq.responsavel AS responsavel_carga_cq, "
-    "coalesce(aa.ciencia, 1) <> 0 AS ciencia "
-    "FROM cq_inspecao i JOIN lote l ON l.id = i.id_lote "
-    "LEFT JOIN lote_etapa le ON le.id = i.id_lote_etapa LEFT JOIN fluxo_etapa fe ON fe.id = le.id_fluxo_etapa "
-    "LEFT JOIN carga_trabalho ca ON ca.id = i.id_carga_avaliada LEFT JOIN atividade aa ON aa.id = ca.id_atividade "
-    "LEFT JOIN carga_trabalho cq ON cq.id = i.id_carga_trabalho "
-)
+def _ocorrencia_sql() -> str:
+    """As colunas e as junções de uma ocorrência. Função, não constante: a ciência de erros (D-212) depende da chave
+    do Feixe (`recursos`, D-218), lida na hora."""
+    return (
+        "i.id, i.uuid, i.id_lote, i.id_lote_etapa, i.id_carga_trabalho, i.id_carga_avaliada, i.elemento, i.anotacao, "
+        "i.responsavel, i.tratado, i.tratado_em, i.tratado_por, i.ciente_em, i.ciente_por, i.criado_em, "
+        "i.cx AS x, i.cy AS y, i.sujo, le.revisao, "
+        f"(CASE WHEN le.id IS NULL THEN l.nome ELSE {rotulo()} END) AS folha_revisao, fe.nome AS etapa, "
+        "le.situacao AS situacao_etapa, ca.responsavel AS autor, cq.responsavel AS responsavel_carga_cq, "
+        f"{lg.com_ciencia('aa')} AS ciencia "
+        "FROM cq_inspecao i JOIN lote l ON l.id = i.id_lote "
+        "LEFT JOIN lote_etapa le ON le.id = i.id_lote_etapa LEFT JOIN fluxo_etapa fe ON fe.id = le.id_fluxo_etapa "
+        "LEFT JOIN carga_trabalho ca ON ca.id = i.id_carga_avaliada LEFT JOIN atividade aa ON aa.id = ca.id_atividade "
+        "LEFT JOIN carga_trabalho cq ON cq.id = i.id_carga_trabalho "
+    )
 
 
 def _ocorrencia(ex, linha: Optional[Dict], correcao: Optional[Dict[int, Dict]] = None) -> Optional[Dict]:
@@ -259,7 +264,7 @@ def _ocorrencia(ex, linha: Optional[Dict], correcao: Optional[Dict[int, Dict]] =
 
 def ocorrencias(ex, id_lote: Optional[int] = None, id_lote_etapa: Optional[int] = None) -> List[Dict]:
     """As ocorrências que eu posso ver (D-66), da folha (`id_lote`) ou da passagem de CQ (`id_lote_etapa`)."""
-    sql = f"SELECT {_OCORRENCIA}WHERE {_visivel()}"
+    sql = f"SELECT {_ocorrencia_sql()}WHERE {_visivel()}"
     params: list = [ex.usuario] * _N_VISIVEL
     if id_lote is not None:
         sql += " AND i.id_lote = ?"
@@ -275,7 +280,7 @@ def ocorrencias(ex, id_lote: Optional[int] = None, id_lote_etapa: Optional[int] 
 def ocorrencia(ex, uuid: str) -> Optional[Dict]:
     """Uma ocorrência visível, pelo uuid (a criada offline ainda não tem id da CCAR)."""
     return _ocorrencia(
-        ex, ex.um(f"SELECT {_OCORRENCIA}WHERE i.uuid = ? AND {_visivel()}", (uuid, *([ex.usuario] * _N_VISIVEL)))
+        ex, ex.um(f"SELECT {_ocorrencia_sql()}WHERE i.uuid = ? AND {_visivel()}", (uuid, *([ex.usuario] * _N_VISIVEL)))
     )
 
 
@@ -377,14 +382,19 @@ def apagar(ex, uuid: str) -> Dict:
     return {"apagada": uuid, "id": linha["id"], "id_carga_trabalho": linha["id_carga_trabalho"]}
 
 
+CIENCIA_DESLIGADA = "a ciência de erros está desligada nesta versão do Feixe"
+
+
 def ciente(ex, uuid: str) -> Dict:
     """Ciência do operador autor da carga apontada pela ocorrência (D-66). De novo, não faz nada."""
     linha = ex.um(
-        "SELECT i.uuid, i.ciente_em, ca.responsavel AS autor, coalesce(a.ciencia, 1) <> 0 AS ciencia "
+        f"SELECT i.uuid, i.ciente_em, ca.responsavel AS autor, {lg.com_ciencia()} AS ciencia "
         "FROM cq_inspecao i LEFT JOIN carga_trabalho ca ON ca.id = i.id_carga_avaliada "
         "LEFT JOIN atividade a ON a.id = ca.id_atividade WHERE i.uuid = ?",
         (uuid,),
     )
+    if not recursos.ciencia():
+        raise ErroDados(CIENCIA_DESLIGADA, 409)
     if not linha:
         raise ErroDados("ocorrência não encontrada", 404)
     if linha["autor"] != ex.usuario:
@@ -493,6 +503,8 @@ def proxima_amostra(
 def ciente_da_folha(ex, id_lote: int) -> Dict:
     """Ciente em todas desta folha: dá ciência, numa transação, de todas as ocorrências da folha que apontam carga
     minha e ainda não têm ciência. Volta quantas."""
+    if not recursos.ciencia():
+        raise ErroDados(CIENCIA_DESLIGADA, 409)
     feitas = [o["uuid"] for o in ocorrencias(ex, id_lote) if o["pode_ciente"]]
     for u in feitas:
         ciente(ex, u)

@@ -10,7 +10,7 @@ O Feixe guarda no computador de cada pessoa uma cópia do trabalho dela: as carg
 ## Sem rede
 
 - O ponto do botão **Conectar** fica laranja e o QGIS avisa que o Feixe está offline.
-- Quem executa e quem avalia continuam trabalhando normalmente: próxima carga, concluir, pular, desfazer, avaliar, registrar ocorrência, ciente, tratada.
+- Quem executa e quem avalia continuam trabalhando normalmente: próxima carga, concluir, pular, desfazer, avaliar, registrar ocorrência, tratada.
 - O que é feito fica guardado e vai quando a conexão voltar. O Feixe testa a conexão sozinho a cada minuto.
 - A supervisão precisa do banco: sem ele, o painel avisa e mostra só o que é da execução.
 

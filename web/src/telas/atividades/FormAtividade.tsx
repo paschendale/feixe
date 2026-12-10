@@ -7,6 +7,7 @@ import { Select } from '@/components/ui/select'
 import type { Atividade, Catalogo } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
 import { GERACAO, nivelGrade } from '@/lib/formato'
+import { useCienciaLigada } from '@/lib/sessao'
 import { enviar } from '@/lib/useApi'
 
 type Campos = Pick<Atividade, 'cod_projeto' | 'id_tema' | 'fase' | 'nome' | 'geracao' | 'grade_nivel' | 'id_medidadequalidade' | 'ativo' | 'ciencia'>
@@ -30,6 +31,7 @@ function vazio(c: Catalogo): Campos {
 // Criar ou alterar uma atividade (só gerente). Com cargas ou em fluxo, projeto, tema, fase e medida ficam travados.
 export function FormAtividade({ catalogo, atividade, aberto, fechar }: { catalogo: Catalogo; atividade: Atividade | null; aberto: boolean; fechar: () => void }) {
   const avisar = useAvisar()
+  const ciencia = useCienciaLigada()
   const [f, setF] = useState<Campos>(() => vazio(catalogo))
   const [ocupado, setOcupado] = useState(false)
   useEffect(() => {
@@ -136,7 +138,7 @@ export function FormAtividade({ catalogo, atividade, aberto, fechar }: { catalog
           <label className="col-span-2 flex items-center gap-2">
             <input type="checkbox" checked={f.ativo} onChange={(e) => mudar('ativo', e.target.checked)} /> Ativa (aparece para as GGCs montarem fluxos)
           </label>
-          {f.fase !== 'cq' && (
+          {f.fase !== 'cq' && ciencia && (
             <label className="col-span-2 flex items-center gap-2">
               <input type="checkbox" checked={f.ciencia} onChange={(e) => mudar('ciencia', e.target.checked)} /> Ciência de erros (quem faz a carga recebe as ocorrências do CQ para dar Ciente)
             </label>

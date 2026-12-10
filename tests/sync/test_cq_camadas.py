@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import sqlite3
 
+import pytest
 from feixe.core.dados.local import cq as lq
 from feixe.core.dados.local import grupos as lg
 from feixe.sync import esquema
@@ -56,6 +57,7 @@ def test_ocorrencia_so_no_ponto_aparece_na_camada_do_elemento_avaliado(ws, cq): 
     assert linha["id_carga_amostra"] is None
 
 
+@pytest.mark.usefixtures("ciencia_ligada")
 def test_filtros_das_camadas_do_cq(ws, cq):  # noqa: F811
     with ws.transacao() as ex:
         nova = lq.registrar(ex, -47.89, -15.79, 4001, "minha")["ocorrencia"]["uuid"]
@@ -66,7 +68,7 @@ def test_filtros_das_camadas_do_cq(ws, cq):  # noqa: F811
         # Ocorrências do avaliador: as das minhas amostras abertas (as vindas da CCAR estão na 4003, de outro).
         assert _ids(ex, "cq_inspecao", lg.filtro_ocorrencias(200), "uuid") == [nova]
         # Para ciência: a que aponta a minha carga 1001, sem ciência.
-        assert _ids(ex, "cq_inspecao", lg.FILTRO_CIENCIA, "uuid") == [cq["autor"]]
+        assert _ids(ex, "cq_inspecao", lg.filtro_ciencia(), "uuid") == [cq["autor"]]
         # Correção: nada sem "incluir correções a serem feitas".
         assert _ids(ex, "cq_inspecao", lg.filtro_correcoes(), "uuid") == []
     with ws.transacao() as ex:
@@ -74,7 +76,7 @@ def test_filtros_das_camadas_do_cq(ws, cq):  # noqa: F811
         ex.gravar_remoto("lote_etapa", {**ex.um("SELECT * FROM lote_etapa WHERE id = 13"), "expor_ocorrencias": True,
                                         "atualizado_em": VERSAO})  # fmt: skip
     with ws.leitura() as ex:
-        assert _ids(ex, "cq_inspecao", lg.FILTRO_CIENCIA, "uuid") == []
+        assert _ids(ex, "cq_inspecao", lg.filtro_ciencia(), "uuid") == []
         # A revisão 13 (com carga minha) expõe as não tratadas da folha 2534: todas menos a tratada.
         esperadas = sorted([cq["autor"], cq["outro"], nova])
         assert _ids(ex, "cq_inspecao", lg.filtro_correcoes(), "uuid") == esperadas
@@ -98,6 +100,7 @@ def test_subgrupos_da_execucao_com_elementos_e_correcoes(ws, cq):  # noqa: F811
     assert [p["tipo"] for p in plano] == ["producao", "cq"] and plano[0]["correcoes"]
 
 
+@pytest.mark.usefixtures("ciencia_ligada")
 def test_estado_do_cq_para_a_barra(ws, cq):  # noqa: F811
     with ws.leitura() as ex:
         assert lg.estado_cq(ex) == {"amostras": 2, "pendentes": 2, "ciencia": 1, "correcao": 0, "correcao_pendentes": 0}
@@ -134,6 +137,7 @@ def test_migracao_5_para_6_cria_as_views_do_cq(tmp_path):
         w.fechar()
 
 
+@pytest.mark.usefixtures("ciencia_ligada")
 def test_feedback_do_cq_independe_da_atividade_e_da_passagem(ws, cq):  # noqa: F811
     """D-208: a ocorrência que aponta uma carga minha espera a ciência mesmo com a passagem dela encerrada e a carga
     noutra atividade que não a ativa (quem já passou para outro tema continua recebendo). Depois do Ciente, sai de
@@ -149,7 +153,7 @@ def test_feedback_do_cq_independe_da_atividade_e_da_passagem(ws, cq):  # noqa: F
         lq.ciente(ex, cq["autor"])
     with ws.leitura() as ex:
         assert lg.feedback(ex) == {"pendentes": 0, "cientes": 1, "uuids": [cq["autor"]]}  # a base serve à Com ciência
-        assert _ids(ex, "cq_inspecao", lg.FILTRO_CIENTES, "uuid") == [cq["autor"]]
+        assert _ids(ex, "cq_inspecao", lg.filtro_cientes(), "uuid") == [cq["autor"]]
     with ws.transacao() as ex:
         ex.executar("UPDATE cq_inspecao SET ciente_em = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-40 days') "
                     "WHERE uuid = ?", (cq["autor"],))  # fmt: skip

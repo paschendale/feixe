@@ -1,0 +1,23 @@
+"""Recursos do Feixe que podem ser desligados no build, sem mexer no banco.
+
+- `CIENCIA_DE_ERROS` (D-66, D-208, D-212): o operador recebe as ocorrências do CQ nas suas cargas e marca Ciente.
+  Desligada desde a v0.1.0-rc.14 (D-215): o fluxo vai ser repensado antes de voltar. Desligada, nenhuma atividade
+  pede Ciente (como se todas tivessem `ciencia` falsa): sem o grupo Feedback do CQ, sem o Ciente na barra, sem Para
+  ciência no painel, e as rotas de Ciente recusam. O banco fica como está (`atividade.ciencia`, `ciente_em`), e os
+  Cientes já dados continuam lá; a sincronização leva os que ficaram na outbox.
+
+Lidos na hora do uso (nunca copiados para constantes de módulo), para os testes poderem ligar e desligar.
+"""
+
+from __future__ import annotations
+
+CIENCIA_DE_ERROS = False
+
+
+def ciencia() -> bool:
+    return CIENCIA_DE_ERROS
+
+
+def todos() -> dict:
+    """O que vai ao painel (`/api/status`), para ele esconder o que está desligado."""
+    return {"ciencia": ciencia()}

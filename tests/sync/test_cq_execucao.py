@@ -283,6 +283,7 @@ def test_ocorrencia_nao_muda_com_a_passagem_de_cq_encerrada(ws, cq):
         assert lq.ocorrencia(ex, u)["pode_editar"] is False
 
 
+@pytest.mark.usefixtures("ciencia_ligada")
 def test_ciente_do_apm_autor(ws, cq):
     hora = dt.datetime(2026, 11, 26, 8, 0, tzinfo=UTC)
     with ws.leitura() as ex:
@@ -301,6 +302,7 @@ def test_ciente_do_apm_autor(ws, cq):
     assert item["campos"] == {"ciente_em": "2026-11-26T08:00:00.000Z", "ciente_por": USUARIO}
 
 
+@pytest.mark.usefixtures("ciencia_ligada")
 def test_sem_ciencia_na_atividade(ws, cq):
     """D-212: com a ciência de erros desligada na atividade da carga avaliada, a ocorrência não pede o Ciente: some da
     lista do painel, da camada e da barra, e o Ciente é recusado."""
@@ -323,6 +325,29 @@ def test_sem_ciencia_na_atividade(ws, cq):
         ex.executar("UPDATE atividade SET ciencia = NULL WHERE id = 100")
     with ws.leitura() as ex:
         assert lq.ocorrencia(ex, cq["autor"])["pode_ciente"] is True
+
+
+def test_ciencia_desligada_no_feixe(ws, cq):
+    """D-218: com a ciência de erros desligada no Feixe, nenhuma atividade pede o Ciente (mesmo com `ciencia` ligada
+    nela): nada para ciência no painel, na camada e na barra, o Ciente é recusado e nada vai para a outbox. O que já
+    estava gravado (`ciente_em`) fica como está."""
+    from feixe.core.dados.local import grupos
+
+    with ws.leitura() as ex:
+        o = lq.ocorrencia(ex, cq["autor"])
+        assert o["sou_autor"] and o["ciencia"] is False and o["pode_ciente"] is False
+        assert lq.para_ciencia(ex) == {"pendentes": [], "cientes": [], "dias": 30}
+        assert grupos.estado_cq(ex)["ciencia"] == 0
+        assert grupos.feedback(ex) == {"pendentes": 0, "cientes": 0, "uuids": []}
+        assert ex.todos(f"SELECT uuid FROM cq_inspecao WHERE {grupos.filtro_ciencia()}") == []
+        assert ex.todos(f"SELECT uuid FROM cq_inspecao WHERE {grupos.filtro_cientes()}") == []
+    with ws.transacao() as ex:
+        with pytest.raises(ErroDados, match="desligada") as e:
+            lq.ciente(ex, cq["autor"])
+        assert e.value.status == 409
+        with pytest.raises(ErroDados, match="desligada"):
+            lq.ciente_da_folha(ex, 1)
+    assert _outbox(ws) == []
 
 
 def test_visibilidade_do_d66(ws, cq):

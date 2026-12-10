@@ -5,17 +5,19 @@ import { Colunas, Nota, Tabela } from '@/components/ds'
 import type { OcorrenciaDaFolha, OcorrenciasDaFolha } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
 import { diaMes, nomeCompleto, nomeCurto, num, plural } from '@/lib/formato'
-import { useSessao } from '@/lib/sessao'
+import { useCienciaLigada, useSessao } from '@/lib/sessao'
 import { enviar, useApi } from '@/lib/useApi'
 
 const MOSTRAR = 8
 
 // Ciência do operador e tratamento (correção de inspeção, D5): o que já aconteceu com a ocorrência.
 function Estado({ o }: { o: OcorrenciaDaFolha }) {
+  const ciencia = useCienciaLigada()
   const partes = []
   if (o.tratado) partes.push(<span key="t">tratada {diaMes(o.tratado_em)}</span>)
-  if (o.ciente_em) partes.push(<span key="c">ciente {diaMes(o.ciente_em)}</span>)
-  else if (o.autor && o.ciencia) partes.push(<span key="s" className="text-alerta">sem ciência</span>)
+  // Com a ciência de erros desligada (D-218), só o tratamento.
+  if (ciencia && o.ciente_em) partes.push(<span key="c">ciente {diaMes(o.ciente_em)}</span>)
+  else if (ciencia && o.autor && o.ciencia) partes.push(<span key="s" className="text-alerta">sem ciência</span>)
   if (!partes.length) return <span className="text-muted-foreground">—</span>
   return <span className="flex flex-wrap gap-x-1.5">{partes.reduce<React.ReactNode[]>((a, p, i) => (i ? [...a, ' · ', p] : [p]), [])}</span>
 }

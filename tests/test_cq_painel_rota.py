@@ -41,6 +41,7 @@ def montar(ws, monkeypatch):  # noqa: F811
     return fazer
 
 
+@pytest.mark.usefixtures("ciencia_ligada")
 def test_painel_execucao_com_cq_e_ciencia(montar, cq, monkeypatch):  # noqa: F811
     pedidos = []
     monkeypatch.setattr(dp, "nomes", lambda ex, contas: pedidos.append(contas) or {"u_aval": "Ana Avaliadora"})
@@ -55,10 +56,22 @@ def test_painel_execucao_com_cq_e_ciencia(montar, cq, monkeypatch):  # noqa: F81
     assert pedidos == [["u_aval"]] and ch["tx"] == 1
 
 
+@pytest.mark.usefixtures("ciencia_ligada")
 def test_sem_a_ccar_fica_a_conta(montar, cq):  # noqa: F811
     r, ch = montar(["operador"], online=False)
     status, obj = r.despachar("GET", "/api/painel/execucao", {}, None)
     assert status == 200 and obj["ciencia"]["pendentes"][0]["avaliador"] == "u_aval" and ch["tx"] == 0
+
+
+def test_ciencia_desligada_no_feixe(montar, cq):  # noqa: F811
+    """D-218: sem a ciência de erros, o painel não traz nada para ciência e as rotas de Ciente recusam (409), sem
+    publicar nada."""
+    r, ch = montar(["operador"], online=False)
+    status, obj = r.despachar("GET", "/api/painel/execucao", {}, None)
+    assert status == 200 and obj["ciencia"] == {"pendentes": [], "cientes": [], "dias": 30}
+    assert r.despachar("POST", "/api/inspecoes/ciente", {}, {"id_lote": 1})[0] == 409
+    assert r.despachar("POST", f"/api/inspecoes/{cq['autor']}/ciente", {}, None)[0] == 409
+    assert ch["eventos"] == []
 
 
 def test_proxima_amostra_da_folha(montar, cq):  # noqa: F811
@@ -72,6 +85,7 @@ def test_proxima_amostra_da_folha(montar, cq):  # noqa: F811
     assert r.despachar("POST", "/api/amostras/9001", {}, {"status": 1})[0] == 200
 
 
+@pytest.mark.usefixtures("ciencia_ligada")
 def test_ciente_em_todas_da_folha(montar, cq):  # noqa: F811
     r, ch = montar(["operador"])
     status, obj = r.despachar("POST", "/api/inspecoes/ciente", {}, {"id_lote": 1})

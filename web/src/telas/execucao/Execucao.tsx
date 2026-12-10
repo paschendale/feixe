@@ -5,7 +5,7 @@ import type { Carga, Passagem, Progresso, ResumoCargas } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
 import { diaMes, diasAtras, hora, num, pc, plural } from '@/lib/formato'
 import { href, navegar, useRota } from '@/lib/rotas'
-import { useSessao } from '@/lib/sessao'
+import { useCienciaLigada, useSessao } from '@/lib/sessao'
 import { enviar, useApi } from '@/lib/useApi'
 import { AmostrasCQ } from './AmostrasCQ'
 import { Correcao } from './Correcao'
@@ -150,7 +150,8 @@ export default function Execucao() {
   const { dados: painel, erro: erroPainel } = usePainelExecucao()
   const nCiencia = painel?.ciencia.pendentes.length ?? 0
   const temCQ = tem('avaliador') || !!painel?.cq.length
-  const temCiencia = tem('operador') || nCiencia > 0 || !!painel?.ciencia.cientes.length
+  const cienciaLigada = useCienciaLigada()
+  const temCiencia = cienciaLigada && (tem('operador') || nCiencia > 0 || !!painel?.ciencia.cientes.length)
   // Passagens de CQ e as de correção de inspeção em que a minha parte é só a varredura (a carga da folha, D5) ficam
   // nas abas delas.
   const fora = painel ? new Set([...painel.cq.map((c) => c.id_lote_etapa), ...painel.correcao.filter((c) => c.so_folha).map((c) => c.id_lote_etapa)]) : null

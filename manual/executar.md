@@ -35,19 +35,9 @@ No painel, em **Execução › Minhas cargas**, a aba **Concluídas** também te
 
 O supervisor pode ter deixado uma fila de lotes para você, uma por atividade (a produção e cada tema de controle de qualidade). Quando você conclui a última carga que tinha numa atividade, o próximo lote da fila dessa atividade chega sozinho, mesmo offline, sem esperar o que você tem aberto nas outras. Sem fila, o supervisor recebe o aviso e distribui o próximo.
 
-## Ocorrências para ciência
+## Ocorrências do controle de qualidade
 
-Quando o controle de qualidade encontra um problema numa carga sua, o Feixe avisa e a ocorrência aparece no grupo **Feedback do CQ**, no topo do grupo Feixe no QGIS, e em **Execução › Para ciência**, no painel. O grupo não depende do modo nem da atividade em que você está: quem já passou para outro tema, está avaliando ou supervisionando recebe do mesmo jeito.
-
-O grupo tem:
-
-- **Ocorrências para ciência**: as que esperam a sua ciência, com o pino laranja e a anotação do avaliador;
-- **Com ciência (30 dias)**: as que você já leu, desligada, para consultar;
-- **Camadas base**: as camadas em que o avaliador registrou a ocorrência (por exemplo, a posição geográfica de localidade), só com o que há em volta dos lotes, só para leitura. Elas vêm da CCAR: sem conexão, o grupo vem só com as ocorrências.
-
-Veja o ponto, a anotação e a camada base e dê **Ciente** (Alt+Shift+I), uma a uma ou o lote todo. Sem nada selecionado, o primeiro Ciente leva você à próxima ocorrência; o segundo registra. Ciência é retorno para o seu aprendizado: a correção é feita depois, na etapa de correção. O grupo sai do projeto quando não há mais nada para mostrar.
-
-Só pedem ciência as ocorrências das atividades com **ciência de erros**, uma escolha do gerente no Catálogo. Numa atividade sem ela, as ocorrências não chegam a você para Ciente: ficam para a correção de inspeção.
+As ocorrências que o controle de qualidade encontra nas suas cargas não chegam a você para ciência nesta versão do Feixe: o retorno a quem executou está desligado enquanto o fluxo é revisto. Elas seguem para a correção de inspeção, como antes.
 
 ## Correção de inspeção
 
@@ -59,4 +49,4 @@ Se você recebe uma carga de correção, ela é o lote inteiro com todas as ocor
 
 ## No painel
 
-**Execução** reúne Minhas cargas (pendentes, concluídas, hoje), Minhas amostras, Correção e Para ciência. O **Início** resume o seu andamento e mostra o que pede a sua atenção.
+**Execução** reúne Minhas cargas (pendentes, concluídas, hoje), Minhas amostras e Correção. O **Início** resume o seu andamento e mostra o que pede a sua atenção.
