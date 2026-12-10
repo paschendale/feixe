@@ -523,6 +523,13 @@ class DialogoOcorrencia(QDialog):
             "Outro elemento: a ocorrência fica só no ponto, para a correção de inspeção, sem contar nesta amostra."
         )
         form.addRow("Elemento:", self.cb_elemento)
+        self.nota = QLabel("Outro elemento: a ocorrência fica só no ponto e não conta nesta amostra.")
+        self.nota.setWordWrap(True)
+        self.nota.setStyleSheet("color: #b45309;")
+        form.addRow("", self.nota)
+        self._elemento_amostra = elemento
+        self.cb_elemento.currentIndexChanged.connect(self._ao_trocar)
+        self._ao_trocar()
         self.ed_anotacao = QPlainTextEdit()
         form.addRow("Anotação:", self.ed_anotacao)
         botoes = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -530,6 +537,9 @@ class DialogoOcorrencia(QDialog):
         botoes.rejected.connect(self.reject)
         form.addRow(botoes)
         self.ed_anotacao.setFocus()
+
+    def _ao_trocar(self, *_):
+        self.nota.setVisible((self.cb_elemento.currentData() or "") != self._elemento_amostra)
 
     def resultado(self) -> Tuple[str, str]:
         return self.cb_elemento.currentData() or "", self.ed_anotacao.toPlainText().strip()
