@@ -254,6 +254,7 @@ export type ResultadoPlano = {
   avaliadas: number
   nao_conformes: number
   sem_avaliador: number
+  na_fila: number
   faltam: number
   sem_ac: boolean
   excede: boolean
@@ -271,6 +272,7 @@ export type ResultadoPassagemCQ = {
   avaliadas: number
   faltam: number
   sem_avaliador: number
+  na_fila: number
   frase: string
   resumo: string
 }
@@ -287,6 +289,8 @@ export type PlanosCQ = {
   planos: PlanoCQ[]
   sem_plano: AtividadeSemPlano[]
   resultado: ResultadoPassagemCQ
+  // De quem é a fila em que a passagem está: as amostras dela contam em `na_fila`, não em `sem_avaliador`.
+  fila_de: string | null
   // O fluxo mudou o LQA ou a fração crítica da etapa depois que os planos foram criados (D-193).
   regua_nova: { lqa: number; fracao_critica: number | null; frase: string; resultado_antes: ResultadoCQ; resultado_depois: ResultadoCQ; aviso: string | null } | null
 }
@@ -747,7 +751,8 @@ export type GrupoEsperando = {
 export type PessoaLote = { conta: string | null; nome: string | null; total: number; concluidas: number; ultima: string | null }
 
 // `ocorrencias`: as da folha, de todas as revisões (o andamento da correção de inspeção na gaveta, D5).
-export type LoteCompleto = Lote & { passagens: PassagemLote[]; pessoas: PessoaLote[]; ocorrencias: { total: number; tratadas: number } }
+// `fila`: a etapa atual está na fila de alguém; as `cargas` sem responsável dela já têm destino (não são a atribuir).
+export type LoteCompleto = Lote & { passagens: PassagemLote[]; pessoas: PessoaLote[]; fila: { conta: string; nome: string; cargas: number } | null; ocorrencias: { total: number; tratadas: number } }
 
 // --- Fila de folhas por pessoa (B8, D-106) ---
 

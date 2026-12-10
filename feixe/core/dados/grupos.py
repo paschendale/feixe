@@ -12,7 +12,7 @@ from __future__ import annotations
 import unicodedata
 from typing import Dict, List, Optional
 
-from . import Executor
+from . import JOIN_FILA, Executor
 
 _ABERTAS = "('pendente', 'em_andamento')"
 
@@ -69,16 +69,23 @@ def supervisao(ex: Executor, uf: Optional[str]) -> List[Dict]:
 
 
 def responsaveis(ex: Executor, uf: Optional[str]) -> List[Dict]:
-    """Quem tem carga pendente nas etapas atuais e abertas da UF, por atividade, com o nome do SGBC. As cores por
-    pessoa saem da lista de todas as contas (estáveis), e a legenda de cada subgrupo mostra só quem está nele."""
+    """Quem tem carga pendente nas etapas atuais e abertas da UF, por atividade, com o nome do SGBC: as atribuídas
+    (`pendentes`, `concluidas`) e as que estão na fila da pessoa (`na_fila`, sem responsável até ela puxar a folha;
+    `JOIN_FILA`). As cores por pessoa saem da lista de todas as contas (estáveis), e a legenda de cada subgrupo mostra
+    só quem está nele."""
     return ex.todos(
-        "SELECT c.id_atividade, c.responsavel AS conta, coalesce(u.nom_usuario::text, c.responsavel) AS nome, "
-        "count(*) FILTER (WHERE NOT c.concluido) AS pendentes, count(*) FILTER (WHERE c.concluido) AS concluidas "
+        "SELECT c.id_atividade, coalesce(c.responsavel, fl.responsavel) AS conta, "
+        "coalesce(u.nom_usuario::text, c.responsavel, fl.responsavel) AS nome, "
+        "count(*) FILTER (WHERE c.responsavel IS NOT NULL AND NOT c.concluido) AS pendentes, "
+        "count(*) FILTER (WHERE c.responsavel IS NOT NULL AND c.concluido) AS concluidas, "
+        "count(*) FILTER (WHERE fl.id IS NOT NULL) AS na_fila "
         "FROM mapcartacomp.carga_trabalho c "
         "JOIN mapcartacomp.lote_etapa le ON le.id = c.id_lote_etapa "
         "JOIN mapcartacomp.lote l ON l.id = le.id_lote "
-        "LEFT JOIN mapcartctrl.t_usuario u ON u.nom_contausuario = c.responsavel "
-        f"WHERE c.responsavel IS NOT NULL AND le.situacao IN {_ABERTAS} AND (%s::text IS NULL OR l.uf = %s) "
+        + JOIN_FILA
+        + "LEFT JOIN mapcartctrl.t_usuario u ON u.nom_contausuario = coalesce(c.responsavel, fl.responsavel) "
+        "WHERE coalesce(c.responsavel, fl.responsavel) IS NOT NULL "
+        f"AND le.situacao IN {_ABERTAS} AND (%s::text IS NULL OR l.uf = %s) "
         "GROUP BY 1, 2, 3 ORDER BY 3",
         (uf, uf),
     )

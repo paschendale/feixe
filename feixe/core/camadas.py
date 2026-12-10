@@ -42,7 +42,8 @@ Feedback do CQ (D-208), no topo e fora dos modos: não é modo, e trocar de modo
 Supervisão (só supervisor, e só com a CCAR respondendo), das passagens abertas dos lotes da UF (a camada Lotes traz
 todos os lotes cujo fluxo passa pela atividade, D-201):
 - Cargas por responsável: uma cor bem distinta por pessoa, estável entre uma montagem e outra.
-- Cargas a atribuir: sem responsável, esperando o supervisor; sem as amostras de CQ (fase D).
+- Cargas a atribuir: sem responsável e fora da fila de qualquer pessoa, esperando o supervisor; sem as amostras de CQ
+  (fase D). As que estão na fila de alguém ficam em Cargas por responsável, hachuradas na cor da pessoa.
 - Folhas: subgrupo com uma camada por tema ("Folhas · Hidrografia"...), de `ctrl_lote` da UF, rotulada
   "MI-revisão · responsável · etapa", com o estilo da articulação do DF. A mesma folha tem um lote por tema; numa
   camada só, os rótulos dos temas se sobrepunham. Só o tema com mais folhas fica ligado.
@@ -513,7 +514,12 @@ def _folhas_do_grupo(uf: Optional[str], atividades: List[int]) -> str:
 
 
 def _cargas_do_grupo(uf: Optional[str], atividades: List[int], responsavel: bool) -> str:
-    quem = "responsavel IS NOT NULL" if responsavel else "responsavel IS NULL AND NOT concluido"
+    """Cargas por responsável: as atribuídas e as que estão na fila de alguém (`na_fila_de`, migração 015), que já têm
+    destino. Cargas a atribuir: só as sem responsável, pendentes e fora de qualquer fila."""
+    if responsavel:
+        quem = "(responsavel IS NOT NULL OR na_fila_de IS NOT NULL)"
+    else:
+        quem = "responsavel IS NULL AND NOT concluido AND na_fila_de IS NULL"
     return f"{_filtro_passagens(uf)} AND id_atividade IN ({_em(atividades)}) AND {quem}"
 
 
@@ -565,24 +571,48 @@ CONCLUIDAS = "Concluídas"
 ESTILO_RESPONSAVEL, ESTILO_SITUACAO = "Por responsável", "Por situação"
 
 
+def _na_fila(cor: QColor) -> QgsFillSymbol:
+    """Carga na fila de alguém: hachura na cor da pessoa, sem preencher, para não parecer já atribuída."""
+    return _simbolo(_hachura(cor.name(), 135, 1.6, 0.4, 0.9), _contorno(cor.name(), 0.4, 0.9))
+
+
 def estilos_cargas(camada: QgsVectorLayer, pessoas: List[Dict], cores: Dict[str, QColor]) -> None:
     """Dois estilos na mesma camada (menu Estilos do QGIS): por responsável (padrão) e por situação. Nos dois, as
-    concluídas ficam desmarcadas na legenda: a camada mostra o que está pendente, e quem quiser liga as concluídas."""
+    concluídas ficam desmarcadas na legenda: a camada mostra o que está pendente, e quem quiser liga as concluídas.
+    As cargas na fila de alguém (sem responsável até a pessoa puxar a folha) vêm hachuradas na cor dela."""
     concluida = QgsFillSymbol.createSimple({"color": "160,160,160,70", "outline_color": "110,110,110,160"})
-    por_resp = [
-        (f"{p['nome']} ({p['pendentes']})", f"NOT \"concluido\" AND \"responsavel\" = '{p['conta']}'",
-         _preenchido(cores[p["conta"]]), True)
-        for p in pessoas
-    ]  # fmt: skip
+    por_resp = []
+    for p in pessoas:
+        cor, na_fila = cores[p["conta"]], p.get("na_fila") or 0
+        if p["pendentes"] or not na_fila:
+            por_resp.append(
+                (
+                    f"{p['nome']} ({p['pendentes']})",
+                    f'NOT "concluido" AND "responsavel" = \'{p["conta"]}\'',
+                    _preenchido(cor),
+                    True,
+                )
+            )
+        if na_fila:
+            por_resp.append(
+                (
+                    f"{p['nome']} · na fila ({na_fila})",
+                    f'"responsavel" IS NULL AND "na_fila_de" = \'{p["conta"]}\'',
+                    _na_fila(cor),
+                    True,
+                )
+            )
     contas = ", ".join(f"'{p['conta']}'" for p in pessoas) or "''"
     por_resp.append(
-        ("Outros (carregue as camadas de novo)", f"NOT \"concluido\" AND \"responsavel\" NOT IN ({contas})",
+        ("Outros (carregue as camadas de novo)",
+         f"NOT \"concluido\" AND coalesce(\"responsavel\", \"na_fila_de\") NOT IN ({contas})",
          _preenchido(QColor(150, 150, 150), 90), True)
     )  # fmt: skip
     por_resp.append((CONCLUIDAS, '"concluido"', concluida, False))
     pendente = _preenchido(QColor("#2E7BD6"), 110)
     por_situacao = [
-        ("Pendentes", 'NOT "concluido"', pendente, True),
+        ("Pendentes", 'NOT "concluido" AND "responsavel" IS NOT NULL', pendente, True),
+        ("Na fila", '"responsavel" IS NULL AND "na_fila_de" IS NOT NULL', _na_fila(QColor("#2E7BD6")), True),
         (CONCLUIDAS, '"concluido"', concluida.clone(), False),
     ]
     gerente = camada.styleManager()
@@ -846,8 +876,11 @@ def _montar_supervisao(sup: QgsLayerTreeGroup, amb, authcfg, uf, responsaveis, g
         pessoas: Dict[str, Dict] = {}
         for r in responsaveis:
             if r["id_atividade"] in g["atividades"]:
-                p = pessoas.setdefault(r["conta"], {"conta": r["conta"], "nome": r["nome"], "pendentes": 0})
+                p = pessoas.setdefault(
+                    r["conta"], {"conta": r["conta"], "nome": r["nome"], "pendentes": 0, "na_fila": 0}
+                )
                 p["pendentes"] += r["pendentes"]
+                p["na_fila"] += r.get("na_fila") or 0
         spec = {
             "uf": uf, "atividades": [int(i) for i in g["atividades"]],
             "pessoas": sorted(pessoas.values(), key=lambda p: p["nome"]),

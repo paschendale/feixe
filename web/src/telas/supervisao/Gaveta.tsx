@@ -151,7 +151,11 @@ function Andar({ lote, fluxo, estado, distribuir }: { lote: LoteCompleto; fluxo:
       resultado.faltam > 0 ? (
         <>
           {resultado.faltam === 1 ? 'falta avaliar 1 amostra' : `faltam avaliar ${num(resultado.faltam)} amostras`}
-          {resultado.sem_avaliador > 0 ? ` (${num(resultado.sem_avaliador)} sem avaliador: distribua)` : ' (com os avaliadores)'}; com tudo avaliado, {oL} vai para Esperando você com o resultado, e você decide: aprovar{seguinte ? <> e abrir <b>{seguinte.nome}</b></> : ''}, ou nova revisão.
+          {resultado.sem_avaliador > 0
+            ? ` (${num(resultado.sem_avaliador)} sem avaliador: distribua)`
+            : resultado.na_fila > 0
+              ? ` (${num(resultado.na_fila)} na fila de ${lote.fila?.nome ?? 'um avaliador'})`
+              : ' (com os avaliadores)'}; com tudo avaliado, {oL} vai para Esperando você com o resultado, e você decide: aprovar{seguinte ? <> e abrir <b>{seguinte.nome}</b></> : ''}, ou nova revisão.
         </>
       ) : resultado.resultado === 'reprovado' ? (
         <>
@@ -321,6 +325,10 @@ export function Gaveta({ id, fluxos, fechar, distribuir, excluir }: { id: number
   const atual = lote?.passagens.find((p) => p.id === lote.id_lote_etapa_atual) ?? lote?.passagens.find((p) => ABERTAS.includes(p.situacao))
   const aberta = !!atual && ABERTAS.includes(atual.situacao)
   const supervisor = tem('supervisor') && lote?.uf === eu?.uf
+  // Sem responsável e pendentes; as da fila de alguém já têm destino e não contam como a atribuir.
+  const semDono = (lote?.pessoas ?? []).filter((p) => !p.conta).reduce((s, p) => s + p.total - p.concluidas, 0)
+  const naFila = lote?.fila?.cargas ?? 0
+  const aAtribuir = Math.max(semDono - naFila, 0)
 
   // Diálogo do Radix (como os outros): prende e devolve o foco, e o Esc fecha só a camada de cima (o Distribuir aberto
   // daqui fecha sem fechar a gaveta).
@@ -432,6 +440,10 @@ export function Gaveta({ id, fluxos, fechar, distribuir, excluir }: { id: number
                         Com <b>{lote.pessoas.find((p) => p.conta)!.nome}</b>
                         {lote.pessoas.find((p) => p.conta)!.conta === eu?.conta ? ' (você)' : ''}, que trata as ocorrências {lote.tipo === 'folha' ? 'da folha' : 'do lote'}.
                       </>
+                    ) : lote.fila ? (
+                      <>
+                        Na fila de <b>{lote.fila.nome}</b>: chega à pessoa quando ela terminar o que tem.
+                      </>
                     ) : (
                       `${lote.tipo === 'folha' ? 'A folha' : 'O lote'} ainda não está com ninguém: distribua.`
                     )}
@@ -443,8 +455,19 @@ export function Gaveta({ id, fluxos, fechar, distribuir, excluir }: { id: number
                         <span>
                           <b>{num(atual.cargas_concluidas)}</b> de {num(atual.cargas_total)} {atual.fase === 'cq' ? 'amostras avaliadas' : 'cargas concluídas'}
                         </span>
-                        <span className={lote.pessoas.some((p) => !p.conta) ? 'text-alerta' : undefined}>
-                          {num(lote.pessoas.filter((p) => !p.conta).reduce((s, p) => s + p.total - p.concluidas, 0))} {atual.fase === 'cq' ? 'sem avaliador' : 'a atribuir'}
+                        <span>
+                          {aAtribuir > 0 && (
+                            <span className="text-alerta">
+                              {num(aAtribuir)} {atual.fase === 'cq' ? 'sem avaliador' : 'a atribuir'}
+                            </span>
+                          )}
+                          {aAtribuir > 0 && naFila > 0 && ' · '}
+                          {naFila > 0 && (
+                            <span className="text-muted-foreground" title={lote.fila ? `${lote.fila.nome} (${lote.fila.conta})` : undefined}>
+                              {num(naFila)} na fila de {lote.fila?.nome}
+                            </span>
+                          )}
+                          {aAtribuir === 0 && naFila === 0 && <>0 {atual.fase === 'cq' ? 'sem avaliador' : 'a atribuir'}</>}
                         </span>
                       </div>
                       <Barra total={atual.cargas_total} partes={[{ valor: atual.cargas_concluidas, cor: COR.concluida }]} />

@@ -257,3 +257,55 @@ def test_fila_por_trilha_cada_cq_com_a_sua_ordem(amb):
     # Terminar a produção entrega a P1, com o CQ ainda pendente.
     assert _concluir(ex, minha_prod, eu)["id_lote_etapa"] == p1
     assert [i["id"] for i in _fila(ex)] == [ia2]
+
+
+def test_carga_na_fila_nao_conta_como_a_atribuir(amb):
+    """As cargas sem responsável de uma folha na fila de alguém já têm destino: a view do QGIS diz de quem é a fila,
+    a legenda por pessoa as conta, e a gaveta e o CQ não as contam como a atribuir nem sem avaliador."""
+    from feixe.core.dados import cq as dcq
+    from feixe.core.dados import grupos as dgr
+    from feixe.core.dados import lotes as dlo
+
+    cen, ex, eu = amb
+    atual = cen.passagem("aquisicao", "em_andamento")
+    cen.carga(atual, eu, x=-44.5)  # tenho pendente: a fila não anda
+    na_fila = _folha_livre(cen, "fila na view")
+    livre = _folha_livre(cen, "livre na view")
+    ja_feita = cen.carga(na_fila, concluido=True, x=-44.4)
+    for le in (na_fila, livre):
+        cen.carga(le, x=-44.5)
+        cen.carga(le, x=-44.45)
+    pulada = _folha_livre(cen, "pulada na view")  # item da fila sem nada a atribuir
+    cen.carga(pulada, "t_apm_b", x=-44.5)
+    cq = _cq(cen, "cq na view", n=3)
+    for le in (na_fila, pulada, cq):  # sem puxar: no CQ não tenho pendente, e a fila andaria na hora
+        dfi.adicionar(ex, "DF", eu, le, puxar_agora=False)
+
+    def view(le):
+        return ex.todos(
+            "SELECT id, responsavel, na_fila_de, na_fila_de_nome FROM mapcartacomp.vw_carga_supervisao "
+            "WHERE id_lote_etapa = %s ORDER BY id",
+            (le,),
+        )
+
+    fila = view(na_fila)
+    assert [r["na_fila_de"] for r in fila if r["id"] != ja_feita] == [eu, eu]
+    assert all(r["na_fila_de_nome"] for r in fila if r["id"] != ja_feita)
+    assert [r["na_fila_de"] for r in fila if r["id"] == ja_feita] == [None]  # concluída não está na fila
+    assert [r["na_fila_de"] for r in view(livre)] == [None, None]
+    assert [r["na_fila_de"] for r in view(pulada)] == [None]  # já tem dono: não marca nada
+
+    meu = {r["id_atividade"]: r for r in dgr.responsaveis(ex, "DF") if r["conta"] == eu}
+    assert meu[cen.ativ["aquisicao"]]["na_fila"] >= 2 and meu[cen.ativ["aquisicao"]]["pendentes"] >= 1
+
+    def lote_de(le):
+        return ex.um("SELECT id_lote FROM mapcartacomp.lote_etapa WHERE id = %s", (le,))["id_lote"]
+
+    gaveta = dlo.um(ex, lote_de(na_fila))
+    assert (gaveta["fila"]["conta"], gaveta["fila"]["cargas"]) == (eu, 2)
+    assert dlo.um(ex, lote_de(livre))["fila"] is None
+
+    planos = dcq.planos(ex, "DF", cq)
+    assert (planos["resultado"]["sem_avaliador"], planos["resultado"]["na_fila"]) == (0, 3)
+    assert planos["fila_de"]
+    assert dcq.planos(ex, "DF", _cq(cen, "cq livre", n=2))["resultado"]["sem_avaliador"] == 2

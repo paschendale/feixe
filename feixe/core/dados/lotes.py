@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Dict, Iterable, List, Optional
 
-from . import ErroDados, Executor, novo_uuid
+from . import JOIN_FILA, ErroDados, Executor, novo_uuid
 
 # --- Criar e listar lotes (B3) ---------------------------------------------------------------------------------------
 
@@ -286,6 +286,16 @@ def um(ex: Executor, id_lote: int) -> Optional[Dict]:
             "FROM mapcartacomp.carga_trabalho c "
             "LEFT JOIN mapcartctrl.t_usuario u ON u.nom_contausuario = c.responsavel WHERE c.id_lote_etapa = %s "
             "GROUP BY 1, 2 ORDER BY c.responsavel IS NULL, 2",
+            (lote["id_lote_etapa_atual"],),
+        )
+        # Se a etapa está na fila de alguém, as cargas sem responsável já têm destino: a gaveta diz "na fila de X" e
+        # não as conta como a atribuir (`JOIN_FILA`). Nulo fora da fila.
+        lote["fila"] = ex.um(
+            "SELECT fl.responsavel AS conta, coalesce(u.nom_usuario::text, fl.responsavel) AS nome, count(*) AS cargas "
+            "FROM mapcartacomp.carga_trabalho c "
+            + JOIN_FILA
+            + "LEFT JOIN mapcartctrl.t_usuario u ON u.nom_contausuario = fl.responsavel "
+            "WHERE c.id_lote_etapa = %s AND fl.id IS NOT NULL GROUP BY 1, 2",
             (lote["id_lote_etapa_atual"],),
         )
         # Ocorrências da folha, de todas as revisões: o andamento da correção de inspeção na gaveta (D5).
