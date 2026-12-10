@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { UserMinus, UserPlus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
-import { Carregando, Colunas, Conteudo, Fichas, NomePessoa, RotuloEstavel, Segmentado, Selo, Tabela } from '@/components/ds'
+import { Carregando, Colunas, Conteudo, Fichas, RotuloEstavel, Segmentado, Selo, Tabela } from '@/components/ds'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import type { ListaSubEquipes, Pessoa, ResultadoFora, ResultadoPassar } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
@@ -137,14 +137,14 @@ export default function Equipe() {
   const foraLinhas = ordenar(equipe.itens.filter((x) => x.fora_da_equipe))
   const semCarga = linhas.filter((x) => !x.pendentes)
   const paradas = linhas.filter((x) => x.pendentes && parado(x.ultima))
-  // "Dar cargas" leva à produção com cargas a atribuir; para quem só avalia (perfil V), às amostras sem avaliador.
-  const producaoAAtribuir = p.grupos.find((g) => g.fase !== 'cq' && g.a_atribuir > 0)
-  const cqSemAvaliador = p.grupos.find((g) => g.fase === 'cq' && g.a_atribuir > 0)
-  const soAvalia = (s: string) => {
-    const ps = s.split(',').map((x) => x.trim().split(':').pop())
-    return ps.includes('V') && !ps.includes('O')
+  // "Pôr na fila…" abre o Pôr na fila da pessoa em Supervisão › Filas, quando há o que atribuir numa atividade que ela
+  // faz: produção para todos, CQ para quem tem V ou S (S ⊃ V ⊃ O).
+  const temProducao = p.grupos.some((g) => g.fase !== 'cq' && g.a_atribuir > 0)
+  const temCq = p.grupos.some((g) => g.fase === 'cq' && g.a_atribuir > 0)
+  const podeReceber = (x: Pessoa) => {
+    const ps = x.perfis.split(',').map((y) => y.trim().split(':').pop())
+    return temProducao || (temCq && (ps.includes('V') || ps.includes('S')))
   }
-  const destinoDe = (x: Pessoa) => (soAvalia(x.perfis) ? cqSemAvaliador : (producaoAAtribuir ?? cqSemAvaliador))
   // "CQ · Hidrografia (12 amostras)": no CQ, as pendentes são amostras; na produção, só a atividade, como antes.
   const ondeDe = (c: string, por: Record<string, number> | undefined) => {
     const g = grupo(c)
@@ -233,7 +233,6 @@ export default function Equipe() {
   const linha = (x: Linha, fora: boolean) => {
     const alerta = !fora && x.pendentes > 0 && parado(x.ultima)
     const onde = x.painel?.grupos.map((c) => ondeDe(c, x.painel?.por_grupo)) ?? []
-    const destino = destinoDe(x)
     const folhas = x.painel?.lotes ?? []
     const textoOnde = `${lista(onde)}${folhas.length > 0 ? ` · ${folhas.length <= 2 ? lista(folhas.map(nomeLote)) : contar(folhas)}` : ''}`
     const trazer = (
@@ -243,14 +242,16 @@ export default function Equipe() {
     )
     return (
       <tr key={x.conta} className={fora ? 'text-muted-foreground' : undefined}>
-        <td className="truncate font-medium" title={nomeCompleto(x.nome, x.conta)}>
-          <NomePessoa nome={x.nome} conta={x.conta} />
-          {x.conta === eu?.conta ? ' (você)' : ''}
+        {/* Nome quebra a linha em vez de cortar; a conta embaixo separa nomes parecidos, e o hover dá o nome completo. */}
+        <td className="break-words" title={nomeCompleto(x.nome, x.conta)}>
+          <div className="font-medium">
+            {nomeCurto(x.nome ?? x.conta)}
+            {x.conta === eu?.conta ? ' (você)' : ''}
+          </div>
+          {x.nome && x.conta !== x.nome && <div className="text-rodape text-muted-foreground tab">{x.conta}</div>}
         </td>
-        <td className="truncate text-muted-foreground" title={perfis(x.perfis)}>
-          {perfis(x.perfis)}
-        </td>
-        <td className="truncate" title={subsDe.get(x.conta)?.join(', ')}>
+        <td className="break-words text-muted-foreground">{perfis(x.perfis)}</td>
+        <td className="break-words">
           {subsDe.get(x.conta) ? <span className={cn(fora && 'line-through')}>{subsDe.get(x.conta)!.join(', ')}</span> : <span className="text-muted-foreground">—</span>}
         </td>
         <td className="truncate" title={x.pendentes ? textoOnde : undefined}>
@@ -285,9 +286,9 @@ export default function Equipe() {
               <>
                 {x.pendentes ? (
                   popoverPassar(x)
-                ) : destino ? (
+                ) : podeReceber(x) ? (
                   <Button size="sm" variant="outline" className="min-w-0 flex-1" asChild>
-                    <a href={href('supervisao/folhas', { grupo: destino.chave, atribuir: 1 })}>{destino.fase === 'cq' ? 'Dar amostras' : 'Dar cargas'}</a>
+                    <a href={href('supervisao/filas', { pessoa: x.conta })}>Pôr na fila…</a>
                   </Button>
                 ) : (
                   <span className="flex-1" />
@@ -303,7 +304,7 @@ export default function Equipe() {
 
   const cabecalho = (
     <>
-      <Colunas larguras={[undefined, 120, 150, '20%', 90, 110, 130, 216]} />
+      <Colunas larguras={[190, 110, 120, undefined, 88, 88, 150, 200]} />
       <thead>
         <tr>
           <th>Pessoa</th>
@@ -356,7 +357,7 @@ export default function Equipe() {
         )}
       </p>
 
-      <Tabela fixa largura={1060}>
+      <Tabela fixa largura={1100}>
         {cabecalho}
         <tbody>{linhas.map((x) => linha(x, false))}</tbody>
       </Tabela>
@@ -366,7 +367,7 @@ export default function Equipe() {
             {verFora ? 'Esconder quem está fora da equipe' : `Mostrar quem está fora da equipe (${num(foraLinhas.length)})`}
           </Button>
           {verFora && (
-            <Tabela fixa largura={1060}>
+            <Tabela fixa largura={1100}>
               {cabecalho}
               <tbody>{foraLinhas.map((x) => linha(x, true))}</tbody>
             </Tabela>

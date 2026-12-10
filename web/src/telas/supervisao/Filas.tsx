@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { ChevronsDown, ChevronsUp, ArrowDown, ArrowUp, ExternalLink, MoreHorizontal, Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -8,7 +8,7 @@ import { Bloco, Carregando, Conteudo, NomePessoa, Segmentado, Selo } from '@/com
 import type { Filas as TFilas, ItemFila, Pessoa, PorElemento } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
 import { dataHora, nomeCurto, num, plural } from '@/lib/formato'
-import { href } from '@/lib/rotas'
+import { href, useRota } from '@/lib/rotas'
 import { useSessao } from '@/lib/sessao'
 import { enviar, useApi } from '@/lib/useApi'
 import { cn } from '@/lib/utils'
@@ -42,6 +42,8 @@ const trilhaDo = (chave: string) => (ehCq(chave) ? chave : 'producao')
 // Perfis do SGBC por projeto ("proj:S,proj:O"): quem tem V ou S faz CQ; quem tem O, S ou V (S ⊃ V ⊃ O) faz produção.
 const codigos = (perfis: string) => perfis.split(',').map((x) => x.trim().split(':').pop() ?? '')
 const fazCq = (p: Pessoa) => codigos(p.perfis).some((c) => c === 'V' || c === 'S')
+// Só avalia: V sem O nem S. O Pôr na fila dela abre no CQ, não na produção.
+const soAvalia = (p: Pessoa) => codigos(p.perfis).includes('V') && !codigos(p.perfis).some((c) => c === 'O' || c === 'S')
 
 // Supervisão › Filas (B8, D-106, D-210): a fila de lotes de cada pessoa, uma por atividade (a produção junta, o CQ por
 // tema). Quem conclui a última carga pendente numa atividade recebe o primeiro lote da fila dela.
@@ -55,6 +57,8 @@ export default function Filas() {
   const [vista, setVista] = useState<'pessoa' | 'atividade'>('pessoa')
   const [abertas, setAbertas] = useState<Set<string>>(new Set())
   const [dialogo, setDialogo] = useState<{ pessoa: Pessoa; trilha?: string } | null>(null)
+  const rota = useRota()
+  const pedida = rota.query.get('pessoa')
 
   const base = useMemo(() => {
     if (!filas || !equipe || !painel.dados || !lotes.dados) return null
@@ -75,6 +79,20 @@ export default function Filas() {
     const ordemTrilhas: Trilha[] = [...trilhas].map(([id, rotulo]) => ({ id, rotulo })).sort((a, b) => Number(ehCq(a.id)) - Number(ehCq(b.id)) || a.rotulo.localeCompare(b.rotulo))
     return { p, candidatas, trilhas: ordemTrilhas, naFila }
   }, [filas, equipe, painel.dados, lotes.dados])
+
+  // `?pessoa=<conta>` (o "Pôr na fila…" da Equipe): abre o Pôr na fila dela, na primeira atividade com lotes (quem só
+  // avalia, no primeiro CQ), e tira o parâmetro do endereço para não reabrir ao recarregar.
+  useEffect(() => {
+    if (!pedida || !base || !equipe) return
+    const pessoa = equipe.itens.find((x) => x.conta === pedida)
+    if (pessoa) {
+      const comLotes = base.trilhas.filter((t) => (!ehCq(t.id) || fazCq(pessoa)) && base.candidatas.some((c) => c.trilha === t.id))
+      const trilha = (soAvalia(pessoa) ? comLotes.find((t) => ehCq(t.id)) : undefined) ?? comLotes[0]
+      setDialogo({ pessoa, trilha: trilha?.id })
+    }
+    window.history.replaceState(null, '', href('supervisao/filas'))
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+  }, [pedida, base, equipe])
 
   if (!filas || !equipe || !base)
     return (
