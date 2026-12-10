@@ -35,7 +35,8 @@ web-dev:
 ambiente-dev:
 	python3 scripts/dev/ambiente_dev.py feixe/ambiente.json
 
-deploy-local: ambiente-dev
+# Liga o plugin ao checkout e reconstrói o painel (feixe/web/dist), que o QGIS serve como está no disco.
+deploy-local: ambiente-dev web
 	mkdir -p $(QGIS_PLUGINS)
 	rm -rf $(QGIS_PLUGINS)/feixe
 	ln -s $(CURDIR)/feixe $(QGIS_PLUGINS)/feixe
