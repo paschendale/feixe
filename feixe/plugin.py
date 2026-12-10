@@ -147,6 +147,7 @@ class FeixePlugin:
         self.barra.proxima.connect(self.proxima_carga)
         self.barra.pular.connect(self.pular_carga)
         self.barra.concluir.connect(self.concluir_carga)
+        self.barra.desfazer.connect(self.desfazer_conclusao)
         self.barra.proxima_amostra.connect(self.proxima_amostra)
         self.barra.conforme.connect(lambda: self.avaliar_amostra(None, 1))
         self.barra.nao_conforme.connect(lambda: self.nao_conforme(None))
@@ -701,6 +702,41 @@ class FeixePlugin:
             camadas.definir_atual(None)  # a concluída não fica como atual: Concluir de novo não teria o que concluir
             if not f:
                 self._fim_da_atividade()
+
+    def desfazer_conclusao(self):
+        """Desfazer conclusão (barra): a carga concluída selecionada em Minhas cargas ou, sem seleção, a última que
+        concluí na atividade ativa e ainda dá para desfazer. Com as regras de sempre (D-94: até 24 horas, etapa
+        aberta). Ela volta a pendente e vira a carga atual."""
+        if not self._para_execucao():
+            return
+        falhou = []
+        id_carga = camadas.carga_selecionada()
+        if id_carga is not None:
+            carga = self._executar(rotas_cargas.uma, int(id_carga), falhou=falhou)
+            if falhou:
+                return
+            if carga is None or not carga["concluido"]:
+                id_carga = None  # a seleção é de uma pendente: vale a última concluída
+        if id_carga is None:
+            id_carga = self._executar(rotas_cargas.ultima_desfazivel, camadas.atividades_ativas(), falhou=falhou)
+            if falhou:
+                return
+        if id_carga is None:
+            self.iface.messageBar().pushMessage(
+                "Feixe",
+                "Nada para desfazer: só dá para desfazer conclusões das últimas 24 horas, com a etapa ainda aberta.",
+                Qgis.Info,
+                6,
+            )
+            return
+        r = self._executar(rotas_cargas.desfazer, int(id_carga))
+        if r is None:
+            return
+        p = r["progresso"]
+        self.iface.messageBar().pushMessage(
+            "Feixe", f"Conclusão desfeita · {p['folha_revisao']} · {p['concluidas']}/{p['total']}", Qgis.Success, 4
+        )
+        self.focar_carga(r["carga"], p)
 
     def pular_carga(self, id_carga=None):
         """Deixa a carga para depois: ela volta no fim da fila da folha (ou quando o QGIS reabre). Só na memória."""

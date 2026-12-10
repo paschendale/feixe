@@ -27,7 +27,9 @@ Para trocar, clique no botão da atividade na barra (ou **Trocar de atividade**,
 
 ## Concluiu errado?
 
-No painel, em **Execução › Minhas cargas**, a aba **Concluídas** permite desfazer uma conclusão por até 24 horas. Também dá para marcar ou desmarcar pela tabela de atributos de Minhas cargas: o Feixe aplica as mesmas regras da barra.
+Clique em **Desfazer conclusão** (Alt+Shift+Z) na barra: a última carga que você concluiu na atividade volta a pendente e vira a carga atual. Para desfazer outra, selecione-a em **Minhas cargas** antes de clicar. Vale até 24 horas depois de concluir e enquanto o supervisor não encerrar a etapa; depois disso, fale com o supervisor.
+
+No painel, em **Execução › Minhas cargas**, a aba **Concluídas** também tem **Desfazer**, com as mesmas regras. E dá para marcar ou desmarcar pela tabela de atributos de Minhas cargas: o Feixe aplica as mesmas regras da barra.
 
 ## Quando o lote acaba
 

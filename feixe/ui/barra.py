@@ -3,7 +3,8 @@
 Da esquerda para a direita: 1. conectar (o ponto diz o estado da conexão; a dica diz conta e modo), 2. carregar
 camadas (o clique carrega; a seta troca o modo de trabalho: Executar, Avaliar ou Supervisionar), 3. abrir o Feixe no
 navegador (o ícone tem a seta de link externo), 4. a atividade ativa (o único botão com texto: o nome da atividade, o
-lote e o andamento; o clique abre a lista para trocar, D-195), 5. próxima carga, 6. pular carga, 7. concluir carga.
+lote e o andamento; o clique abre a lista para trocar, D-195), 5. próxima carga, 6. pular carga, 7. concluir carga,
+8. desfazer conclusão.
 Depois, só para quem tem amostras de CQ (D3c): próxima amostra, conforme, não conforme e registrar ocorrência; só
 com ocorrência esperando a ciência, Ciente; e, só para quem está com uma folha na correção de inspeção (D5), próxima
 ocorrência e tratada. Tudo o mais vive no painel web; a barra é Qt puro e deve continuar pequena.
@@ -110,6 +111,7 @@ class BarraFeixe(QToolBar):
     proxima = pyqtSignal()
     pular = pyqtSignal()
     concluir = pyqtSignal()
+    desfazer = pyqtSignal()
     proxima_amostra = pyqtSignal()
     conforme = pyqtSignal()
     nao_conforme = pyqtSignal()
@@ -135,6 +137,7 @@ class BarraFeixe(QToolBar):
         "proxima": "Alt+Shift+N",
         "pular": "Alt+Shift+P",
         "concluir": "Alt+Shift+C",
+        "desfazer": "Alt+Shift+Z",
         "proxima_amostra": "Alt+Shift+M",
         "conforme": "Alt+Shift+K",
         "nao_conforme": "Alt+Shift+X",
@@ -143,6 +146,8 @@ class BarraFeixe(QToolBar):
         "proxima_ocorrencia": "Alt+Shift+J",
         "tratada": "Alt+Shift+T",
     }
+
+    TEXTO_ATUALIZAR = "Atualizar o Feixe"
 
     TEXTO_SINCRONIZAR = (
         "Envia o que você fez e traz da CCAR as suas cargas, a sua fila e os lotes da UF. O Feixe testa a "
@@ -197,8 +202,26 @@ class BarraFeixe(QToolBar):
             "Há uma versão nova do Feixe: baixa e instala sem precisar reiniciar o QGIS. O que você fez e ainda não "
             "foi enviado fica guardado e vai pela versão nova.", self.atualizar,
         )  # fmt: skip
-        self.addAction(self.acao_atualizar)
         self.acao_atualizar.setVisible(False)
+        # Na barra, um botão com texto e em relevo, para não se confundir com os ícones do trabalho (o Desfazer
+        # conclusão também é laranja). A ação fica para o atalho e para o menu Complementos > Feixe.
+        self.bt_atualizar = QToolButton(self)
+        self.bt_atualizar.setObjectName("FeixeAtualizar")
+        self.bt_atualizar.setText(self.TEXTO_ATUALIZAR)
+        self.bt_atualizar.setIcon(icone("atualizar"))
+        self.bt_atualizar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.bt_atualizar.setAutoRaise(False)
+        self.bt_atualizar.setCursor(Qt.PointingHandCursor)
+        self.bt_atualizar.setStyleSheet(
+            "QToolButton#FeixeAtualizar { font-weight: bold; color: #7a3a00; background: #fde7cf; "
+            "border: 1px solid #c45f06; border-bottom: 2px solid #9a4a05; border-radius: 4px; padding: 2px 8px; "
+            "margin: 0 4px; }"
+            "QToolButton#FeixeAtualizar:hover { background: #fbd5ad; }"
+            "QToolButton#FeixeAtualizar:pressed { background: #f6c08a; border-bottom-width: 1px; }"
+        )
+        self.bt_atualizar.clicked.connect(self.acao_atualizar.trigger)
+        self.acao_bt_atualizar = self.addWidget(self.bt_atualizar)
+        self.acao_bt_atualizar.setVisible(False)
         self.separador_execucao = self.addSeparator()
 
         # 4. A atividade ativa (D-195): texto, para quem está trabalhando ver sem passar o mouse o que está fazendo.
@@ -236,6 +259,12 @@ class BarraFeixe(QToolBar):
             "Conclui a carga atual (contorno magenta) e já passa para a próxima. Se você selecionou outra em Minhas "
             "cargas, conclui a selecionada.", self.concluir,
         )  # fmt: skip
+        self.acao_desfazer = self._acao(
+            "desfazer", "desfazer", "Desfazer conclusão",
+            "Volta a pendente a última carga que você concluiu nesta atividade, e ela vira a carga atual. Se você "
+            "selecionou uma concluída em Minhas cargas, desfaz a selecionada. Vale até 24 horas depois de concluir e "
+            "enquanto o supervisor não encerrar a etapa.", self.desfazer,
+        )  # fmt: skip
         self.acao_pular = self._acao(
             "pular", "pular", "Pular carga",
             "Deixa a carga atual para depois e vai para a próxima. Ela volta quando acabarem as outras deste lote, "
@@ -244,6 +273,7 @@ class BarraFeixe(QToolBar):
         self.addAction(self.acao_proxima)
         self.addAction(self.acao_pular)
         self.addAction(self.acao_concluir)
+        self.addAction(self.acao_desfazer)
 
         # CQ (D3c): só aparecem para quem tem o que fazer (`mostrar_cq`), na barra e no menu Complementos > Feixe.
         self.acoes_cq: Dict[str, QAction] = {
@@ -333,16 +363,19 @@ class BarraFeixe(QToolBar):
         """Para o plugin registrar no QGIS (atalhos configuráveis) e no menu Complementos > Feixe."""
         return [self.acao_conta, self.acao_verificar, self.acao_camadas, *self.acoes_modo.values(),
                 self.acao_painel, self.acao_atualizar, self.acao_atividade, self.acao_proxima, self.acao_pular,
-                self.acao_concluir, *self.acoes_cq.values()]  # fmt: skip
+                self.acao_concluir, self.acao_desfazer, *self.acoes_cq.values()]  # fmt: skip
 
     def mostrar_atualizacao(self, estado: Optional[str], versao: Optional[str] = None) -> None:
         """Versão nova: mostra Atualizar. Versão obrigatória: desliga todos os botões, menos Atualizar e o painel (que
         mostra o mesmo aviso e o mesmo botão)."""
-        self.acao_atualizar.setVisible(estado in ("disponivel", "obrigatoria"))
-        if versao:
-            titulo = f"Atualizar o Feixe para a {versao}"
-            self._dicas[self.acao_atualizar] = (titulo, self._dicas[self.acao_atualizar][1])
-            self.acao_atualizar.setText(titulo)
+        ha_nova = estado in ("disponivel", "obrigatoria")
+        self.acao_atualizar.setVisible(ha_nova)
+        self.acao_bt_atualizar.setVisible(ha_nova)
+        # A versão só entra no nome quando há uma mais nova: em dia, `versao` é a própria versão instalada.
+        titulo = regras.titulo_atualizar(estado, versao)
+        self._dicas[self.acao_atualizar] = (titulo, self._dicas[self.acao_atualizar][1])
+        self.acao_atualizar.setText(titulo)
+        self.bt_atualizar.setToolTip(self.acao_atualizar.toolTip())
         self._bloqueada = estado == "obrigatoria"
         for a in self.todas_acoes():
             if a not in (self.acao_atualizar, self.acao_painel):
@@ -371,7 +404,10 @@ class BarraFeixe(QToolBar):
         vis = regras.acoes_visiveis(estado, modo)
         for chave, a in self.acoes_cq.items():
             a.setVisible(vis[chave])
-        execucao = {"proxima": self.acao_proxima, "pular": self.acao_pular, "concluir": self.acao_concluir}
+        execucao = {
+            "proxima": self.acao_proxima, "pular": self.acao_pular, "concluir": self.acao_concluir,
+            "desfazer": self.acao_desfazer,
+        }  # fmt: skip
         for chave, a in execucao.items():
             a.setVisible(vis[chave])
         modo_com_lista = vis["proxima"] or vis["proxima_amostra"]  # Executar, ou Avaliar com amostras (D-196)

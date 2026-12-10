@@ -137,7 +137,7 @@ O painel do Feixe abre no navegador pelo botão **Abrir o Feixe no navegador** (
 
 ## Atualizar
 
-O Feixe confere sozinho, ao abrir o QGIS e de tempos em tempos, se há uma versão nova. Quando há, aparece um aviso no QGIS e no painel, e o botão **Atualizar o Feixe** (<img src="icones/atualizar.svg" alt="" width="20">, seta laranja) entra na barra. O clique baixa e instala a versão nova sem reiniciar o QGIS: o Feixe sai e volta em alguns segundos, já atualizado.
+O Feixe confere sozinho, ao abrir o QGIS e de tempos em tempos, se há uma versão nova. Quando há, aparece um aviso no QGIS e no painel, e o botão **Atualizar o Feixe** entra na barra: um botão com esse texto, em relevo e laranja, ao lado do ícone do painel. O clique baixa e instala a versão nova sem reiniciar o QGIS: o Feixe sai e volta em alguns segundos, já atualizado.
 
 Algumas versões trazem correções sem as quais não dá para continuar. Nesse caso, a versão antiga fica bloqueada: os botões da barra se desligam, menos **Atualizar o Feixe** e o do painel. Nada se perde: o que você fez e ainda não foi enviado fica guardado no computador e vai para o banco pela versão nova. Sem internet, vale o último aviso que o Feixe leu; ele nunca bloqueia só por falta de rede.
 

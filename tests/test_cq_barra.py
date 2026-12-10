@@ -8,6 +8,7 @@ def test_acoes_do_avaliador_so_com_amostras_e_ciente_so_com_ocorrencia():
     assert regras.acoes_visiveis({}) == {
         "proxima_amostra": False, "conforme": False, "nao_conforme": False, "ocorrencia": False, "ciente": False,
         "proxima_ocorrencia": False, "tratada": False, "proxima": False, "pular": False, "concluir": False,
+        "desfazer": False,
     }  # fmt: skip
     avaliador = regras.acoes_visiveis({"amostras": 20, "pendentes": 0, "ciencia": 0}, "cq")
     assert all(avaliador[a] for a in regras.ACOES_AVALIADOR) and not avaliador["ciente"]
@@ -214,3 +215,11 @@ def test_atividade_nova_da_sincronizacao_pede_montagem():
     assert regras.ha_atividade_nova(["a-1"], [*grupos, {"chave": "a-2", "fase": "revisao"}])
     assert regras.ha_atividade_nova([], [{"chave": "a-2", "fase": "aquisicao"}])  # Execução sem subgrupo até agora
     assert not regras.ha_atividade_nova(["a-1"], [])
+
+
+def test_titulo_atualizar_so_cita_versao_quando_ha_uma_mais_nova():
+    # Em dia, o manifesto traz a própria versão instalada: o nome não cita versão (antes mostrava a mesma instalada).
+    assert regras.titulo_atualizar("em_dia", "0.1.0-rc.10") == "Atualizar o Feixe"
+    assert regras.titulo_atualizar("desconhecido", None) == "Atualizar o Feixe"
+    assert regras.titulo_atualizar("disponivel", "0.1.0-rc.11") == "Atualizar o Feixe para a 0.1.0-rc.11"
+    assert regras.titulo_atualizar("obrigatoria", "0.1.0-rc.11") == "Atualizar o Feixe para a 0.1.0-rc.11"
