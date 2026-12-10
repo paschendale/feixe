@@ -702,6 +702,8 @@ export type GrupoAtividade = {
 
 export type LotePainel = { id_lote: number; responsaveis: string[]; quem: { conta: string; nome: string }[]; a_atribuir: number; na_fila: number; fila_de: string | null; fila_de_conta: string | null; ultima: string | null; iniciada_em: string | null }
 
+export type PorElemento = { elemento: string; pendentes: number }
+
 export type PessoaPainel = {
   conta: string
   nome: string
@@ -712,6 +714,9 @@ export type PessoaPainel = {
   lotes: number[]
   // Pendentes por atividade em produção (chave do grupo): no CQ são amostras.
   por_grupo: Record<string, number>
+  // Pendentes por lote e atividade: em Filas, o lote atual abre a fila da atividade.
+  // No CQ, `elementos` reparte as amostras pendentes do lote por elemento; na produção vem vazio.
+  por_lote: { id_lote: number; chave: string; pendentes: number; elementos: PorElemento[] }[]
 }
 
 // Amostras de CQ sem avaliador, por atividade (elemento), separadas das cargas a atribuir da produção (D-101).
@@ -762,6 +767,8 @@ export type ItemFila = {
   // Trilha da fila (D-210): 'producao' ou 'cq-<id_tema>'; cada uma tem a sua ordem e anda sozinha.
   trilha: string
   trilha_rotulo: string
+  // No CQ, as amostras a atribuir por elemento; na produção vem vazio.
+  elementos: PorElemento[]
 }
 
 export type AtribuidaFila = { id: number; responsavel: string; nome: string; atribuida_em: string; atribuidas: number; folha_revisao: string; id_lote: number }

@@ -122,7 +122,7 @@ def supervisao(ex: Executor, uf: Optional[str]) -> Dict:
             p = pessoas.setdefault(
                 c["responsavel"],
                 {"conta": c["responsavel"], "nome": c["nome"], "pendentes": 0, "concluidas_7d": 0, "ultima": None,
-                 "grupos": set(), "lotes": set(), "por_grupo": {}},
+                 "grupos": set(), "lotes": set(), "por_grupo": {}, "por_lote": {}},
             )  # fmt: skip
             p["pendentes"] += pendentes
             p["concluidas_7d"] += c["concluidas_7d"]
@@ -132,6 +132,12 @@ def supervisao(ex: Executor, uf: Optional[str]) -> Dict:
                 p["lotes"].add(c["id_lote"])
                 # Pendentes por atividade em produção: a Equipe diz "12 amostras" no CQ e "30 cargas" na produção.
                 p["por_grupo"][g["chave"]] = p["por_grupo"].get(g["chave"], 0) + pendentes
+                # O que a pessoa tem agora, lote a lote: em Filas, a primeira linha da fila de cada atividade. No CQ,
+                # também por elemento (cada atividade de CQ do tema é um elemento).
+                e = p["por_lote"].setdefault((c["id_lote"], g["chave"]), {"pendentes": 0, "por_atividade": {}})
+                e["pendentes"] += pendentes
+                if fase == "cq":
+                    e["por_atividade"][c["id_atividade"]] = e["por_atividade"].get(c["id_atividade"], 0) + pendentes
         elif c["id_lote"] in fila:
             lote["na_fila"] += pendentes
         else:
@@ -172,9 +178,17 @@ def supervisao(ex: Executor, uf: Optional[str]) -> Dict:
                     "iniciada_em": inicio,
                 }
             )
+    nomes_cq = elementos(
+        ex, {a for p in pessoas.values() for e in p["por_lote"].values() for a in e["por_atividade"]}, membros
+    )
     for p in pessoas.values():
         p["grupos"] = sorted(p["grupos"])
         p["lotes"] = sorted(p["lotes"])
+        p["por_lote"] = [
+            {"id_lote": i, "chave": k, "pendentes": e["pendentes"],
+             "elementos": por_elemento(e["por_atividade"], nomes_cq)}
+            for (i, k), e in sorted(p["por_lote"].items())
+        ]  # fmt: skip
     status = ex.todos(
         "SELECT status_nacional, count(*) AS n FROM mapcartacomp.lote WHERE (%s::text IS NULL OR uf = %s) GROUP BY 1",
         (uf, uf),
@@ -188,19 +202,48 @@ def supervisao(ex: Executor, uf: Optional[str]) -> Dict:
     }
 
 
+def _nomes_elemento(ex: Executor, ids) -> Dict[int, Optional[str]]:
+    """Nome do elemento de cada atividade de CQ (`f_elemento_nome`, como no pull)."""
+    if not ids:
+        return {}
+    return {
+        r["id"]: r["elemento"]
+        for r in ex.todos(
+            "SELECT a.id, mapcartacomp.f_elemento_nome(a.id_medidadequalidade) AS elemento "
+            "FROM mapcartacomp.atividade a WHERE a.id = ANY(%s)",
+            (sorted(ids),),
+        )
+    }
+
+
+def elementos(ex: Executor, ids, membros: Optional[List[Dict]] = None) -> Dict[int, str]:
+    """Como chamar cada atividade de CQ na tela: o elemento; sem ele, o nome da atividade."""
+    nomes = _nomes_elemento(ex, ids)
+    atividades = {m["id_atividade"]: m["atividade"] for m in membros or []}
+    faltam = [i for i in ids if not nomes.get(i) and i not in atividades]
+    if faltam:
+        atividades.update(
+            {r["id"]: r["nome"] for r in ex.todos("SELECT id, nome FROM mapcartacomp.atividade WHERE id = ANY(%s)",
+                                                  (sorted(faltam),))}
+        )  # fmt: skip
+    return {i: nomes.get(i) or atividades.get(i) or f"atividade {i}" for i in ids}
+
+
+def por_elemento(por_atividade: Dict[int, int], nomes: Dict[int, str]) -> List[Dict]:
+    """Amostras por elemento, da maior para a menor; elementos com o mesmo nome somam."""
+    soma: Dict[str, int] = {}
+    for a, n in por_atividade.items():
+        if n:
+            soma[nomes.get(a, f"atividade {a}")] = soma.get(nomes.get(a, f"atividade {a}"), 0) + n
+    return [{"elemento": k, "pendentes": n} for k, n in sorted(soma.items(), key=lambda x: (-x[1], x[0]))]
+
+
 def _sem_avaliador(ex: Executor, por_atividade: Dict[int, Dict], membros: List[Dict]) -> List[Dict]:
     """As amostras sem avaliador por atividade de CQ, com o nome do elemento (`f_elemento_nome`, como no pull)."""
     if not por_atividade:
         return []
     nomes = {m["id_atividade"]: (m["atividade"], m["tema"]) for m in membros}
-    elementos = {
-        r["id"]: r["elemento"]
-        for r in ex.todos(
-            "SELECT a.id, mapcartacomp.f_elemento_nome(a.id_medidadequalidade) AS elemento "
-            "FROM mapcartacomp.atividade a WHERE a.id = ANY(%s)",
-            (sorted(por_atividade),),
-        )
-    }
+    elementos = _nomes_elemento(ex, por_atividade)
     saida = []
     for ativ, s in por_atividade.items():
         nome, tema = nomes.get(ativ, (None, None))

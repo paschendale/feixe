@@ -19,6 +19,7 @@ from typing import Dict, List, Optional
 from .. import papeis
 from . import ErroDados, Executor, novo_uuid
 from . import cargas as dc
+from . import painel as dp
 from . import sub_equipes as dse
 
 _ABERTAS = "('pendente', 'em_andamento')"
@@ -54,6 +55,19 @@ def listar(ex: Executor, uf: str) -> Dict:
         _ITENS + f"WHERE f.uf = %s AND f.atribuida_em IS NULL ORDER BY nome, f.responsavel, {_ORDEM_TRILHA}, f.ordem",
         (uf,),
     )
+    # No CQ, as amostras a atribuir de cada folha também por elemento (cada atividade de CQ do tema é um elemento).
+    cq = [i["id_lote_etapa"] for i in itens if i["trilha"].startswith("cq-")]
+    por_etapa: Dict[int, Dict[int, int]] = {}
+    if cq:
+        for r in ex.todos(
+            "SELECT c.id_lote_etapa, c.id_atividade, count(*) AS n FROM mapcartacomp.carga_trabalho c "
+            "WHERE c.id_lote_etapa = ANY(%s) AND c.responsavel IS NULL AND NOT c.concluido GROUP BY 1, 2",
+            (cq,),
+        ):
+            por_etapa.setdefault(r["id_lote_etapa"], {})[r["id_atividade"]] = r["n"]
+    nomes = dp.elementos(ex, {a for d in por_etapa.values() for a in d})
+    for i in itens:
+        i["elementos"] = dp.por_elemento(por_etapa.get(i["id_lote_etapa"], {}), nomes)
     recentes = ex.todos(
         "SELECT f.id, f.responsavel, coalesce(u.nom_usuario::text, f.responsavel) AS nome, f.atribuida_em, "
         "f.atribuidas, mapcartacomp.f_rotulo(l.tipo, l.nome, le.revisao) AS folha_revisao, le.id_lote "
