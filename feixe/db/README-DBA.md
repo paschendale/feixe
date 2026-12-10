@@ -21,7 +21,8 @@ flowchart LR
 | `ccar/004_cargas_cq.sql` | Planos de amostragem (um por atividade em cada passagem, com a fração crítica usada), cargas de trabalho, amostras, ocorrências de inspeção (com a passagem de CQ e a carga avaliada) e a fila de folhas por pessoa |
 | `ccar/005_sync_log.sql` | Registro da sincronização |
 | `ccar/006_regras.sql` | Triggers: datas de conclusão, avaliação e tratamento da ocorrência, passagem de CQ e carga avaliada da ocorrência, auditoria, derivação do status nacional, recusa de carga fora da folha ou de atividade fora da etapa |
-| `ccar/007_views.sql` | Views de compatibilidade (`vw_*`, filtradas pelo usuário), de acompanhamento (`ctrl_*`) e `vw_carga_supervisao` (cargas da unidade para o supervisor, só leitura) |
+| `ccar/007_views.sql` | Views de compatibilidade (`vw_*`, filtradas pelo usuário) e de acompanhamento (`ctrl_*`) |
+| `ccar/015_carga_na_fila.sql` | `vw_carga_supervisao`: cargas da unidade para o supervisor, só leitura, com a fila de quem vai recebê-las (`na_fila_de`). Substitui a versão que estava no `007` e mantém os GRANTs dela |
 
 Scripts auxiliares (na raiz do repositório): `scripts/db/aplicar.py` (aplica as migrações que faltam) e `scripts/db/gerar_grants.py` (gera os GRANTs para as roles de atualização e de consulta).
 
