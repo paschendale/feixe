@@ -16,6 +16,15 @@ import datetime as dt
 import uuid
 from typing import Any, Dict, List, Optional
 
+# Fila (D-65): carga sem responsável e pendente de uma passagem que está na fila de alguém já tem destino, e não conta
+# como "a atribuir" nem "sem avaliador". Junta sobre o alias `c` (carga_trabalho); `fl.responsavel` é a conta de quem
+# tem a fila (nula fora dela). No máximo um item por passagem (`fila_folha_aguardando_uq`), então não multiplica
+# linhas. A view `vw_carga_supervisao` (migração 015) usa a mesma regra para as camadas do QGIS.
+JOIN_FILA = (
+    "LEFT JOIN mapcartacomp.fila_folha fl ON fl.id_lote_etapa = c.id_lote_etapa AND fl.atribuida_em IS NULL "
+    "AND c.responsavel IS NULL AND NOT c.concluido "
+)
+
 
 class Executor:
     """Interface mínima que as funções de dados usam. Implementações: `ExecutorPg` e os falsos dos testes."""

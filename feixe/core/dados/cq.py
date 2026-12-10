@@ -24,7 +24,7 @@ from decimal import Decimal
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from ..cq import amostragem as am
-from . import ErroDados, Executor, novo_uuid
+from . import JOIN_FILA, ErroDados, Executor, novo_uuid
 
 NIVEL_PADRAO = 5000  # CQ por área na grade de 5 km (D-73, D-74), quando a atividade não diz o nível
 ABERTAS = ("pendente", "em_andamento")
@@ -287,13 +287,15 @@ def planos(ex: Executor, uf: str, id_le: int) -> Dict:
         "p.criado_em, count(c.id) AS amostras, count(am.id) FILTER (WHERE am.status IS NOT NULL) AS avaliadas, "
         "count(c.id) FILTER (WHERE c.responsavel IS NOT NULL) AS distribuidas, "
         "count(am.id) FILTER (WHERE am.status = 0) AS nao_conformes, "
-        "count(c.id) FILTER (WHERE c.responsavel IS NULL AND am.status IS NULL) AS sem_avaliador "
+        "count(c.id) FILTER (WHERE c.responsavel IS NULL AND am.status IS NULL AND fl.id IS NULL) AS sem_avaliador, "
+        "count(c.id) FILTER (WHERE fl.id IS NOT NULL) AS na_fila "
         "FROM mapcartacomp.cq_plano p JOIN mapcartacomp.atividade a ON a.id = p.id_atividade "
         "LEFT JOIN mapcartctrl.t_qua_medidadequalidade m ON m.id = a.id_medidadequalidade "
         "LEFT JOIN mapcartacomp.cq_elemento e ON e.id_medidadequalidade = a.id_medidadequalidade "
         "LEFT JOIN mapcartacomp.carga_trabalho c ON c.id_cq_plano = p.id "
         "LEFT JOIN mapcartacomp.cq_amostra am ON am.id_carga_trabalho = c.id "
-        "WHERE p.id_lote_etapa = %s GROUP BY p.id, a.nome, m.nome, e.ordem ORDER BY coalesce(e.ordem, 99), a.nome",
+        + JOIN_FILA
+        + "WHERE p.id_lote_etapa = %s GROUP BY p.id, a.nome, m.nome, e.ordem ORDER BY coalesce(e.ordem, 99), a.nome",
         (id_le,),
     )
     aberta = p["situacao"] in ABERTAS
@@ -317,9 +319,16 @@ def planos(ex: Executor, uf: str, id_le: int) -> Dict:
             nova = {"lqa": _num(p["lqa"]), "fracao_critica": _num(p["fracao_critica"]), "frase": it["frase"],
                     "resultado_antes": it["resultado_antes"], "resultado_depois": it["resultado_depois"],
                     "aviso": it["aviso"]}  # fmt: skip
+    # De quem é a fila em que a passagem está (as amostras dela já têm destino: `na_fila`, não sem avaliador).
+    fila = ex.um(
+        "SELECT coalesce(u.nom_usuario::text, f.responsavel) AS nome FROM mapcartacomp.fila_folha f "
+        "LEFT JOIN mapcartctrl.t_usuario u ON u.nom_contausuario = f.responsavel "
+        "WHERE f.id_lote_etapa = %s AND f.atribuida_em IS NULL",
+        (id_le,),
+    )
     return {
         "id_lote_etapa": p["id"], "folha_revisao": p["folha_revisao"], "etapa": p["etapa"],
-        "situacao": p["situacao"], "tipo": p["tipo"], "regua_nova": nova,
+        "situacao": p["situacao"], "tipo": p["tipo"], "regua_nova": nova, "fila_de": fila["nome"] if fila else None,
         "padrao": {"nivel": p["nivel_inspecao"], "lqa": _num(p["lqa"]), "fracao_critica": _num(p["fracao_critica"])},
         "planos": feitos, "sem_plano": sem_plano, "resultado": {k: v for k, v in resumo_passagem(feitos).items()
                                                                 if k != "planos"},
@@ -568,7 +577,8 @@ _COLUNAS_RESULTADO = (
     'p.tamanho_lote_n AS "N", p.letra_codigo AS letra, p.nivel_inspecao AS nivel, p.lqa::float8 AS lqa, '
     "count(c.id) AS amostras, count(am.id) FILTER (WHERE am.status IS NOT NULL) AS avaliadas, "
     "count(am.id) FILTER (WHERE am.status = 0) AS nao_conformes, "
-    "count(c.id) FILTER (WHERE c.responsavel IS NULL AND am.status IS NULL) AS sem_avaliador, "
+    "count(c.id) FILTER (WHERE c.responsavel IS NULL AND am.status IS NULL AND fl.id IS NULL) AS sem_avaliador, "
+    "count(c.id) FILTER (WHERE fl.id IS NOT NULL) AS na_fila, "
     "mapcartacomp.f_rotulo(l.tipo, l.nome, le.revisao) AS folha_revisao, fe.nome AS etapa, coalesce(e.ordem, 99) "
     "AS ordem FROM mapcartacomp.cq_plano p JOIN mapcartacomp.atividade a ON a.id = p.id_atividade "
     "JOIN mapcartacomp.lote_etapa le ON le.id = p.id_lote_etapa JOIN mapcartacomp.lote l ON l.id = le.id_lote "
@@ -576,7 +586,7 @@ _COLUNAS_RESULTADO = (
     "LEFT JOIN mapcartctrl.t_qua_medidadequalidade m ON m.id = a.id_medidadequalidade "
     "LEFT JOIN mapcartacomp.cq_elemento e ON e.id_medidadequalidade = a.id_medidadequalidade "
     "LEFT JOIN mapcartacomp.carga_trabalho c ON c.id_cq_plano = p.id "
-    "LEFT JOIN mapcartacomp.cq_amostra am ON am.id_carga_trabalho = c.id "
+    "LEFT JOIN mapcartacomp.cq_amostra am ON am.id_carga_trabalho = c.id " + JOIN_FILA
 )
 _AGRUPAR_RESULTADO = (
     " GROUP BY p.id, le.id, l.id, fe.nome, a.nome, m.nome, e.ordem ORDER BY coalesce(e.ordem, 99), a.nome"
@@ -642,6 +652,7 @@ def resumo_passagem(planos_: List[Dict]) -> Dict:
         "avaliadas": sum(p["avaliadas"] for p in planos_),
         "faltam": faltam,
         "sem_avaliador": sum(p.get("sem_avaliador", 0) for p in planos_),
+        "na_fila": sum(p.get("na_fila", 0) for p in planos_),
         "frase": "; ".join(p["frase"] for p in planos_),
         "resumo": "; ".join(p["resumo"] for p in planos_),
         "planos": planos_,

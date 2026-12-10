@@ -163,10 +163,15 @@ def minhas_folhas(camada: QgsVectorLayer, id_camada_minhas: str) -> None:
 
 
 # --- Supervisor: cargas por responsável e a atribuir ------------------------------------------------------------------
+# Quem tem a carga: o responsável, "Na fila de X" se a folha está na fila de alguém (migração 015) ou "A atribuir".
+_QUEM = 'coalesce("responsavel_nome", "responsavel", \'Na fila de \' || "na_fila_de_nome", \'A atribuir\')'
+
+
 def cargas_supervisao(camada: QgsVectorLayer) -> None:
     _campo_expressao(
         camada, "responsavel_txt", "Responsável",
-        "coalesce(\"responsavel_nome\" || ' (' || \"responsavel\" || ')', 'a atribuir')",
+        "coalesce(\"responsavel_nome\" || ' (' || \"responsavel\" || ')', "
+        "'Na fila de ' || \"na_fila_de_nome\" || ' (' || \"na_fila_de\" || ')', 'A atribuir')",
     )  # fmt: skip
     _campo_expressao(camada, "situacao_txt", "Situação", _quando_concluida())
     _campo_expressao(camada, "folha_txt", "Lote", '"folha_revisao" || \' · \' || "tema"')
@@ -181,9 +186,9 @@ def cargas_supervisao(camada: QgsVectorLayer) -> None:
             ("Detalhes", ["geocodigo", "criado_em"], None, True),
         ],
     )
-    camada.setDisplayExpression("coalesce(\"responsavel_nome\", 'A atribuir') || ' · ' || \"folha_revisao\"")
+    camada.setDisplayExpression(f"{_QUEM} || ' · ' || \"folha_revisao\"")
     camada.setMapTipTemplate(
-        '<b>[% coalesce("responsavel_nome", \'A atribuir\') %]</b> · [% "folha_revisao" %] · '
+        f'<b>[% {_QUEM} %]</b> · [% "folha_revisao" %] · '
         "[% CASE WHEN \"concluido\" THEN 'concluída' ELSE 'pendente' END %]"
     )
     _acao(camada, "Abrir o lote no Feixe", 'abrir_folha([% "id_lote" %])')
