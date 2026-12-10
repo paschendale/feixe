@@ -27,7 +27,9 @@ _ABERTAS = "('pendente', 'em_andamento')"
 TRILHA = "(CASE WHEN fe.fase = 'cq' THEN 'cq-' || l.id_tema::text ELSE 'producao' END)"
 _TRILHA_ROTULO = "(CASE WHEN fe.fase = 'cq' THEN 'CQ · ' || t.nome ELSE 'Produção' END)"
 # Produção primeiro, depois o CQ por tema.
-_ORDEM_TRILHA = "(fe.fase = 'cq'), t.nome"
+# A produção é uma trilha só, com lotes de temas diferentes: o tema ordena só as trilhas de CQ, senão ele passaria à
+# frente da ordem dentro da produção.
+_ORDEM_TRILHA = "(fe.fase = 'cq'), (CASE WHEN fe.fase = 'cq' THEN t.nome END)"
 
 # Itens ainda na fila, com o que cada folha tem a atribuir agora.
 _ITENS = (
