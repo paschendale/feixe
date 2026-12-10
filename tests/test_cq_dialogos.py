@@ -102,8 +102,42 @@ def test_nao_conforme_abre_o_dialogo_com_a_observacao_atual(barra):
 def test_registrar_ocorrencia_abre_o_dialogo(barra):
     pedir, janela = _lambda_do_plugin("pedir_anotacao", barra)
     _Dialogo.resposta = ("faltou drenagem", True)
-    assert pedir("Área Densamente Edificada", "2605-2") == "faltou drenagem"
+    assert pedir("Área Densamente Edificada", "2605-2") == ("Área Densamente Edificada", "faltou drenagem")
     assert _Dialogo.chamadas[-1][:3] == ("getMultiLineText", janela, "Registrar ocorrência")
+    # Um elemento só na passagem: o mesmo diálogo de anotação, sem escolha.
+    assert pedir("Omissão", "2605-2", ["Omissão"]) == ("Omissão", "faltou drenagem")
+    _Dialogo.resposta = ("", False)
+    assert pedir("Omissão", "2605-2") is None
+
+
+class _DialogoOcorrencia:
+    """DialogoOcorrencia falso: guarda os elementos e devolve a escolha combinada."""
+
+    aceito, escolha, ultimo = True, ("Comissão", "sobrando"), None
+
+    def __init__(self, parent, elemento, folha, elementos):
+        self.args = (parent, elemento, folha, list(elementos))
+        _DialogoOcorrencia.ultimo = self
+
+    def exec_(self):
+        return 1 if _DialogoOcorrencia.aceito else 0
+
+    def resultado(self):
+        return _DialogoOcorrencia.escolha
+
+
+def test_registrar_ocorrencia_escolhe_o_elemento(barra, monkeypatch):
+    pedir, janela = _lambda_do_plugin("pedir_anotacao", barra)
+    monkeypatch.setattr(barra, "DialogoOcorrencia", _DialogoOcorrencia)
+    monkeypatch.setattr(barra.QDialog, "Accepted", 1, raising=False)
+    assert pedir("Omissão", "2534-1", ["Comissão", "Omissão"]) == ("Comissão", "sobrando")
+    assert _DialogoOcorrencia.ultimo.args == (janela, "Omissão", "2534-1", ["Comissão", "Omissão"])
+    # O elemento da amostra sempre entra na lista (amostra de elemento sem plano no workspace).
+    pedir("Acurácia temporal", "2534-1", ["Comissão", "Omissão"])
+    assert _DialogoOcorrencia.ultimo.args[3] == ["Acurácia temporal", "Comissão", "Omissão"]
+    _DialogoOcorrencia.aceito = False
+    assert pedir("Omissão", "2534-1", ["Comissão", "Omissão"]) is None
+    _DialogoOcorrencia.aceito = True
 
 
 class _Caixa:

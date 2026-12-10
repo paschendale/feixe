@@ -88,7 +88,9 @@ class FeixePlugin:
         self.ferramenta_ponto = None  # Registrar ocorrência (D3c)
         # Diálogos mínimos do CQ, trocáveis nos testes (headless não abre diálogo).
         self.pedir_observacao = lambda atual="": pedir_observacao(self.iface.mainWindow(), atual)
-        self.pedir_anotacao = lambda elemento="", folha="": pedir_anotacao(self.iface.mainWindow(), elemento, folha)
+        self.pedir_anotacao = lambda elemento="", folha="", elementos=(): pedir_anotacao(
+            self.iface.mainWindow(), elemento, folha, elementos
+        )
         self.avisar_troca = lambda t: avisar_troca_de_atividade(self.iface.mainWindow(), **t)
         self._redirecionando = False  # o aviso da troca (D-213) está aberto: outra sincronização não abre outro
         self._cq = None  # último estado do CQ visto pela barra (amostras, pendentes, ciência)
@@ -1300,10 +1302,12 @@ class FeixePlugin:
             self.iface.messageBar().pushMessage("Feixe", regras.FORA_DAS_AMOSTRAS, Qgis.Warning, 8)
             return None
         a = self._ler(lq.amostra_da_carga, None, id_carga) or {}
-        anotacao = self.pedir_anotacao(a.get("elemento") or "", a.get("folha_revisao") or "")
-        if anotacao is None:
+        elementos = self._ler(lq.elementos_da_passagem, [], a["id_lote_etapa"]) if a.get("id_lote_etapa") else []
+        escolha = self.pedir_anotacao(a.get("elemento") or "", a.get("folha_revisao") or "", elementos)
+        if escolha is None:
             return None
-        r = self._executar(rotas_cq.registrar_ocorrencia, x, y, id_carga, anotacao or None)
+        elemento, anotacao = escolha
+        r = self._executar(rotas_cq.registrar_ocorrencia, x, y, id_carga, anotacao or None, elemento or None)
         if r is None:
             return None
         camadas.definir_amostra_atual(id_carga)

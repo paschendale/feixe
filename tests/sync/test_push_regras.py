@@ -125,6 +125,19 @@ def test_regras_da_ocorrencia_nova_no_servidor():
     assert "encerrada" in _cq("concluida").regras_ocorrencia_nova(nova)
 
 
+def test_regras_da_ocorrencia_so_no_ponto_no_servidor():
+    # Outro elemento: sem a amostra, vale na passagem aberta em que tenho amostra.
+    nova = {"id_carga_trabalho": None, "id_lote_etapa": 12, "responsavel": USUARIO}
+    p = _cq()
+    p.passagens_cq = {12}
+    assert p.regras_ocorrencia_nova(nova) is None
+    assert "não tem mais amostras" in _cq().regras_ocorrencia_nova(nova)
+    assert "não tem mais amostras" in p.regras_ocorrencia_nova({**nova, "id_lote_etapa": None})
+    fechada = _cq("concluida")
+    fechada.passagens_cq = {12}
+    assert "encerrada" in fechada.regras_ocorrencia_nova(nova)
+
+
 def test_regras_de_editar_e_dar_ciencia_no_servidor():
     minha = {"responsavel": USUARIO, "id_lote_etapa": 12, "id_carga_avaliada": 1009}
     dele = {"responsavel": "u_aval", "id_lote_etapa": 12, "id_carga_avaliada": 1001}

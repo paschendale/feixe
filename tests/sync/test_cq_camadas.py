@@ -12,7 +12,7 @@ from feixe.sync import esquema
 from feixe.sync.workspace import Workspace
 
 from tests.sync.conftest import USUARIO, VERSAO, popular
-from tests.sync.test_cq_execucao import cq  # noqa: F401 - fixture
+from tests.sync.test_cq_execucao import _outro_elemento, cq  # noqa: F401 - fixture
 
 _FASE_CQ = {"codigo": "cq", "nome": "Controle de qualidade", "ordem": 3, "status_nacional": "EM_CQ"}
 
@@ -42,6 +42,18 @@ def test_view_de_ocorrencias_pelo_uuid_com_folha_amostra_e_autor(ws, cq):  # noq
         linhas = {r["uuid"]: r for r in ex.todos(f"SELECT * FROM {esquema.VW_OCORRENCIA_INFO}")}
     assert linhas[cq["autor"]]["autor"] == USUARIO and linhas[cq["autor"]]["folha_revisao"] == "2534-1"
     assert linhas[nova]["id_carga_amostra"] == 4001 and linhas[nova]["autor"] is None  # o banco deriva no push
+
+
+def test_ocorrencia_so_no_ponto_aparece_na_camada_do_elemento_avaliado(ws, cq):  # noqa: F811
+    _outro_elemento(ws)
+    with ws.transacao() as ex:
+        ponto = lq.registrar(ex, -47.89, -15.79, 4001, "sobrando", "Comissão")["ocorrencia"]["uuid"]
+    with ws.leitura() as ex:
+        # Omissão (200) é o elemento que tenho na passagem 12: o ponto de Comissão aparece nela na hora.
+        assert _ids(ex, "cq_inspecao", lg.filtro_ocorrencias(200), "uuid") == [ponto]
+        assert _ids(ex, "cq_inspecao", lg.filtro_ocorrencias(201), "uuid") == []  # sem amostra de Comissão
+        linha = ex.um(f"SELECT * FROM {esquema.VW_OCORRENCIA_INFO} WHERE uuid = ?", (ponto,))
+    assert linha["id_carga_amostra"] is None
 
 
 def test_filtros_das_camadas_do_cq(ws, cq):  # noqa: F811

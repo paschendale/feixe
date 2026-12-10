@@ -195,6 +195,47 @@ def test_registrar_ocorrencia_offline(ws, cq):
     assert "id_carga_avaliada" not in c  # quem deriva é o banco, no INSERT
 
 
+def _outro_elemento(ws):
+    """Comissão, outro elemento com plano na passagem 12 (sem amostra minha)."""
+    with ws.transacao() as ex:
+        ex.gravar_remoto("atividade", {"id": 201, "cod_projeto": 5, "id_tema": 1, "fase": "cq",
+                                       "nome": "CQ Hidrografia - Comissão", "geracao": "amostra_area",
+                                       "elemento": "Comissão", "ativo": True, "atualizado_em": VERSAO})  # fmt: skip
+        ex.gravar_remoto("cq_plano", {"id": 803, "uuid": _u(), "id_lote_etapa": 12, "id_atividade": 201,
+                                      "uf": "DF", "resultado": "pendente", **_aud()})  # fmt: skip
+
+
+def test_elementos_da_passagem(ws, cq):
+    _outro_elemento(ws)
+    with ws.leitura() as ex:
+        assert lq.elementos_da_passagem(ex, 12) == ["Comissão", "Omissão"]
+        assert lq.elementos_da_passagem(ex, 14) == ["Omissão"]
+
+
+def test_registrar_de_outro_elemento_fica_so_no_ponto(ws, cq):
+    _outro_elemento(ws)
+    with ws.transacao() as ex:
+        r = lq.registrar(ex, -47.89, -15.79, 4001, "sobrando", "Comissão")
+        mesma = lq.registrar(ex, -47.89, -15.79, 4001, "na amostra", "Omissão")
+    o = r["ocorrencia"]
+    assert r["na_amostra"] is False and mesma["na_amostra"] is True
+    assert (o["elemento"], o["id_carga_trabalho"], o["id_lote_etapa"], o["id_lote"]) == ("Comissão", None, 12, 1)
+    assert o["minha"] and o["pode_editar"] and o["motivo"] == "registrada"
+    assert mesma["ocorrencia"]["id_carga_trabalho"] == 4001 and mesma["ocorrencia"]["elemento"] == "Omissão"
+    assert mesma["amostra"]["ocorrencias"] == 1  # a só no ponto não conta na amostra
+    insert = next(i for i in _outbox(ws) if i["uuid"] == o["uuid"])
+    assert insert["campos"]["id_carga_trabalho"] is None and insert["campos"]["elemento"] == "Comissão"
+    with ws.leitura() as ex:
+        assert o["uuid"] in {x["uuid"] for x in lq.ocorrencias(ex, id_lote_etapa=12)}
+
+
+def test_registrar_elemento_sem_plano_na_passagem(ws, cq):
+    with ws.transacao() as ex, pytest.raises(ErroDados, match="não tem plano de CQ") as e:
+        lq.registrar(ex, -47.89, -15.79, 4001, "x", "Comissão")
+    assert e.value.status == 400
+    assert _outbox(ws) == []
+
+
 def test_registrar_recusas(ws, cq):
     with ws.transacao() as ex:
         with pytest.raises(ErroDados, match="carga de CQ") as e:

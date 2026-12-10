@@ -61,7 +61,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import time
-from typing import Any, Callable, ContextManager, Dict, List, Optional, Tuple
+from typing import Any, Callable, ContextManager, Dict, List, Optional, Set, Tuple
 
 from ..core.dados import cargas as dc
 from ..core.dados import novo_uuid
@@ -307,6 +307,7 @@ class _Push:
         self.savepoint = False
         self.equipes: Dict[int, set] = {}
         self.refs: Dict[Tuple[str, str], Dict] = {}  # (tabela, uuid) -> carga/folha legível, do workspace
+        self.passagens_cq: Set[int] = set()  # passagens em que tenho amostra, das ocorrências novas só no ponto
         self.cargas_cq: Dict[int, Dict] = {}  # id -> carga de CQ das amostras e ocorrências, e a carga avaliada
         self.derivadas: set = set()  # uuids das cargas de CQ que o gatilho da amostra pode ter mudado
         # Correção de inspeção (D5): as folhas em que estou numa passagem de correção aberta (quem está nelas marca a
@@ -345,6 +346,7 @@ class _Push:
             ids |= {r["id_lote_etapa"] for r in self.servidor.get(t, {}).values() if r.get("id_lote_etapa")}
         ids |= {r["id"] for r in self.servidor.get("lote_etapa", {}).values()}
         ids |= {r["id_lote_etapa"] for r in self.cargas_cq.values() if r.get("id_lote_etapa")}
+        ids |= self.passagens_cq
         if ids:
             for r in self.rx.todos(
                 f"SELECT le.id, le.situacao, l.cod_projeto, {S}.f_rotulo(l.tipo, l.nome, le.revisao) AS folha, "
@@ -396,9 +398,21 @@ class _Push:
             ids.add(r.get("id_carga_trabalho"))
         for r in self.servidor.get("cq_inspecao", {}).values():
             ids |= {r.get("id_carga_trabalho"), r.get("id_carga_avaliada")}
+        so_ponto = set()  # passagens das ocorrências novas só no ponto (de outro elemento, sem a amostra)
         for it in itens:
             if it["tabela"] == "cq_inspecao" and it["operacao"] == "insert":
                 ids.add(it["campos"].get("id_carga_trabalho"))
+                if it["campos"].get("id_carga_trabalho") is None and it["campos"].get("id_lote_etapa") is not None:
+                    so_ponto.add(it["campos"]["id_lote_etapa"])
+        if so_ponto:
+            self.passagens_cq = {
+                r["id_lote_etapa"]
+                for r in self.rx.todos(
+                    f"SELECT DISTINCT id_lote_etapa FROM {S}.carga_trabalho WHERE responsavel = %s "
+                    "AND id_cq_plano IS NOT NULL AND id_lote_etapa = ANY(%s)",
+                    (self.usuario, sorted(so_ponto)),
+                )
+            }
         ids = sorted(i for i in ids if i is not None)
         if not ids:
             return
@@ -579,6 +593,14 @@ class _Push:
     def regras_ocorrencia_nova(self, valores: Dict) -> Optional[str]:
         if valores.get("responsavel") not in (None, self.usuario):
             return "a ocorrência é de outra pessoa"
+        if valores.get("id_carga_trabalho") is None:
+            # Só no ponto (outro elemento): vale na passagem de CQ aberta em que tenho amostra.
+            le = valores.get("id_lote_etapa")
+            if le is None or le not in self.passagens_cq:
+                return "você não tem mais amostras nesta etapa de CQ do lote"
+            if not self._aberta(le):
+                return "a etapa de CQ deste lote foi encerrada pelo supervisor"
+            return None
         carga = self.cargas_cq.get(valores.get("id_carga_trabalho"))
         if carga is None or carga.get("id_cq_plano") is None:
             return "a carga de CQ desta ocorrência não existe mais na CCAR"

@@ -290,9 +290,25 @@ def _ponto(x: Any, y: Any) -> bytes:
     return struct.pack("<BIdd", 1, 1, x, y)
 
 
-def registrar(ex, x: Any, y: Any, id_carga: int, anotacao: Any = None) -> Dict:
+def elementos_da_passagem(ex, id_lote_etapa: int) -> List[str]:
+    """Os elementos com plano de CQ na passagem, em ordem alfabética: a lista do Registrar ocorrência."""
+    return [
+        r["elemento"]
+        for r in ex.todos(
+            "SELECT DISTINCT at.elemento FROM cq_plano p JOIN atividade at ON at.id = p.id_atividade "
+            "WHERE p.id_lote_etapa = ? AND at.elemento IS NOT NULL ORDER BY at.elemento",
+            (id_lote_etapa,),
+        )
+    ]
+
+
+def registrar(ex, x: Any, y: Any, id_carga: int, anotacao: Any = None, elemento: Any = None) -> Dict:
     """Ocorrência no ponto, numa carga de CQ minha com a passagem aberta. Volta a ocorrência e a amostra da carga
-    (a tela sugere marcar não conforme; a decisão é do avaliador)."""
+    (a tela sugere marcar não conforme; a decisão é do avaliador).
+
+    `elemento` de outro elemento com plano na passagem (um erro de comissão visto durante a acurácia temporal): a
+    ocorrência fica só no ponto e na passagem, sem a amostra, porque não conta nela; vai para a correção de inspeção
+    e para a ciência de quem fez a carga apontada como qualquer outra. Nulo ou o da amostra: na amostra."""
     geom = _ponto(x, y)
     carga = ex.um(
         "SELECT c.id, c.responsavel, c.id_cq_plano, c.id_lote_etapa, le.id_lote, le.situacao, at.elemento "
@@ -308,13 +324,17 @@ def registrar(ex, x: Any, y: Any, id_carga: int, anotacao: Any = None) -> Dict:
         raise ErroDados("esta carga de CQ não está atribuída a você", 403)
     if carga["situacao"] not in ABERTAS:
         raise ErroDados("a etapa de CQ deste lote já foi encerrada pelo supervisor")
+    elemento = _texto(elemento)
+    na_amostra = elemento is None or elemento == carga["elemento"]
+    if not na_amostra and elemento not in elementos_da_passagem(ex, carga["id_lote_etapa"]):
+        raise ErroDados(f"{elemento} não tem plano de CQ nesta etapa do lote", 400)
     uuid = ex.inserir(
         "cq_inspecao",
-        {"id_lote": carga["id_lote"], "id_carga_trabalho": carga["id"], "id_lote_etapa": carga["id_lote_etapa"],
-         "elemento": carga["elemento"], "geom": geom, "anotacao": _texto(anotacao), "responsavel": ex.usuario,
-         "tratado": False},
+        {"id_lote": carga["id_lote"], "id_carga_trabalho": carga["id"] if na_amostra else None,
+         "id_lote_etapa": carga["id_lote_etapa"], "elemento": carga["elemento"] if na_amostra else elemento,
+         "geom": geom, "anotacao": _texto(anotacao), "responsavel": ex.usuario, "tratado": False},
     )  # fmt: skip
-    return {"ocorrencia": ocorrencia(ex, uuid), "amostra": amostra_da_carga(ex, carga["id"])}
+    return {"ocorrencia": ocorrencia(ex, uuid), "amostra": amostra_da_carga(ex, carga["id"]), "na_amostra": na_amostra}
 
 
 def _minha_para_mudar(ex, uuid: str) -> Dict:

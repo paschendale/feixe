@@ -34,6 +34,7 @@ from qgis.PyQt.QtWidgets import (
     QLineEdit,
     QMenu,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QToolBar,
     QToolButton,
@@ -503,13 +504,62 @@ def pedir_observacao(parent=None, atual: str = "") -> Optional[str]:
     return texto.strip() if ok else None
 
 
-def pedir_anotacao(parent=None, elemento: str = "", folha: str = "") -> Optional[str]:
-    """Registrar ocorrência: a anotação (o que está errado ali). None = cancelou (nada é registrado)."""
+class DialogoOcorrencia(QDialog):
+    """Registrar ocorrência com escolha do elemento: o da amostra vem marcado, e os outros elementos com plano de CQ
+    na passagem ficam na lista (o erro de outro elemento visto durante a avaliação, para a correção de inspeção)."""
+
+    def __init__(self, parent=None, elemento: str = "", folha: str = "", elementos=()):
+        super().__init__(parent)
+        self.setWindowTitle("Registrar ocorrência")
+        self.setMinimumWidth(420)
+        form = QFormLayout(self)
+        if folha:
+            form.addRow("Lote:", QLabel(folha))
+        self.cb_elemento = QComboBox()
+        for e in elementos:
+            self.cb_elemento.addItem(e if e != elemento else f"{e} (amostra atual)", e)
+        self.cb_elemento.setCurrentIndex(elementos.index(elemento) if elemento in elementos else 0)
+        self.cb_elemento.setToolTip(
+            "Outro elemento: a ocorrência fica só no ponto, para a correção de inspeção, sem contar nesta amostra."
+        )
+        form.addRow("Elemento:", self.cb_elemento)
+        self.nota = QLabel("Outro elemento: a ocorrência fica só no ponto e não conta nesta amostra.")
+        self.nota.setWordWrap(True)
+        self.nota.setStyleSheet("color: #b45309;")
+        form.addRow("", self.nota)
+        self._elemento_amostra = elemento
+        self.cb_elemento.currentIndexChanged.connect(self._ao_trocar)
+        self._ao_trocar()
+        self.ed_anotacao = QPlainTextEdit()
+        form.addRow("Anotação:", self.ed_anotacao)
+        botoes = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        botoes.accepted.connect(self.accept)
+        botoes.rejected.connect(self.reject)
+        form.addRow(botoes)
+        self.ed_anotacao.setFocus()
+
+    def _ao_trocar(self, *_):
+        self.nota.setVisible((self.cb_elemento.currentData() or "") != self._elemento_amostra)
+
+    def resultado(self) -> Tuple[str, str]:
+        return self.cb_elemento.currentData() or "", self.ed_anotacao.toPlainText().strip()
+
+
+def pedir_anotacao(parent=None, elemento: str = "", folha: str = "", elementos=()) -> Optional[Tuple[str, str]]:
+    """Registrar ocorrência: (elemento, anotação). Com mais de um elemento com plano de CQ na passagem (`elementos`),
+    a pessoa escolhe o elemento, com o da amostra marcado; com um só, só a anotação. None = cancelou (nada é
+    registrado)."""
+    elementos = [e for e in (elementos or ()) if e]
+    if elemento and elemento not in elementos:
+        elementos.insert(0, elemento)  # o da amostra sempre está na lista e vem marcado
+    if len(elementos) > 1:
+        dialogo = DialogoOcorrencia(parent, elemento, folha, elementos)
+        return dialogo.resultado() if dialogo.exec_() == QDialog.Accepted else None
     onde = " · ".join(p for p in (elemento, folha) if p)
     texto, ok = QInputDialog.getMultiLineText(
         parent, "Registrar ocorrência", f"Anotação{f' ({onde})' if onde else ''}:", ""
     )
-    return texto.strip() if ok else None
+    return (elemento, texto.strip()) if ok else None
 
 
 def avisar_troca_de_atividade(parent=None, titulo: str = "", texto: str = "", botao: str = "") -> None:

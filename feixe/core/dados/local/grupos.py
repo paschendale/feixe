@@ -210,10 +210,15 @@ def filtro_amostras(id_atividade: int) -> str:
 
 def filtro_ocorrencias(id_atividade: int) -> str:
     """Ocorrências nas minhas amostras da atividade, em passagens abertas (as que registrei e as de outro avaliador na
-    mesma amostra, se houver)."""
+    mesma amostra, se houver), e as que registrei só no ponto (de outro elemento) nas passagens dessas amostras: o
+    ponto aparece na hora, na camada do elemento que a pessoa está avaliando."""
+    minhas = (
+        f"SELECT c.{{}} FROM carga_trabalho c WHERE c.responsavel = {EU} AND c.id_cq_plano IS NOT NULL "
+        f"AND c.id_atividade = {int(id_atividade)} AND c.id_lote_etapa IN {_ABERTA}"
+    )
     return (
-        "id_carga_trabalho IN (SELECT c.id FROM carga_trabalho c WHERE c.responsavel = "
-        f"{EU} AND c.id_cq_plano IS NOT NULL AND c.id_atividade = {int(id_atividade)} AND c.id_lote_etapa IN {_ABERTA})"
+        f"(id_carga_trabalho IN ({minhas.format('id')}) OR (id_carga_trabalho IS NULL AND responsavel = {EU} "
+        f"AND id_lote_etapa IN ({minhas.format('id_lote_etapa')})))"
     )
 
 
