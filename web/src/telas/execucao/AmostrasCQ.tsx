@@ -214,15 +214,17 @@ function EditarAnotacao({ o }: { o: Ocorrencia }) {
   )
 }
 
-// As ocorrências que eu registrei nesta folha e neste elemento: ver no QGIS, editar a anotação, apagar.
-function MinhasOcorrencias({ r }: { r: ResumoCQ }) {
+// As ocorrências que eu registrei nesta folha e neste elemento: ver no QGIS, editar a anotação, apagar. As só no
+// ponto (de outro elemento, sem a amostra) ficam no elemento delas, ou aqui se eu não tenho amostra dele.
+function MinhasOcorrencias({ r, daFolha }: { r: ResumoCQ; daFolha: ResumoCQ[] }) {
   const avisar = useAvisar()
   const { conectado } = useSessao()
   const [ocupado, setOcupado] = useState<string | null>(null)
   const { dados, erro } = useApi<{ itens: Ocorrencia[] }>(`/api/inspecoes?id_lote_etapa=${r.id_lote_etapa}`, ['cq'])
   const { dados: amostras } = useApi<{ itens: Amostra[] }>(`/api/amostras?lote_etapa=${r.id_lote_etapa}`, ['carga', 'cq'])
   const geo = new Map((amostras?.itens ?? []).map((a) => [a.id_carga_trabalho, celula(a)]))
-  const itens = (dados?.itens ?? []).filter((o) => o.minha && o.elemento === r.elemento)
+  const meus = new Set(daFolha.map((x) => x.elemento))
+  const itens = (dados?.itens ?? []).filter((o) => o.minha && (o.elemento === r.elemento || (o.id_carga_trabalho == null && !meus.has(o.elemento))))
   async function rodar(o: Ocorrencia, fn: () => Promise<unknown>, ok: string) {
     setOcupado(o.uuid)
     try {
@@ -255,7 +257,15 @@ function MinhasOcorrencias({ r }: { r: ResumoCQ }) {
           <tbody>
             {itens.map((o) => (
               <tr key={o.uuid}>
-                <td className="tab truncate font-mono">{(o.id_carga_trabalho && geo.get(o.id_carga_trabalho)) ?? '—'}</td>
+                <td className="tab truncate font-mono">
+                  {o.id_carga_trabalho == null ? (
+                    <span className="font-sans text-muted-foreground" title="Registrada só no ponto: não conta em nenhuma amostra">
+                      só o ponto{o.elemento !== r.elemento ? ` · ${o.elemento ?? 'sem elemento'}` : ''}
+                    </span>
+                  ) : (
+                    (geo.get(o.id_carga_trabalho) ?? '—')
+                  )}
+                </td>
                 <td className="truncate" title={o.anotacao ?? undefined}>
                   {o.anotacao ?? <span className="text-muted-foreground">sem anotação</span>}
                 </td>
@@ -400,7 +410,7 @@ export function AmostrasCQ({ cq }: { cq: ResumoCQ[] }) {
         </div>
       )}
       <Amostras key={`${atual.id_lote_etapa}-${atual.id_atividade}`} r={atual} />
-      <MinhasOcorrencias key={`o-${atual.id_lote_etapa}-${atual.id_atividade}`} r={atual} />
+      <MinhasOcorrencias key={`o-${atual.id_lote_etapa}-${atual.id_atividade}`} r={atual} daFolha={daFolha} />
       <p className="text-nota text-muted-foreground">
         A avaliação é no QGIS (barra do Feixe: próxima amostra, conforme, não conforme, registrar ocorrência). Aqui é o acompanhamento: enquanto a etapa de CQ estiver aberta, dá para trocar a avaliação de uma amostra já avaliada e editar ou apagar as suas ocorrências.
       </p>

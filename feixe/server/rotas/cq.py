@@ -63,10 +63,10 @@ def avaliar(ctx, id_amostra: int, status: int, observacao=lq._NADA, atividades=N
     return r
 
 
-def registrar_ocorrencia(ctx, x, y, id_carga: int, anotacao=None) -> Dict:
+def registrar_ocorrencia(ctx, x, y, id_carga: int, anotacao=None, elemento=None) -> Dict:
     ctx.exigir_pronto()
     with ctx.local() as ex:
-        r = lq.registrar(ex, x, y, id_carga, anotacao)
+        r = lq.registrar(ex, x, y, id_carga, anotacao, elemento)
     _mudou_cq(ctx, {"ocorrencia": r["ocorrencia"]["uuid"], "registrada": True})
     return r
 
@@ -232,7 +232,7 @@ def registrar(r, ctx) -> None:
     def _registrar(req):
         return 200, registrar_ocorrencia(
             ctx, campo(req, "x", _num), campo(req, "y", _num), campo(req, "id_carga_trabalho", int),
-            campo(req, "anotacao", padrao=None),
+            campo(req, "anotacao", padrao=None), campo(req, "elemento", padrao=None),
         )  # fmt: skip
 
     @r.rota("POST", "/api/inspecoes/{uuid}", exige=EXECUTORES)

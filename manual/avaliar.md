@@ -15,13 +15,15 @@ Quem tem amostras de controle de qualidade ganha o modo **Avaliar** nas camadas 
 4. Avalie a célula:
    - **Conforme** (Alt+Shift+K) grava e vai para a próxima;
    - **Não conforme** (Alt+Shift+X) pede uma observação curta, opcional, e vai para a próxima.
-5. Para marcar onde está o problema, **Registrar ocorrência** (Alt+Shift+O) liga uma ferramenta de ponto: clique dentro da amostra e escreva a anotação. A ferramenta fica ligada para a próxima ocorrência; Esc desliga.
+5. Para marcar onde está o problema, **Registrar ocorrência** (Alt+Shift+O) liga uma ferramenta de ponto: clique dentro da amostra e escreva a anotação. Quando o lote tem plano de CQ para mais de um elemento, o diálogo também pede o **Elemento**, já com o da amostra marcado. A ferramenta fica ligada para a próxima ocorrência; Esc desliga.
+
+Se durante a avaliação você vir um erro de outro elemento (por exemplo, um erro de comissão enquanto avalia a acurácia temporal), escolha esse elemento no diálogo. A ocorrência fica só no ponto: não conta em nenhuma amostra, não muda a conformidade e vai para a correção de inspeção e para a ciência de quem fez a carga, como as outras. Ela aparece na hora na camada **Ocorrências** do elemento que você está avaliando.
 
 Cada amostra é de um elemento de qualidade. Uma mesma célula pode ser amostra de vários elementos, e cada um é avaliado à parte.
 
 ## Um elemento por vez
 
-Você avalia um elemento de cada vez: **Próxima amostra**, **Conforme** e **Não conforme** andam só no elemento do botão da barra, sem saltar para outro elemento ou outro tema, e a ocorrência registrada vai para a amostra desse elemento. Em **Feixe › Controle de qualidade** há uma camada de cada: **Ocorrências**, **Amostras** e **Meus lotes**. Elas mostram só o elemento ativo, e o nome delas diz qual é (por exemplo "Amostras · Hidrografia · Omissão"); a amostra atual traz escrito "Avaliando: Omissão". Assim a simbologia de um elemento nunca fica por baixo da de outro. Para trocar, clique no botão (ou **Trocar de atividade**, Alt+Shift+A): a lista mostra os seus elementos e quantas amostras faltam em cada um, e as três camadas passam para o elemento escolhido. Com uma ocorrência em edição, salve ou descarte antes de trocar. Quando o elemento acaba, o Feixe avisa em quais ainda há amostras; a troca é sempre sua.
+Você avalia um elemento de cada vez: **Próxima amostra**, **Conforme** e **Não conforme** andam só no elemento do botão da barra, sem saltar para outro elemento ou outro tema, e a ocorrência registrada vai para a amostra desse elemento, salvo se você escolher outro elemento no diálogo. Em **Feixe › Controle de qualidade** há uma camada de cada: **Ocorrências**, **Amostras** e **Meus lotes**. Elas mostram só o elemento ativo, e o nome delas diz qual é (por exemplo "Amostras · Hidrografia · Omissão"); a amostra atual traz escrito "Avaliando: Omissão". Assim a simbologia de um elemento nunca fica por baixo da de outro. Para trocar, clique no botão (ou **Trocar de atividade**, Alt+Shift+A): a lista mostra os seus elementos e quantas amostras faltam em cada um, e as três camadas passam para o elemento escolhido. Com uma ocorrência em edição, salve ou descarte antes de trocar. Quando o elemento acaba, o Feixe avisa em quais ainda há amostras; a troca é sempre sua.
 
 ## Quem avalia o quê
 

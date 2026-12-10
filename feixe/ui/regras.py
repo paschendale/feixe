@@ -194,6 +194,8 @@ def mensagem_ocorrencia(r: Dict) -> str:
     texto = f"Ocorrência registrada · {o.get('elemento') or 'sem elemento'} · {o.get('folha_revisao') or ''}".rstrip(
         " ·"
     )
+    if r.get("na_amostra") is False:
+        return f"{texto}, só no ponto: não conta nesta amostra e vai para a correção de inspeção."
     if a and a.get("status") is None:
         return f"{texto}. Ao terminar esta amostra, marque Conforme ou Não conforme."
     return f"{texto}."

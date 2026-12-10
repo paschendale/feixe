@@ -81,7 +81,12 @@ def escopos(cargas: Callable[[str], str] = escopo_cargas_pessoa) -> Dict[str, st
         "lote_etapa": "t.uf = %(uf)s",
         "fila_folha": "t.uf = %(uf)s AND t.responsavel = %(usuario)s AND t.atribuida_em IS NULL",
         "carga_trabalho": cargas("t"),
-        "cq_plano": f"t.uf = %(uf)s AND t.id IN (SELECT c.id_cq_plano FROM {S}.carga_trabalho c WHERE {cargas('c')})",
+        # Todos os planos das passagens em que tenho amostra, não só os delas: a lista de elementos do Registrar
+        # ocorrência (um erro de outro elemento visto durante a avaliação).
+        "cq_plano": (
+            f"t.uf = %(uf)s AND t.id_lote_etapa IN (SELECT c.id_lote_etapa FROM {S}.carga_trabalho c "
+            f"WHERE c.id_cq_plano IS NOT NULL AND {cargas('c')})"
+        ),
         "cq_amostra": (
             f"t.uf = %(uf)s AND t.id_carga_trabalho IN (SELECT c.id FROM {S}.carga_trabalho c WHERE {cargas('c')})"
         ),
