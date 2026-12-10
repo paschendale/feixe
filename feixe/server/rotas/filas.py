@@ -97,9 +97,8 @@ def registrar(r, ctx) -> None:
             puxar += [resp] + r.get("liberados", [])
         for conta in dict.fromkeys(puxar):
             with ctx.tx() as ex:
-                a = dfi.puxar(ex, conta)
-            if a:
-                recebidas[a["id_lote_etapa"]] = a
+                for a in dfi.puxar_todas(ex, conta):
+                    recebidas[a["id_lote_etapa"]] = a
         agora = [
             {"id_lote_etapa": i, "responsavel": c, "atribuida": recebidas[i]} for i, c in pedidos if i in recebidas
         ]

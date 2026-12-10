@@ -31,7 +31,7 @@ No painel, em **Execução › Minhas cargas**, a aba **Concluídas** permite de
 
 ## Quando o lote acaba
 
-O supervisor pode ter deixado uma fila de lotes para você. Quando a última carga de um lote é concluída, a próxima da fila chega sozinha, mesmo offline. Sem fila, o supervisor recebe o aviso e distribui o próximo.
+O supervisor pode ter deixado uma fila de lotes para você, uma por atividade (a produção e cada tema de controle de qualidade). Quando você conclui a última carga que tinha numa atividade, o próximo lote da fila dessa atividade chega sozinho, mesmo offline, sem esperar o que você tem aberto nas outras. Sem fila, o supervisor recebe o aviso e distribui o próximo.
 
 ## Ocorrências para ciência
 

@@ -54,8 +54,8 @@ def amb(banco):
         yield cen, ExecutorPg(dcur), eu
 
 
-def _folha_livre(cen, nome):
-    """Outra folha no mesmo fluxo (lote livre sobre a 2534, onde as cargas do cenário caem), já em aquisição."""
+def _folha_livre(cen, nome, fase="aquisicao"):
+    """Outra folha no mesmo fluxo (lote livre sobre a 2534, onde as cargas do cenário caem), já na etapa `fase`."""
     cen.cur.execute(
         "INSERT INTO mapcartacomp.lote (uuid, cod_projeto, id_tema, id_fluxo, uf, tipo, nome, geom) "
         "VALUES (%s, 5, %s, %s, 'DF', 'livre', %s, ST_Multi(ST_MakeEnvelope(-45, -20.5, -44, -19.5, 4674))) "
@@ -66,10 +66,28 @@ def _folha_livre(cen, nome):
     cen.cur.execute(
         "INSERT INTO mapcartacomp.lote_etapa (uuid, id_lote, id_fluxo_etapa, situacao, iniciada_em) "
         "VALUES (%s, %s, %s, 'em_andamento', now()) RETURNING id",
-        (str(uuid.uuid4()), lote, cen.etapa["aquisicao"]),
+        (str(uuid.uuid4()), lote, cen.etapa[fase]),
     )
     le = cen.cur.fetchone()[0]
-    cen.fase_da_passagem[le] = "aquisicao"
+    cen.fase_da_passagem[le] = fase
+    return le
+
+
+def _outro_tema(cen):
+    """Um segundo cenário (outro tema, com fluxo e CQ próprios) na mesma transação: o primeiro troca de nomes."""
+    cur = cen.cur
+    cur.execute("UPDATE mapcartacomp.tema SET nome = 'teste_regras_a' WHERE id = %s", (cen.tema,))
+    cur.execute("UPDATE mapcartacomp.atividade SET nome = nome || ' a' WHERE id_tema = %s", (cen.tema,))
+    cur.execute("UPDATE mapcartacomp.fluxo SET nome = 'DF teste a' WHERE id = %s", (cen.fluxo,))
+    return Cenario(cur)
+
+
+def _cq(cen, nome, n=2):
+    """Lote livre na etapa de CQ, com `n` amostras sem avaliador (um plano de Omissão)."""
+    le = _folha_livre(cen, nome, "cq")
+    plano = cen.plano(le, "Omissão", 0)
+    for i in range(n):
+        cen.carga(le, plano=plano, x=-44.5 + i * 0.05)
     return le
 
 
@@ -195,3 +213,47 @@ def test_passar_pendentes_segue_a_fila(amb):
     # Para ninguém: as cargas ficam a atribuir.
     r = dfi.passar_pendentes(ex, "DF", "t_apm_c", None)
     assert r["liberadas"] == 3 and _donos(ex, b) == ["-", "-", "-"]
+
+
+def test_fila_por_trilha_cada_cq_com_a_sua_ordem(amb):
+    """D-210: uma trilha por tema de CQ e uma da produção. Cada uma tem a sua ordem, reordena só entre si e anda
+    sozinha: o pendente numa trilha não segura as outras."""
+    cen, ex, eu = amb
+    prod = cen.passagem("aquisicao", "em_andamento")
+    minha_prod = cen.carga(prod, eu, x=-44.5)
+    p1 = _folha_livre(cen, "fila P1")
+    cen.carga(p1, x=-44.5)
+    a1, a2, a3 = (_cq(cen, f"fila CQ A{i}") for i in (1, 2, 3))
+    outro = _outro_tema(cen)
+    b1 = _cq(outro, "fila CQ B1")
+    ta, tb = f"cq-{cen.tema}", f"cq-{outro.tema}"
+    assert dfi.trilha_de(ex, a1) == ta and dfi.trilha_de(ex, p1) == "producao" and dfi.trilha_de(ex, b1) == tb
+
+    # Com produção pendente, o CQ do tema A chega na hora (antes esperava a produção acabar).
+    r = dfi.adicionar(ex, "DF", eu, a1)
+    assert r["atribuida"]["id_lote_etapa"] == a1 and r["atribuida"]["trilha"] == ta
+    ia2 = dfi.adicionar(ex, "DF", eu, a2)["id"]
+    ip1 = dfi.adicionar(ex, "DF", eu, p1)
+    assert ip1["atribuida"] is None  # a produção ainda tem pendente
+    ia3 = dfi.adicionar(ex, "DF", eu, a3)["id"]
+    assert dfi.adicionar(ex, "DF", eu, b1)["atribuida"]["id_lote_etapa"] == b1  # o tema B anda sozinho
+
+    itens = _fila(ex)
+    assert [(i["trilha"], i["id"]) for i in itens] == [("producao", ip1["id"]), (ta, ia2), (ta, ia3)]
+    assert [i["trilha_rotulo"] for i in itens] == ["Produção", "CQ · teste_regras_a", "CQ · teste_regras_a"]
+
+    # Reordenar é por trilha: a produção não muda de lugar.
+    ordem_p1 = ip1["ordem"]
+    dfi.reordenar(ex, "DF", eu, [ia3, ia2])
+    assert [i["id"] for i in _fila(ex) if i["trilha"] == ta] == [ia3, ia2]
+    assert next(i["ordem"] for i in _fila(ex) if i["id"] == ip1["id"]) == ordem_p1
+    assert "atividades diferentes" in _recusa(ex, dfi.reordenar, "DF", eu, [ia3, ip1["id"]])
+    assert "mudou" in _recusa(ex, dfi.reordenar, "DF", eu, [ia3])
+
+    # Terminar o CQ A entrega o próximo do A (o A3, que subiu), não a produção, que ainda tem pendente.
+    for c in _minhas(ex, a1, eu):
+        r = _concluir(ex, c, eu)
+    assert (r["id_lote_etapa"], r["trilha"]) == (a3, ta)
+    # Terminar a produção entrega a P1, com o CQ ainda pendente.
+    assert _concluir(ex, minha_prod, eu)["id_lote_etapa"] == p1
+    assert [i["id"] for i in _fila(ex)] == [ia2]

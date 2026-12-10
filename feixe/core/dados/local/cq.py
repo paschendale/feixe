@@ -168,7 +168,7 @@ def avaliar(ex, id_amostra: int, status: int, observacao: Any = _NADA, atividade
             "UPDATE carga_trabalho SET concluido = 1, concluido_em = ? WHERE uuid = ?",
             (ex.agora_iso, linha["uuid_carga"]),
         )
-        fila = filas.puxar(ex, ex.usuario)
+        fila = filas.puxar(ex, ex.usuario, filas.trilha_da_carga(ex, linha["id_carga"]))
     return {
         "amostra": amostra(ex, id_amostra),
         "carga": lc.uma(ex, linha["id_carga"]),
@@ -533,7 +533,8 @@ def tratar(ex, uuid: str, tratado: bool = True) -> Dict:
             else {"tratado": False, "tratado_em": None, "tratado_por": None}
         )
         ex.atualizar("cq_inspecao", uuid, campos)
-    fila = filas.puxar(ex, ex.usuario) if _derivar_folha(ex, linha["id_lote"]) else None
+    # A correção de inspeção é da produção (D-210): anda a trilha da produção.
+    fila = filas.puxar(ex, ex.usuario, "producao") if _derivar_folha(ex, linha["id_lote"]) else None
     return {
         "ocorrencia": ocorrencia(ex, uuid),
         "progresso": progresso_correcao(ex, linha["id_lote"]),

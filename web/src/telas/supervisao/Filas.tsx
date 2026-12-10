@@ -16,7 +16,8 @@ type Candidata = { id_lote_etapa: number; id_lote: number; tipo: string; rotulo:
 
 // Supervisão › Filas (B8, D-106): a fila de folhas de cada pessoa. Quando a pessoa conclui a última carga pendente que
 // tem, o Feixe atribui a ela as cargas a atribuir da primeira folha da fila. Ninguém fica com várias folhas abertas e
-// ninguém fica parado.
+// ninguém fica parado. A fila tem uma trilha por atividade de CQ (por tema) e uma da produção (D-210): cada trilha tem a
+// sua ordem, reordena só entre si e anda sozinha.
 export default function Filas() {
   const avisar = useAvisar()
   const { eu } = useSessao()
@@ -42,7 +43,13 @@ export default function Filas() {
   const tipoLote = (id: number) => lotes.dados!.itens.find((l) => l.id === id)?.tipo
   const grupo = (c: string) => p.grupos.find((g) => g.chave === c)
   const doPainel = new Map(p.pessoas.map((x) => [x.conta, x]))
-  const filaDe = (conta: string) => filas.itens.filter((i) => i.responsavel === conta).sort((a, b) => a.ordem - b.ordem)
+  // Na ordem do servidor: produção primeiro, depois o CQ por tema, e a ordem dentro de cada trilha.
+  const filaDe = (conta: string) => filas.itens.filter((i) => i.responsavel === conta)
+  const trilhasDe = (conta: string) => {
+    const t = new Map<string, ItemFila[]>()
+    for (const i of filaDe(conta)) t.set(i.trilha, [...(t.get(i.trilha) ?? []), i])
+    return [...t.values()]
+  }
   const pessoas = [...equipe.itens].sort(
     (a, b) => Number(a.pendentes > 0) - Number(b.pendentes > 0) || Number(filaDe(b.conta).length > 0) - Number(filaDe(a.conta).length > 0) || a.nome.localeCompare(b.nome),
   )
@@ -70,10 +77,11 @@ export default function Filas() {
         // Fora da sub-equipe da etapa (D-194) entra do mesmo jeito: só o aviso.
         const aviso = sub ? ` ${nomeCurto(pessoa.nome)} não é da sub-equipe ${sub}, que faz esta etapa.` : ''
         return a
-          ? `${nomeCurto(pessoa.nome)} estava sem carga: ${c.tipo === 'folha' ? 'a' : 'o'} ${a.folha_revisao} já foi ${c.tipo === 'folha' ? 'atribuída' : 'atribuído'} (${num(a.atribuidas)} cargas).${aviso}`
+          ? `${nomeCurto(pessoa.nome)} estava sem carga nesta atividade: ${c.tipo === 'folha' ? 'a' : 'o'} ${a.folha_revisao} já foi ${c.tipo === 'folha' ? 'atribuída' : 'atribuído'} (${num(a.atribuidas)} cargas).${aviso}`
           : `${c.rotulo.split(' · ')[0]} na fila de ${nomeCurto(pessoa.nome)}.${aviso}`
       },
     )
+  // `fila` é uma trilha: a nova ordem vale só entre os lotes dela.
   const mover = (fila: ItemFila[], i: number, d: -1 | 1) => {
     const ids = fila.map((x) => x.id)
     ;[ids[i], ids[i + d]] = [ids[i + d], ids[i]]
@@ -84,7 +92,7 @@ export default function Filas() {
   return (
     <Conteudo>
       <p className="max-w-[880px] text-lede text-texto-2 [&_b]:font-semibold [&_b]:text-foreground">
-        Quando a pessoa conclui a última carga pendente que tem, o Feixe atribui a ela o primeiro lote da fila. Ninguém fica com vários lotes abertos e ninguém fica parado.{' '}
+        Quando a pessoa conclui a última carga pendente que tem numa atividade, o Feixe atribui a ela o primeiro lote da fila dessa atividade. Cada atividade de CQ tem a sua fila, e a produção tem outra: cada uma com a sua ordem, andando sem esperar as outras. Ninguém fica com vários lotes abertos na mesma atividade e ninguém fica parado.{' '}
         {paradas.length > 0 && (
           <>
             <b className="text-alerta">{plural(paradas.length, 'pessoa está', 'pessoas estão')}</b> sem carga e sem fila; quem está sem carga recebe na hora o lote que você puser na fila.
@@ -98,12 +106,13 @@ export default function Filas() {
             <tr>
               <th>Pessoa</th>
               <th>Agora</th>
-              <th>Fila (a próxima primeiro)</th>
+              <th>Fila por atividade (a próxima primeiro)</th>
             </tr>
           </thead>
           <tbody>
             {pessoas.map((x) => {
               const fila = filaDe(x.conta)
+              const trilhas = trilhasDe(x.conta)
               const agora = doPainel.get(x.conta)
               return (
                 <tr key={x.conta} className="[&>td]:align-top">
@@ -127,33 +136,41 @@ export default function Filas() {
                     )}
                   </td>
                   <td>
-                    <ol className="flex flex-col gap-1.5">
-                      {fila.map((item, i) => (
-                        <li key={item.id} className="flex flex-wrap items-center gap-2">
-                          <span className="grid size-5 place-items-center rounded-full bg-primary-suave text-rodape font-semibold text-primary">{i + 1}</span>
-                          <a href={href(`supervisao/folhas/${item.id_lote}`, { grupo: 'todas' })} className="tab font-semibold text-primary hover:underline">
-                            {item.folha_revisao}
-                          </a>
-                          <span className="text-nota text-muted-foreground">
-                            {item.tema} · {item.etapa}
-                          </span>
-                          <span className={cn('text-nota', !item.a_atribuir && 'font-semibold text-alerta')}>
-                            {item.a_atribuir ? `${num(item.a_atribuir)} a atribuir` : 'nada a atribuir: vai ser pulada'}
-                          </span>
-                          <span className="ml-auto flex gap-0.5">
-                            <Button variant="ghost" size="icon-sm" disabled={ocupado || i === 0} onClick={() => mover(fila, i, -1)} aria-label={`Subir ${item.folha_revisao}`}>
-                              <ArrowUp className="size-3.5" />
-                            </Button>
-                            <Button variant="ghost" size="icon-sm" disabled={ocupado || i === fila.length - 1} onClick={() => mover(fila, i, 1)} aria-label={`Descer ${item.folha_revisao}`}>
-                              <ArrowDown className="size-3.5" />
-                            </Button>
-                            <Button variant="ghost" size="icon-sm" disabled={ocupado} onClick={() => tirar(item)} aria-label={`Tirar ${item.folha_revisao} da fila`}>
-                              <X className="size-3.5" />
-                            </Button>
-                          </span>
-                        </li>
+                    <div className="flex flex-col gap-2.5">
+                      {trilhas.map((trilha) => (
+                        <div key={trilha[0].trilha} className="flex flex-col gap-1">
+                          <span className="text-rodape font-semibold uppercase tracking-wide text-muted-foreground">{trilha[0].trilha_rotulo}</span>
+                          <ol className="flex flex-col gap-1.5">
+                            {trilha.map((item, i) => (
+                              <li key={item.id} className="flex flex-wrap items-center gap-2">
+                                <span className="grid size-5 place-items-center rounded-full bg-primary-suave text-rodape font-semibold text-primary">{i + 1}</span>
+                                <a href={href(`supervisao/folhas/${item.id_lote}`, { grupo: 'todas' })} className="tab font-semibold text-primary hover:underline">
+                                  {item.folha_revisao}
+                                </a>
+                                <span className="text-nota text-muted-foreground">
+                                  {/* Na trilha de CQ o tema já está no título dela. */}
+                                {item.trilha === 'producao' ? `${item.tema} · ${item.etapa}` : item.etapa}
+                                </span>
+                                <span className={cn('text-nota', !item.a_atribuir && 'font-semibold text-alerta')}>
+                                  {item.a_atribuir ? `${num(item.a_atribuir)} a atribuir` : 'nada a atribuir: vai ser pulada'}
+                                </span>
+                                <span className="ml-auto flex gap-0.5">
+                                  <Button variant="ghost" size="icon-sm" disabled={ocupado || i === 0} onClick={() => mover(trilha, i, -1)} aria-label={`Subir ${item.folha_revisao}`}>
+                                    <ArrowUp className="size-3.5" />
+                                  </Button>
+                                  <Button variant="ghost" size="icon-sm" disabled={ocupado || i === trilha.length - 1} onClick={() => mover(trilha, i, 1)} aria-label={`Descer ${item.folha_revisao}`}>
+                                    <ArrowDown className="size-3.5" />
+                                  </Button>
+                                  <Button variant="ghost" size="icon-sm" disabled={ocupado} onClick={() => tirar(item)} aria-label={`Tirar ${item.folha_revisao} da fila`}>
+                                    <X className="size-3.5" />
+                                  </Button>
+                                </span>
+                              </li>
+                            ))}
+                          </ol>
+                        </div>
                       ))}
-                    </ol>
+                    </div>
                     <Select
                       className={cn('max-w-[440px] text-nota', fila.length > 0 && 'mt-2')}
                       value=""
@@ -192,7 +209,7 @@ export default function Filas() {
         </Bloco>
       )}
       <p className="text-nota text-muted-foreground">
-        Na lista para pôr na fila entram os lotes com etapa aberta e cargas a atribuir que não estão na fila de ninguém. Um lote da fila que não tem mais nada a atribuir (alguém pegou as cargas) é pulado e fica marcado aqui para você tirar. Desfazer uma conclusão não desfaz a atribuição.
+        Na lista para pôr na fila entram os lotes com etapa aberta e cargas a atribuir que não estão na fila de ninguém; cada lote vai para a fila da atividade dele. Um lote da fila que não tem mais nada a atribuir (alguém pegou as cargas) é pulado e fica marcado aqui para você tirar. Desfazer uma conclusão não desfaz a atribuição.
       </p>
     </Conteudo>
   )

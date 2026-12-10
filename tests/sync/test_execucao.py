@@ -10,7 +10,7 @@ from feixe.core.dados import ErroDados
 from feixe.core.dados.local import cargas as lc
 from feixe.core.dados.local import filas as lf
 
-from tests.sync.conftest import USUARIO, carga
+from tests.sync.conftest import USUARIO, VERSAO, carga
 
 # As colunas de uma carga na execução, as mesmas da B2 (o painel e a barra contam com elas).
 CAMPOS_CCAR = {
@@ -252,6 +252,38 @@ def test_concluir_a_ultima_puxa_a_proxima_folha_da_fila(ws):
     assert itens[1]["campos"] == {"responsavel": USUARIO}
     assert {i["hora"] for i in itens} == {"2026-11-24T15:00:00.000000Z"}
     assert json.loads(json.dumps(itens[4]["campos"]))["observacao"] == "Iniciada ao distribuir as cargas"
+
+
+def test_fila_anda_por_trilha_producao_e_cq_de_cada_tema(ws):
+    """D-210: a fila da produção não espera o CQ pendente, e a do CQ de um tema anda sozinha, na ordem dela."""
+    from tests.sync.conftest import _aud, _u
+
+    with ws.transacao() as ex:
+        ex.gravar_remoto("fluxo_etapa", {"id": 40, "id_fluxo": 1, "ordem": 2, "fase": "cq", "nome": "CQ interno",
+                                         "atualizado_em": VERSAO})  # fmt: skip
+        for id_lote, id_le, sit in ((4, 41, "em_andamento"), (5, 51, "pendente")):
+            ex.gravar_remoto("lote", {"id": id_lote, "uuid": _u(), "cod_projeto": 5, "id_tema": 1, "id_fluxo": 1,
+                                      "uf": "DF", "tipo": "folha", "id_articulacao_scn": 900 + id_lote,
+                                      "nome": f"253{id_lote + 3}", "geom": None, **_aud()})  # fmt: skip
+            ex.gravar_remoto("lote_etapa", {"id": id_le, "uuid": _u(), "id_lote": id_lote, "id_fluxo_etapa": 40,
+                                            "uf": "DF", "instancia": 1, "revisao": 1, "situacao": sit,
+                                            "expor_ocorrencias": False, **_aud()})  # fmt: skip
+        for c in (carga(4001, 41, USUARIO, -47.5, -15.8), carga(5001, 51, None, -47.4, -15.8),
+                  carga(5002, 51, None, -47.35, -15.8)):  # fmt: skip
+            ex.gravar_remoto("carga_trabalho", c)
+        # O CQ está na frente na ordem geral: antes, a fila única entregaria o CQ, e só sem nada pendente.
+        ex.gravar_remoto("fila_folha", {"id": 502, "uuid": _u(), "id_lote_etapa": 51, "uf": "DF",
+                                        "responsavel": USUARIO, "ordem": 0, **_aud()})  # fmt: skip
+    with ws.transacao() as ex:
+        for i in (1001, 1002):
+            lc.concluir(ex, i)
+        r = lc.concluir(ex, 1003)  # a última da produção; a 4001 (CQ) continua pendente
+        assert r["fila"]["id"] == 501
+        assert lf.trilha_da_carga(ex, 4001) == "cq-1" and lf.trilha_da_carga(ex, 1003) == "producao"
+        assert lf.puxar(ex, USUARIO, "cq-1") is None  # ainda tenho CQ pendente neste tema, e a produção já andou
+        ex.executar("UPDATE carga_trabalho SET concluido = 1 WHERE id = 4001")
+        r = lf.puxar(ex, USUARIO, "cq-1")
+        assert (r["id"], r["id_lote_etapa"], r["atribuidas"]) == (502, 51, 2)
 
 
 def test_fila_vazia_ou_sem_cargas_a_atribuir_nao_atribui(ws):
