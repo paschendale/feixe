@@ -9,7 +9,8 @@ escolhe os avaliadores e o peso de cada um, e o Feixe reparte as amostras de tod
 - sem fila: a amostra vai direto para a pessoa, e a etapa começa no primeiro distribuir;
 - redistribuir é o mesmo gesto: só as amostras ainda não avaliadas mudam de mão, quem já tem as suas fica com elas até a
   cota nova, e as avaliadas ficam com quem avaliou (contam na cota dele);
-- avaliadores: quem tem perfil V no projeto; sem ninguém com V, toda a equipe (como na sugestão de sempre);
+- avaliadores: quem tem perfil V ou S no projeto (S inclui V, D-166); sem ninguém com V, toda a equipe (como na
+  sugestão de sempre);
 - regra fixa: ninguém avalia folha que adquiriu (carga numa passagem de aquisição da folha, em qualquer revisão); fica
   fora só das amostras dessa folha;
 - a equipe é lembrada: sem amostras distribuídas nas folhas escolhidas, o diálogo abre com a divisão da última passagem
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional, Tuple
 
+from .. import papeis
 from . import ErroDados, Executor
 from . import cargas as dc
 from . import sub_equipes as dse
@@ -129,8 +131,9 @@ def _contexto(ex: Executor, uf: str, id_lotes: List[int]) -> Dict:
             x = pessoas.setdefault(p["conta"], {"conta": p["conta"], "nome": p["nome"], "pendentes": p["pendentes"],
                                                 "projetos": set(), "perfis": p["perfis"] or ""})  # fmt: skip
             x["projetos"].add(cp)
-    # Sem ninguém com perfil de avaliador (V) no projeto (o DF de hoje avalia com perfil O), vale toda a equipe.
-    tem_v = any(":V" in x["perfis"] for x in pessoas.values())
+    # Avaliador é quem tem V ou S (S inclui V, D-166). Sem ninguém com V no projeto (o DF de hoje avalia com perfil O e
+    # só o supervisor tem S), vale toda a equipe: o S sozinho não tira a avaliação de quem tem O.
+    tem_v = any("V" in papeis.codigos(x["perfis"]) for x in pessoas.values())
     # Quem executou uma folha só não avalia aquela folha (D-147): as amostras dela vão para os outros escolhidos.
     for x in pessoas.values():
         feitos = executores.get(x["conta"], {})
@@ -141,8 +144,8 @@ def _contexto(ex: Executor, uf: str, id_lotes: List[int]) -> Dict:
             x["motivo"] = f"executou {', '.join(x['executou'])}: ninguém avalia o próprio trabalho"
         elif x["projetos"] != set(projetos):
             x["motivo"] = "sem perfil num dos projetos destes lotes"
-        elif tem_v and ":V" not in x["perfis"]:
-            x["motivo"] = "sem perfil de avaliador (V) no projeto"
+        elif tem_v and not papeis.tem_perfil(x["perfis"], "V"):
+            x["motivo"] = "sem perfil de avaliador (V ou S) no projeto"
         else:
             x["motivo"] = None
     # Quem já está com amostras e saiu da equipe (perdeu o perfil ou o supervisor tirou da equipe, D-194): aparece,

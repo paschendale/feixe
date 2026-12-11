@@ -93,6 +93,18 @@ def perfis_que_cobrem(perfil: str) -> Tuple[str, ...]:
     return (p,)
 
 
+def codigos(perfis: Optional[str]) -> set:
+    """Os códigos de perfil de uma lista da equipe ('PROJ:S, PROJ:O', como em `dados.cargas.equipe`): {'S', 'O'}."""
+    return {x.strip().rsplit(":", 1)[-1].strip().upper() for x in (perfis or "").split(",") if x.strip()}
+
+
+def tem_perfil(perfis: Optional[str], perfil: str) -> bool:
+    """Se a lista de perfis da equipe dá o papel de `perfil`, pela hierarquia: tem_perfil('BC100:S', 'V') é True (S
+    inclui V)."""
+    cs = codigos(perfis)
+    return any(p in cs for p in perfis_que_cobrem(perfil))
+
+
 def papeis_do_perfil(perfil: Optional[str]) -> List[str]:
     """Papéis que um perfil dá, pela hierarquia: 'S' -> ['supervisor', 'avaliador', 'operador']."""
     return [PAPEL_DO_PERFIL[x] for x in perfis_incluidos(perfil) if x in PAPEL_DO_PERFIL]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from feixe.core.dados import distribuir_cq as dcq
 from feixe.core.dados.distribuir_cq import maiores_restos, repartir
 
 
@@ -83,3 +84,46 @@ def test_quem_executou_a_folha_fica_so_fora_dela():
     so = repartir(amostras, [("ana", 1)], {"ana": {1}})
     assert all(so[a["id"]] is None for a in amostras if a["id_lote_etapa"] == 1)
     assert all(so[a["id"]] == "ana" for a in amostras if a["id_lote_etapa"] == 2)
+
+
+def _contexto_com_equipe(monkeypatch, equipe):
+    """`_contexto` sem banco: uma folha numa etapa de CQ aberta, uma amostra, e a equipe dada."""
+    passagem = {"id_lote": 10, "tipo": "folha", "cod_projeto": 1, "id_lote_etapa": 100, "id_fluxo_etapa": 5,
+                "id_sub_equipe": None, "folha_revisao": "2534-1", "tema": "Hidrografia", "etapa": "CQ"}  # fmt: skip
+    amostra = {"id": 1, "id_lote_etapa": 100, "geocodigo": "G000", "responsavel": None, "concluido": False,
+               "id_atividade": 7, "elemento": "Trecho", "ordem_elemento": 1, "folha_revisao": "2534-1"}  # fmt: skip
+    monkeypatch.setattr(dcq, "_passagens", lambda ex, uf, ids: [passagem])
+    monkeypatch.setattr(dcq, "_amostras", lambda ex, ids: [amostra])
+    monkeypatch.setattr(dcq, "_executores", lambda ex, ids: {})
+    monkeypatch.setattr(dcq.dc, "equipe", lambda ex, uf, cp: equipe)
+    return dcq._contexto(None, "DF", [10])
+
+
+def _pessoa(conta, perfis):
+    return {"conta": conta, "nome": conta, "pendentes": 0, "perfis": perfis}
+
+
+def test_supervisor_aparece_como_avaliador(monkeypatch):
+    # S inclui V (D-166): com alguém de V no projeto, quem tem S continua apto a avaliar; só quem tem O fica de fora.
+    ctx = _contexto_com_equipe(
+        monkeypatch, [_pessoa("sup", "BC100:S"), _pessoa("ava", "BC100:V"), _pessoa("ope", "BC100:O")]
+    )
+    assert ctx["pessoas"]["sup"]["motivo"] is None
+    assert ctx["pessoas"]["ava"]["motivo"] is None
+    assert ctx["pessoas"]["ope"]["motivo"] == "sem perfil de avaliador (V ou S) no projeto"
+    assert ctx["sem_perfil_v"] is False
+
+
+def test_sem_v_no_projeto_vale_a_equipe_toda_com_o_supervisor(monkeypatch):
+    # Como no DF: ninguém com V, só o supervisor com S. A lista é a equipe toda (o S não tira quem tem O) e o
+    # supervisor está nela.
+    ctx = _contexto_com_equipe(monkeypatch, [_pessoa("sup", "BC100:S"), _pessoa("ope", "BC100:O")])
+    assert ctx["sem_perfil_v"] is True
+    assert ctx["pessoas"]["sup"]["motivo"] is None
+    assert ctx["pessoas"]["ope"]["motivo"] is None
+
+
+def test_supervisor_com_o_e_s_na_lista(monkeypatch):
+    # A lista de perfis pode juntar perfis e projetos; o S basta para avaliar.
+    ctx = _contexto_com_equipe(monkeypatch, [_pessoa("sup", "BC100:O, BC100:S"), _pessoa("ava", "BC100:V")])
+    assert ctx["pessoas"]["sup"]["motivo"] is None

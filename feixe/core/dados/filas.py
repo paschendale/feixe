@@ -245,9 +245,10 @@ def puxar_todas(ex: Executor, responsavel: str, trilha: Optional[str] = None) ->
 # cada folha na fila de alguém (`adicionar`), e a fila de quem está sem carga anda na hora.
 
 
-def _perfis_da_fase(fase: Optional[str]) -> tuple:
-    """Perfis que fazem a fase, pela hierarquia (S inclui V e O; V inclui O): V ou S no CQ, O, V ou S na produção."""
-    return papeis.perfis_que_cobrem("V" if fase == "cq" else "O")
+def _perfil_da_fase(fase: Optional[str]) -> str:
+    """O perfil que faz a fase: V no CQ, O na produção (pela hierarquia, `papeis.tem_perfil` aceita também S, e V na
+    produção)."""
+    return "V" if fase == "cq" else "O"
 
 
 def sugestao(
@@ -335,8 +336,8 @@ def sugestao(
             f["sugerida"] = f["na_fila_de"]
             continue
         equipe = equipes[f["cod_projeto"]]
-        perfis = _perfis_da_fase(f["fase"])
-        pool = [p for p in equipe if any(f":{x}" in (p["perfis"] or "") for x in perfis)] or equipe
+        perfil = _perfil_da_fase(f["fase"])
+        pool = [p for p in equipe if papeis.tem_perfil(p["perfis"], perfil)] or equipe
         # Sub-equipe da etapa primeiro (D-194), repetindo gente dela antes de sair; a revisão às cegas vale mais do que
         # a sub-equipe: quem fez a passagem anterior só recebe se ninguém mais da unidade puder.
         da_sub = [p for p in pool if sub and p["conta"] in sub["contas"]]

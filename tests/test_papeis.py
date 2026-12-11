@@ -94,6 +94,20 @@ def test_perfis_que_cobrem():
     assert papeis.perfis_que_cobrem("C") == ("C",)
 
 
+def test_tem_perfil_na_lista_da_equipe():
+    # S inclui V e O (D-166): o supervisor aparece como avaliador e como operador.
+    assert papeis.tem_perfil("BC100:S", "V")
+    assert papeis.tem_perfil("BC100:S", "O")
+    assert papeis.tem_perfil("BC100:O, BC100:V", "V")
+    assert not papeis.tem_perfil("BC100:O", "V")
+    assert not papeis.tem_perfil("BC100:V", "S")
+    assert not papeis.tem_perfil("BC100:C", "O")
+    assert not papeis.tem_perfil("", "V") and not papeis.tem_perfil(None, "V")
+    # O nome do projeto não confunde: só o código depois do último ':' conta.
+    assert not papeis.tem_perfil("PROJ:VIII:O", "V")
+    assert papeis.codigos("BC100:S, BC250:o") == {"S", "O"}
+
+
 def test_gbc_e_lotacao_rj_como_qualquer_outra():
     eu = papeis.montar("u_1", _conta(dsc_lotacao="RJ"), [{"cod_projeto": 5, "projeto": "BC100", "perfil": "O"}], None)
     assert eu["uf"] == "RJ" and eu["papel"] == "operador" and eu["gerente"] is False
