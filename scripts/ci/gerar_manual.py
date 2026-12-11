@@ -35,6 +35,7 @@ GRUPOS: List[Tuple[str, List[str]]] = [
     ("Controle de qualidade", ["proxima_amostra", "conforme", "nao_conforme", "ocorrencia"]),
     ("Ciência e correção", ["ciente", "proxima_ocorrencia", "tratada"]),
     ("Base offline", ["trabalhar_offline", "devolver"]),
+    ("Suporte", ["diagnostico"]),
 ]
 
 

@@ -128,6 +128,7 @@ class BarraFeixe(QToolBar):
     trocar_atividade = pyqtSignal()  # o atalho e o menu Complementos: o plugin garante o modo e abre o seletor
     trabalhar_offline = pyqtSignal()
     devolver = pyqtSignal()
+    diagnostico = pyqtSignal()
 
     # Atalhos padrão (livres no QGIS 3.40: o QGIS não usa Alt+Shift). Configuráveis no QGIS.
     ATALHOS: Dict[str, str] = {
@@ -178,6 +179,13 @@ class BarraFeixe(QToolBar):
             "verificar", "verificar", "Sincronizar agora", self.TEXTO_SINCRONIZAR, self.sincronizar,
         )  # fmt: skip
         self.addAction(self.acao_conta)
+        # Exportar diagnóstico: fica só no menu Complementos > Feixe (e no aviso de queda), fora da barra.
+        self.acao_diagnostico = self._acao(
+            "diagnostico", "diagnostico", "Exportar diagnóstico",
+            "Salva um arquivo ZIP com o registro do Feixe na sua estação (log, versões e, se o QGIS caiu, o que ele "
+            "fazia na hora), para mandar ao suporte. Não leva senha, dados de conexão nem as suas cargas.",
+            self.diagnostico,
+        )  # fmt: skip
 
         # 2. Camadas: o clique carrega (ou recarrega) o grupo Feixe; a seta troca o modo de trabalho.
         self.acao_camadas = self._acao(
@@ -429,7 +437,7 @@ class BarraFeixe(QToolBar):
         return [self.acao_conta, self.acao_verificar, self.acao_camadas, *self.acoes_modo.values(),
                 self.acao_painel, self.acao_atualizar, self.acao_atividade, self.acao_proxima, self.acao_pular,
                 self.acao_concluir, self.acao_desfazer, *self.acoes_cq.values(), self.acao_offline,
-                self.acao_devolver]  # fmt: skip
+                self.acao_devolver, self.acao_diagnostico]  # fmt: skip
 
     def mostrar_atualizacao(self, estado: Optional[str], versao: Optional[str] = None) -> None:
         """Versão nova: mostra Atualizar. Versão obrigatória: desliga todos os botões, menos Atualizar e o painel (que
