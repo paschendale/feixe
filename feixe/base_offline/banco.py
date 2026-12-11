@@ -46,11 +46,17 @@ def conectar(params: Mapping[str, Any], timeout: int = 10):
     return psycopg2.connect(**kw)
 
 
+_SO_SENHA = ("password authentication failed", "no password supplied", "autenticação do tipo senha falhou",
+             "nenhuma senha")  # fmt: skip
+
+
 def alcancavel(params: Mapping[str, Any], timeout: int = 3) -> bool:
+    """O banco responde? Recusar a senha (ou pedir uma) também é responder: a senha é perguntada no Devolver."""
     try:
         conn = conectar(params, timeout=timeout)
-    except Exception:  # noqa: BLE001
-        return False
+    except Exception as e:  # noqa: BLE001
+        texto = str(e).lower()
+        return any(t in texto for t in _SO_SENHA)
     with contextlib.suppress(Exception):
         conn.close()
     return True
