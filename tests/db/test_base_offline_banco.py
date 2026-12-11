@@ -10,7 +10,6 @@ import struct
 import uuid
 
 import pytest
-
 from feixe.base_offline import banco as b
 from feixe.base_offline import diferencas as d
 from feixe.base_offline.diferencas import Retratada
@@ -38,8 +37,9 @@ def base(psycopg2):
     )
     cur.execute(
         f"CREATE FUNCTION {esquema}.guarda() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
-        "IF TG_OP = 'DELETE' AND OLD.validado THEN RAISE EXCEPTION 'Usuario conectado [%] não pode excluir esse dado.', "
-        "current_user USING HINT = 'Para excluir uma localidade validada no BNGB, é preciso usar função específica.'; "
+        "IF TG_OP = 'DELETE' AND OLD.validado THEN "
+        "RAISE EXCEPTION 'Usuario conectado [%] não pode excluir esse dado.', current_user "
+        "USING HINT = 'Para excluir uma localidade validada no BNGB, é preciso usar função específica.'; "
         "END IF; IF TG_OP <> 'DELETE' THEN NEW.dt_atualizacao := now(); RETURN NEW; END IF; RETURN OLD; END $$"
     )
     cur.execute(

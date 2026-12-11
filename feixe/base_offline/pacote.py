@@ -52,6 +52,7 @@ class CamadaPacote:
     coluna_geom: str = ""
     colunas: List[str] = field(default_factory=list)  # comparadas e devolvidas, na ordem do hash
     conexao: Dict[str, Any] = field(default_factory=dict)  # host, porta, banco, usuário, authcfg, service, sslmode
+    somente_leitura: bool = False  # a camada já era só leitura no projeto: continua assim na volta
 
     @property
     def nome_banco(self) -> str:
