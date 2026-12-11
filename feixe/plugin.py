@@ -19,11 +19,11 @@ from qgis.core import (
 )
 from qgis.PyQt.QtCore import QObject, QTimer, QUrl, pyqtSignal
 from qgis.PyQt.QtGui import QDesktopServices
-from qgis.PyQt.QtWidgets import QLabel, QMessageBox, QPushButton
+from qgis.PyQt.QtWidgets import QFileDialog, QLabel, QMessageBox, QPushButton
 
 from .core import ambiente as ambmod
 from .core import atualizacao as at
-from .core import camadas, config, contas_dev, db, dispatch, edicao, log, recursos, troca
+from .core import camadas, config, contas_dev, db, diagnostico, dispatch, edicao, log, recursos, troca
 from .core.dados import ErroDados
 from .core.dados.local import cargas as lc
 from .core.dados.local import cq as lq
@@ -64,6 +64,7 @@ INTERVALO_ATUALIZACAO = 15 * 60
 class FeixePlugin:
     def __init__(self, iface):
         self.iface = iface
+        self.caixa = None  # caixa-preta (`core.diagnostico`): ligada no initGui, antes de tudo
         self.amb = None
         self.erro_ambiente = None
         try:
@@ -143,6 +144,7 @@ class FeixePlugin:
 
     # --- ciclo de vida -------------------------------------------------------------------------
     def initGui(self):  # noqa: N802
+        queda = self._ligar_caixa_preta()
         if self.amb is None:
             log.erro(self.erro_ambiente)
             self.iface.messageBar().pushMessage("Feixe", self.erro_ambiente, Qgis.Critical, 0)
@@ -175,6 +177,7 @@ class FeixePlugin:
             self.base = BaseOffline(self, icone("offline"))
             self.barra.trabalhar_offline.connect(self.base.trabalhar_offline)
             self.barra.devolver.connect(self.base.devolver)
+        self.barra.diagnostico.connect(self.exportar_diagnostico)
         self.iface.addToolBar(self.barra)
         self.barra.show()  # se a pessoa escondeu a barra, abrir o QGIS de novo a traz de volta
         # Atalhos configuráveis em Configurações > Atalhos de teclado (o QGIS aplica o que a pessoa salvou).
@@ -218,8 +221,63 @@ class FeixePlugin:
             # Acabou de atualizar com o painel aberto: o servidor mudou de porta e de token, abre o painel de novo.
             QgsSettings().remove(atualizar_ui.CHAVE_REABRIR_PAINEL)
             QTimer.singleShot(800, self.abrir_painel)
+        if queda is not None:
+            self._avisar_queda(queda)
+
+    # --- caixa-preta ---------------------------------------------------------------------------
+    def _ligar_caixa_preta(self):
+        """Liga o registro local de quedas e devolve a queda da sessão anterior, se houve. Nunca impede o plugin de
+        carregar: sem a caixa-preta, o Feixe só deixa de registrar."""
+        try:
+            self.caixa = diagnostico.CaixaPreta(versao_plugin())
+            return self.caixa.ligar()
+        except Exception as e:  # noqa: BLE001
+            self.caixa = None
+            log.aviso(f"Registro de diagnóstico desligado: {e}")
+            return None
+
+    def _passo(self, nome):
+        if self.caixa is not None:
+            with contextlib.suppress(Exception):
+                self.caixa.passo(nome)
+
+    def _avisar_queda(self, queda):
+        """Aviso discreto na abertura seguinte a uma queda, com o atalho para exportar o diagnóstico."""
+        passo = queda.get("passo") or "-"
+        log.aviso(f"O QGIS fechou com erro da última vez (Feixe {queda.get('versao')}, passo {passo}).")
+        barra = self.iface.messageBar()
+        msg = barra.createMessage(
+            "Feixe", "O QGIS fechou com erro da última vez. O Feixe guardou o que acontecia na hora."
+        )
+        bt = QPushButton("Exportar diagnóstico")
+        bt.clicked.connect(self.exportar_diagnostico)
+        msg.layout().addWidget(bt)
+        barra.pushWidget(msg, Qgis.Warning, 30)
+
+    def exportar_diagnostico(self):
+        if self.caixa is None:
+            QMessageBox.warning(
+                self.iface.mainWindow(), "Feixe", "O registro de diagnóstico não está ligado nesta estação."
+            )
+            return
+        nome = f"feixe-diagnostico-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+        inicial = os.path.join(os.path.expanduser("~"), "Desktop")
+        if not os.path.isdir(inicial):
+            inicial = os.path.expanduser("~")
+        destino, _ = QFileDialog.getSaveFileName(
+            self.iface.mainWindow(), "Exportar diagnóstico do Feixe", os.path.join(inicial, nome), "ZIP (*.zip)"
+        )
+        if not destino:
+            return
+        try:
+            self.caixa.exportar(destino)
+        except OSError as e:
+            QMessageBox.warning(self.iface.mainWindow(), "Feixe", f"Não foi possível salvar o diagnóstico: {e}")
+            return
+        self.iface.messageBar().pushMessage("Feixe", f"Diagnóstico salvo em {destino}", Qgis.Success, 8)
 
     def unload(self):
+        self._passo("parar o relógio e a leitura de atualização")
         self._timer.stop()
         if self._leitura_atualizacao is not None:
             self._leitura_atualizacao.wait(3000)  # termina antes de o módulo sair (tempo-limite da rede: 15 s)
@@ -231,20 +289,28 @@ class FeixePlugin:
         with contextlib.suppress(TypeError):
             QgsProject.instance().readProject.disconnect(self._recarregar_depois)
         if self.base is not None:
+            self._passo("encerrar a base offline")
             with contextlib.suppress(TypeError):
                 QgsProject.instance().readProject.disconnect(self.base.projeto_aberto)
             self.base.encerrar()
             self.base = None
+        self._passo("desligar a edição das camadas")
         self._desligar_edicao()
+        self._passo("parar a sincronização em segundo plano")
         self.trabalhador.parar()
+        self._passo("tirar as ferramentas do mapa")
         self.fim_folhas()
         if self.ferramenta_ponto is not None and self.iface.mapCanvas().mapTool() is self.ferramenta_ponto:
             self.iface.actionPan().trigger()
         if self.servidor:
+            self._passo("parar o servidor do painel")
             self.servidor.parar()
             self.servidor = None
+        self._passo("fechar as conexões com o banco")
         db.esquecer()  # fecha as conexões guardadas no pool
+        self._passo("fechar o workspace")
         self._fechar_workspace()
+        self._passo("tirar a barra e o status")
         if self.barra:
             for acao in self.barra.todas_acoes():
                 self.iface.unregisterMainWindowAction(acao)
@@ -256,7 +322,12 @@ class FeixePlugin:
             self.iface.statusBarIface().removeWidget(self.rotulo_status)
             self.rotulo_status.deleteLater()
             self.rotulo_status = None
+        self._passo("encerrar a fila da thread principal")
         dispatch.encerrar()
+        if self.caixa is not None:
+            with contextlib.suppress(Exception):
+                self.caixa.desligar()
+            self.caixa = None
 
     def _montar_no_qgis(self, eu, responsaveis, supervisao, execucao, gpkg, modos=None, base=None, ligar=True):
         """A montagem pedida pela barra ou pelo painel: o grupo Feixe (todo, ou só os `modos`, D-197) e, junto, as
