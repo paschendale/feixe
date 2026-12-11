@@ -173,3 +173,39 @@ def test_pacote_manifesto_retrato_e_escolhas(tmp_path):
     conn.close()
     h2 = pacote.hashes(gpkg, cam)
     assert h2[1] == h[1] and h2[2] != h[2]
+
+
+# --- textos ---------------------------------------------------------------------------------------------------------
+def test_textos_da_barra_e_do_devolver():
+    from feixe.base_offline import textos as t
+
+    assert t.etiqueta_offline(4, 37) == "Offline · 4 folhas · 37 alterações"
+    assert t.etiqueta_offline(1, 1, 2) == "Offline · 1 folha · 1 alteração · 2 que o banco não aceita"
+    assert t.devolvido(37, 4).startswith("Devolvido: 37 alterações em 4 camadas.")
+    assert t.botao_devolver(37) == "Devolver 37 alterações"
+    assert t.no_banco(0, 0) == "nada mudou"
+    assert t.no_banco(2, 0) == "2 mudaram, sem choque"
+    assert t.no_banco(2, 1) == "1 conflito"
+
+
+def test_pergunta_do_conflito_e_frase_da_recusa():
+    from feixe.base_offline import textos as t
+
+    c = d.Conflito(1, "1", d.ALTERADA, d.ALTERADA)
+    assert t.pergunta_conflito(c, "hid_massa_dagua_a") == (
+        "Outra pessoa também mudou esta feição de hid_massa_dagua_a. Qual fica?"
+    )
+    assert "apagou" in t.pergunta_conflito(d.Conflito(1, "1", d.ALTERADA, d.APAGADA), "x")
+    assert t.minha_rotulo(d.Conflito(1, "1", d.APAGADA, d.ALTERADA)) == "A minha (apagada)"
+    frase = t.frase_recusa(
+        d.APAGAR, "lml_posic_geo_localidade_p",
+        "Usuario conectado [u_1 LML_POSIC_GEO_LOCALIDADE_P 198962] não pode excluir esse dado.",
+        "Para excluir uma localidade validada no BNGB, é preciso usar função específica para exclusão ou, no caso de "
+        "cidade e vila, entrar em contato com a GNG. Dúvidas contatar DGC/CCAR/GID-Desenv.",
+    )  # fmt: skip
+    assert frase.startswith("O banco não deixa apagar esta feição de lml_posic_geo_localidade_p. Para excluir")
+    assert "Dúvidas" not in frase and frase.endswith("GNG.")
+    assert (
+        t.frase_recusa(d.ATUALIZAR, "x", "valor inválido", None)
+        == "O banco não deixa alterar esta feição de x. valor inválido"
+    )
