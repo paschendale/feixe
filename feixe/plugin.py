@@ -40,7 +40,14 @@ from .sync.sincronizar import Sincronizacao, aviso_de_rede, hora_local
 from .sync.trabalhador import Trabalhador
 from .ui import atualizar as atualizar_ui
 from .ui import regras
-from .ui.barra import BarraFeixe, DialogoCredenciais, avisar_troca_de_atividade, pedir_anotacao, pedir_observacao
+from .ui.barra import (
+    BarraFeixe,
+    DialogoCredenciais,
+    avisar_troca_de_atividade,
+    icone,
+    pedir_anotacao,
+    pedir_observacao,
+)
 from .ui.ferramentas import FerramentaFolha, FerramentaPonto, SemSelecao, selecao_wkt
 
 
@@ -83,6 +90,7 @@ class FeixePlugin:
             "atividades_cq_ativas": camadas.atividades_cq_ativas,
         }
         self.barra = None
+        self.base = None  # base offline (`recursos.BASE_OFFLINE`)
         self.rotulo_status = None
         self.ferramenta_folha = None
         self.ferramenta_ponto = None  # Registrar ocorrência (D3c)
@@ -161,6 +169,12 @@ class FeixePlugin:
         self.barra.atividade.connect(self.escolher_atividade)
         self.barra.listar_atividades.connect(self._listar_atividades)
         self.barra.trocar_atividade.connect(self.abrir_seletor_atividade)
+        if recursos.base_offline():
+            from .base_offline.controle import BaseOffline
+
+            self.base = BaseOffline(self, icone("offline"))
+            self.barra.trabalhar_offline.connect(self.base.trabalhar_offline)
+            self.barra.devolver.connect(self.base.devolver)
         self.iface.addToolBar(self.barra)
         self.barra.show()  # se a pessoa escondeu a barra, abrir o QGIS de novo a traz de volta
         # Atalhos configuráveis em Configurações > Atalhos de teclado (o QGIS aplica o que a pessoa salvou).
@@ -193,6 +207,10 @@ class FeixePlugin:
         # plugin acabou de ser atualizado), e a cada projeto aberto depois.
         QgsProject.instance().readProject.connect(self._recarregar_depois)
         self._recarregar_depois()
+        if self.base is not None:
+            # Projeto salvo offline: as camadas voltam marcadas; projeto fechado sem salvar: oferece retomar.
+            QgsProject.instance().readProject.connect(self.base.projeto_aberto)
+            self.base.projeto_aberto()
         if config.credenciais(self.amb) is None:
             QTimer.singleShot(500, self.pedir_credenciais)  # primeiro uso: pede usuário e senha
         troca.limpar_sobras(raiz_plugin())  # pastas de uma atualização interrompida
@@ -212,6 +230,11 @@ class FeixePlugin:
                 sinal.disconnect(self._mostrar_barra_cq_depois)
         with contextlib.suppress(TypeError):
             QgsProject.instance().readProject.disconnect(self._recarregar_depois)
+        if self.base is not None:
+            with contextlib.suppress(TypeError):
+                QgsProject.instance().readProject.disconnect(self.base.projeto_aberto)
+            self.base.encerrar()
+            self.base = None
         self._desligar_edicao()
         self.trabalhador.parar()
         self.fim_folhas()
@@ -448,6 +471,12 @@ class FeixePlugin:
 
     def _sincronizar_fundo(self):
         """Na thread do `Trabalhador`: sem conta configurada, nada a fazer."""
+        base = self.base
+        if base is not None:
+            try:  # a base offline fala com o banco das camadas, não com o do Feixe: testa mesmo sem conta
+                base.verificar_fundo()
+            except Exception as e:  # noqa: BLE001
+                log.erro(f"base offline: {e}")
         if config.credenciais(self.amb) is None:
             return {"estado": "sem_conta"}
         if self.motivo_bloqueio():

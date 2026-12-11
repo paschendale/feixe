@@ -5,6 +5,8 @@ camadas (o clique carrega; a seta troca o modo de trabalho: Executar, Avaliar ou
 navegador (o ícone tem a seta de link externo), 4. a atividade ativa (o único botão com texto: o nome da atividade, o
 lote e o andamento; o clique abre a lista para trocar, D-195), 5. próxima carga, 6. pular carga, 7. concluir carga,
 8. desfazer conclusão.
+No fim, a base offline (`mostrar_base`): Trabalhar offline (botão com texto); offline, a etiqueta laranja com as folhas
+e as alterações; e, quando o banco responde, Devolver (botão verde).
 Depois, só para quem tem amostras de CQ (D3c): próxima amostra, conforme, não conforme e registrar ocorrência; só
 com ocorrência esperando a ciência, Ciente; e, só para quem está com uma folha na correção de inspeção (D5), próxima
 ocorrência e tratada. Tudo o mais vive no painel web; a barra é Qt puro e deve continuar pequena.
@@ -124,6 +126,8 @@ class BarraFeixe(QToolBar):
     atividade = pyqtSignal(str)  # a chave do subgrupo escolhido no seletor (D-195)
     listar_atividades = pyqtSignal()  # o seletor vai abrir: o plugin preenche (`preencher_atividades`)
     trocar_atividade = pyqtSignal()  # o atalho e o menu Complementos: o plugin garante o modo e abre o seletor
+    trabalhar_offline = pyqtSignal()
+    devolver = pyqtSignal()
 
     # Atalhos padrão (livres no QGIS 3.40: o QGIS não usa Alt+Shift). Configuráveis no QGIS.
     ATALHOS: Dict[str, str] = {
@@ -146,6 +150,8 @@ class BarraFeixe(QToolBar):
         "ciente": "Alt+Shift+I",
         "proxima_ocorrencia": "Alt+Shift+J",
         "tratada": "Alt+Shift+T",
+        "trabalhar_offline": "Alt+Shift+B",
+        "devolver": "Alt+Shift+D",
     }
 
     TEXTO_ATUALIZAR = "Atualizar o Feixe"
@@ -323,7 +329,65 @@ class BarraFeixe(QToolBar):
         for a in self.acoes_cq.values():
             self.addAction(a)
         self.mostrar_cq({})
+        self._montar_base()
         self.mostrar_estado("sem_conta")
+
+    def _montar_base(self) -> None:
+        """Base offline: Trabalhar offline, a etiqueta laranja e Devolver, no fim da barra. Escondidos até o plugin
+        chamar `mostrar_base` (a chave `recursos.BASE_OFFLINE` desligada: nunca aparecem)."""
+        self.acao_offline = self._acao(
+            "trabalhar_offline", "offline", "Trabalhar offline",
+            "Leva as camadas da base cartográfica deste projeto para um arquivo no computador, só na área das folhas "
+            "da sua fila, com 4 km em volta. Você edita sem o banco, e o projeto continua o mesmo: estilo, formulário "
+            "e tudo o mais. Salve as edições antes.", self.trabalhar_offline,
+        )  # fmt: skip
+        self.acao_devolver = self._acao(
+            "devolver", "devolver", "Devolver",
+            "Grava no banco o que você mudou offline. Antes, mostra o que mudou no banco desde a saída, os conflitos "
+            "para escolher e o que o banco não aceita. Nada é gravado pela metade.", self.devolver,
+        )  # fmt: skip
+        self.separador_base = self.addSeparator()
+        self.bt_offline = QToolButton(self)
+        self.bt_offline.setObjectName("FeixeOffline")
+        self.bt_offline.setDefaultAction(self.acao_offline)
+        self.bt_offline.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.acao_bt_offline = self.addWidget(self.bt_offline)
+        self.etiqueta_base = QLabel(self)
+        self.etiqueta_base.setObjectName("FeixeEtiquetaBase")
+        self.etiqueta_base.setStyleSheet(
+            "QLabel#FeixeEtiquetaBase { color: #7a3a00; background: #fde7cf; border: 1px solid #e0a060; "
+            "border-radius: 9px; padding: 1px 8px; margin: 0 4px; }"
+        )
+        self.acao_etiqueta_base = self.addWidget(self.etiqueta_base)
+        self.bt_devolver = QToolButton(self)
+        self.bt_devolver.setObjectName("FeixeDevolver")
+        self.bt_devolver.setDefaultAction(self.acao_devolver)
+        self.bt_devolver.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.bt_devolver.setCursor(Qt.PointingHandCursor)
+        self.bt_devolver.setStyleSheet(
+            "QToolButton#FeixeDevolver { font-weight: bold; color: #ffffff; background: #2f8f4e; "
+            "border: 1px solid #23703c; border-radius: 4px; padding: 2px 8px; margin: 0 4px; }"
+            "QToolButton#FeixeDevolver:hover { background: #287d43; }"
+        )
+        self.acao_bt_devolver = self.addWidget(self.bt_devolver)
+        self.mostrar_base(None)
+
+    def mostrar_base(self, estado: Optional[str], texto: str = "") -> None:
+        """`online`: só Trabalhar offline. `offline`: a etiqueta laranja (`texto`), sem Devolver. `pronto`: a etiqueta e
+        Devolver. None: nada (recurso desligado)."""
+        self.acao_offline.setVisible(estado == "online")
+        self.acao_bt_offline.setVisible(estado == "online")
+        self.acao_devolver.setVisible(estado == "pronto")
+        self.acao_bt_devolver.setVisible(estado == "pronto")
+        self.etiqueta_base.setText(texto)
+        self.acao_etiqueta_base.setVisible(estado in ("offline", "pronto"))
+        self.separador_base.setVisible(estado is not None)
+        if estado == "offline":
+            self.etiqueta_base.setToolTip(
+                "As camadas da base estão lendo o arquivo offline. Devolver aparece quando o banco responder."
+            )
+        elif estado == "pronto":
+            self.etiqueta_base.setToolTip("O banco respondeu: clique em Devolver para gravar as alterações.")
 
     # --- montagem -------------------------------------------------------------------------------
     def _acao(self, chave: str, ic: str, titulo: str, texto: str, ao_disparar) -> QAction:
@@ -364,7 +428,8 @@ class BarraFeixe(QToolBar):
         """Para o plugin registrar no QGIS (atalhos configuráveis) e no menu Complementos > Feixe."""
         return [self.acao_conta, self.acao_verificar, self.acao_camadas, *self.acoes_modo.values(),
                 self.acao_painel, self.acao_atualizar, self.acao_atividade, self.acao_proxima, self.acao_pular,
-                self.acao_concluir, self.acao_desfazer, *self.acoes_cq.values()]  # fmt: skip
+                self.acao_concluir, self.acao_desfazer, *self.acoes_cq.values(), self.acao_offline,
+                self.acao_devolver]  # fmt: skip
 
     def mostrar_atualizacao(self, estado: Optional[str], versao: Optional[str] = None) -> None:
         """Versão nova: mostra Atualizar. Versão obrigatória: desliga todos os botões, menos Atualizar e o painel (que

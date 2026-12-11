@@ -1,0 +1,17 @@
+"""Base cartográfica offline dentro do projeto QGIS (Trabalhar offline e Devolver na barra do Feixe).
+
+O operador leva para um GeoPackage as camadas de banco do projeto que ele já usa, recortadas pelas folhas da fila
+dele com 4 km em volta, trabalha sem conexão e devolve as alterações quando o banco volta a responder. Nada é
+bloqueado no banco: os choques são resolvidos na volta, feição por feição.
+
+- `valores`: forma canônica dos valores e hash da linha (puro Python).
+- `diferencas`: o que mudou no pacote e no banco desde a saída, comparando com o retrato (puro Python).
+- `pacote`: o GeoPackage do pacote (manifesto, retrato, escolhas) lido e escrito pelo sqlite3.
+- `registro`: os pacotes não devolvidos, por projeto, em `~/.feixe` (puro Python).
+- `banco`: leitura das linhas no banco e o ensaio/gravação do Devolver, pelo psycopg2.
+- `projeto`: o que toca o QGIS: detectar as camadas, a área, copiar, trocar a fonte e o indicador.
+- `dialogos`: os diálogos Qt (Trabalhar offline, Devolver, Escolher).
+- `controle`: liga tudo à barra e ao plugin.
+
+Desligado pela chave `recursos.BASE_OFFLINE` até o piloto.
+"""

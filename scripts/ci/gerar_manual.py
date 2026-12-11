@@ -34,23 +34,30 @@ GRUPOS: List[Tuple[str, List[str]]] = [
     ("Execução", ["atividade", "proxima", "concluir", "desfazer", "pular"]),
     ("Controle de qualidade", ["proxima_amostra", "conforme", "nao_conforme", "ocorrencia"]),
     ("Ciência e correção", ["ciente", "proxima_ocorrencia", "tratada"]),
+    ("Base offline", ["trabalhar_offline", "devolver"]),
 ]
+
+
+def _chave(nome: str) -> bool:
+    """Uma chave de `feixe/core/recursos.py`, lida do código como a barra (sem importar o QGIS)."""
+    arvore = ast.parse(_ler(os.path.join(_RAIZ, "feixe", "core", "recursos.py")))
+    for no in arvore.body:
+        if isinstance(no, ast.Assign) and any(getattr(t, "id", None) == nome for t in no.targets):
+            return bool(ast.literal_eval(no.value))
+    return True
 
 
 def _ciencia_ligada() -> bool:
     """A chave da ciência de erros (`feixe/core/recursos.py`, D-218), lida do código como a barra: desligada, o
     manual não mostra o Ciente."""
-    arvore = ast.parse(_ler(os.path.join(_RAIZ, "feixe", "core", "recursos.py")))
-    for no in arvore.body:
-        if isinstance(no, ast.Assign) and any(getattr(t, "id", None) == "CIENCIA_DE_ERROS" for t in no.targets):
-            return bool(ast.literal_eval(no.value))
-    return True
+    return _chave("CIENCIA_DE_ERROS")
 
 
 def grupos_da_tabela() -> List[Tuple[str, List[str]]]:
+    grupos = GRUPOS if _chave("BASE_OFFLINE") else [(g, cs) for g, cs in GRUPOS if g != "Base offline"]
     if _ciencia_ligada():
-        return GRUPOS
-    return [("Correção" if g == "Ciência e correção" else g, [c for c in cs if c != "ciente"]) for g, cs in GRUPOS]
+        return grupos
+    return [("Correção" if g == "Ciência e correção" else g, [c for c in cs if c != "ciente"]) for g, cs in grupos]
 
 
 def _ler(caminho: str) -> str:
