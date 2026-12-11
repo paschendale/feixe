@@ -25,6 +25,8 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
+from . import textos
+
 AZUL = "#1F5FA8"
 CINZA = "#9AA0A6"
 VERDE = "#2E7D32"
@@ -127,8 +129,7 @@ class DialogoDevolver(QDialog):
 
         if conflitos:
             linha = QHBoxLayout()
-            txt = (f"{pendentes} de {conflitos} feições mudadas também por outra pessoa esperam a sua escolha."
-                   if pendentes else f"Os {conflitos} conflitos já têm escolha.")  # fmt: skip
+            txt = textos.linha_conflitos(conflitos, pendentes)
             linha.addWidget(_rotulo(txt, cor=LARANJA if pendentes else None), 1)
             b = QPushButton("Escolher")
             b.clicked.connect(lambda: self._sair(self.ESCOLHER))
@@ -136,8 +137,7 @@ class DialogoDevolver(QDialog):
             lay.addLayout(linha)
         if recusas:
             linha = QHBoxLayout()
-            txt = (f"O banco não aceita {recusas} alteração(ões). Corrija ou desfaça cada uma."
-                   if recusas_abertas else f"As {recusas} recusas do banco já foram resolvidas.")  # fmt: skip
+            txt = textos.linha_recusas(recusas, recusas_abertas)
             linha.addWidget(_rotulo(txt, cor=LARANJA if recusas_abertas else None), 1)
             b = QPushButton("Ver")
             b.clicked.connect(lambda: self._sair(self.RECUSAS))

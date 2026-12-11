@@ -7,7 +7,7 @@ import decimal
 import sqlite3
 
 from feixe.base_offline import diferencas as d
-from feixe.base_offline import pacote, registro, valores
+from feixe.base_offline import pacote, registro, textos, valores
 from feixe.base_offline.diferencas import Retratada
 
 
@@ -209,3 +209,12 @@ def test_pergunta_do_conflito_e_frase_da_recusa():
         t.frase_recusa(d.ATUALIZAR, "x", "valor inválido", None)
         == "O banco não deixa alterar esta feição de x. valor inválido"
     )
+
+
+def test_linhas_do_devolver_no_singular_e_no_plural():
+    assert textos.linha_recusas(1, 1) == "O banco não aceita 1 alteração. Corrija ou desfaça cada uma."
+    assert textos.linha_recusas(3, 2) == "O banco não aceita 2 alterações. Corrija ou desfaça cada uma."
+    assert textos.linha_recusas(2, 0) == "As recusas do banco já foram resolvidas."
+    assert "escolha qual versão fica" in textos.linha_conflitos(1, 1)
+    assert textos.linha_conflitos(3, 2).startswith("2 de 3 feições")
+    assert textos.linha_conflitos(3, 0) == "Os 3 conflitos já têm escolha."

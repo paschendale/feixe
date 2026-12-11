@@ -36,6 +36,22 @@ def botao_devolver(alteracoes: int) -> str:
     return f"Devolver {_n(alteracoes, 'alteração', 'alterações')}" if alteracoes else "Voltar ao banco"
 
 
+def linha_conflitos(conflitos: int, pendentes: int) -> str:
+    """No Devolver: os conflitos que ainda esperam escolha."""
+    if not pendentes:
+        return "O conflito já tem escolha." if conflitos == 1 else f"Os {conflitos} conflitos já têm escolha."
+    if conflitos == 1:
+        return "Outra pessoa também mudou uma feição sua: escolha qual versão fica."
+    return f"{pendentes} de {conflitos} feições mudadas também por outra pessoa esperam a sua escolha."
+
+
+def linha_recusas(recusas: int, abertas: int) -> str:
+    """No Devolver: as alterações que o banco não aceita."""
+    if not abertas:
+        return "A recusa do banco já foi resolvida." if recusas == 1 else "As recusas do banco já foram resolvidas."
+    return f"O banco não aceita {_n(abertas, 'alteração', 'alterações')}. Corrija ou desfaça cada uma."
+
+
 def no_banco(mudaram: int, conflitos: int) -> str:
     """A coluna "No banco, desde a saída" do Devolver."""
     if conflitos:
