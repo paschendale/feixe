@@ -16,6 +16,7 @@ import datetime as dt
 import json
 import os
 import threading
+import time
 from typing import Dict, List, Optional, Tuple
 
 from qgis.core import Qgis, QgsCoordinateTransform, QgsGeometry, QgsProject, QgsRectangle
@@ -25,6 +26,7 @@ from qgis.PyQt.QtWidgets import QApplication, QFileDialog, QMessageBox, QProgres
 from ..core import camadas as feixe_camadas
 from ..core import config, log
 from ..core.dados.local import base as lbase
+from ..core.dados.local import grupos as lgrupos
 from . import banco, dialogos, registro, textos
 from . import diferencas as dif
 from . import pacote as pac
@@ -196,26 +198,49 @@ class BaseOffline:
                 conn.close()
 
     # --- Trabalhar offline ------------------------------------------------------------------------------------------
-    def _area_da_fila(self) -> Optional[Tuple[str, List[Dict], bool]]:
+    def _sincronizar_antes(self) -> None:
+        """Traz da CCAR a fila de agora (uma folha atribuída há pouco ainda não chegou ao workspace) e deixa o Feixe
+        montar as camadas de uma atividade nova. Sem rede, segue com o que já está no computador."""
+        if config.credenciais(self.amb) is None or self.p.motivo_bloqueio():
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            for _ in range(40):  # a rodada de segundo plano pode estar no meio: espera ela, até uns 20 s
+                if self.p.sinc.sincronizar().get("estado") != "em_andamento":
+                    break
+                time.sleep(0.5)
+                QApplication.processEvents()
+            QApplication.processEvents()  # o resultado volta à barra e às camadas pela fila de eventos
+        except Exception as e:  # noqa: BLE001
+            log.erro(f"base offline: sincronizar antes de levar: {e}")
+        finally:
+            QApplication.restoreOverrideCursor()
+
+    def _area_da_fila(self) -> Tuple[Optional[Tuple[str, List[Dict], bool]], str]:
+        """((atividade, folhas, cq), "") ou (None, o que a pessoa precisa fazer)."""
+        ws = self.p.workspace()
+        if ws is None:
+            return None, "Conecte ao Feixe primeiro: a área do Trabalhar offline são as folhas da sua fila."
         modo = feixe_camadas.modo_atual()
         if modo == "cq":
             e = feixe_camadas.ativa_cq()
-            if e is None:
-                return None
-            nome, atividades, cq = e["rotulo"], [e["id_atividade"]], True
-        elif modo == "execucao":
-            a = feixe_camadas.ativa()
-            if a is None:
-                return None
-            nome, atividades, cq = a["rotulo"], a["atividades"], False
-        else:
-            return None
-        ws = self.p.workspace()
-        if ws is None:
-            return None
+            if e is not None:
+                with ws.leitura() as ex:
+                    folhas = lbase.folhas_da_fila(ex, [e["id_atividade"]], True)
+                if folhas:
+                    return (e["rotulo"], folhas, True), ""
+            return None, textos.sem_amostras(e["rotulo"] if e else None)
+        ativa = feixe_camadas.ativa() if modo == "execucao" else None
         with ws.leitura() as ex:
-            folhas = lbase.folhas_da_fila(ex, atividades, cq)
-        return nome, folhas, cq
+            if ativa is not None:
+                folhas = lbase.folhas_da_fila(ex, ativa["atividades"], False)
+                if folhas:
+                    return (ativa["rotulo"], folhas, False), ""
+            grupos = lgrupos.execucao(ex)
+            com_folhas = [g for g in grupos if lbase.folhas_da_fila(ex, g["atividades"], False)]
+        na_arvore = {s["chave"] for s in feixe_camadas.subgrupos_execucao()}
+        outras = [(g["rotulo"], g["chave"] in na_arvore) for g in com_folhas]
+        return None, textos.sem_folhas(ativa["rotulo"] if ativa else None, outras, modo == "execucao")
 
     def trabalhar_offline(self) -> None:
         if self.gpkg_ativo():
@@ -229,15 +254,12 @@ class BaseOffline:
         if abertas:
             self._avisar(f"Salve as edições antes de trabalhar offline: {', '.join(abertas)}.", Qgis.Warning, 12)
             return
-        fila = self._area_da_fila()
+        self._sincronizar_antes()
+        fila, motivo = self._area_da_fila()
         if fila is None:
-            self._avisar("Ligue o modo Executar (ou Avaliar) numa atividade: a área são as folhas da sua fila nela.",
-                         Qgis.Warning, 12)  # fmt: skip
+            self._avisar(motivo, Qgis.Warning, 0)
             return
         atividade, folhas, _cq = fila
-        if not folhas:
-            self._avisar(f"Não há folhas na sua fila em {atividade}.", Qgis.Warning, 10)
-            return
         area_ = prj.area(folhas)
         if area_ is None:
             self._avisar(

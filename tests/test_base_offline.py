@@ -242,3 +242,15 @@ def test_base_offline_desligada_no_build_e_ligada_so_pela_chave_local(monkeypatc
     valores_locais["feixe/recursos/base_offline"] = True
     assert recursos.base_offline() is True
     assert recursos.todos()["base_offline"] is True
+
+
+def test_sem_folhas_diz_onde_ha_folhas_e_o_que_fazer():
+    nada = textos.sem_folhas("Nome local", [], True)
+    assert "Não há folhas na sua fila em Nome local" in nada
+    fora = textos.sem_folhas("Nome local", [("Posição geográfica de localidade", False)], True)
+    assert "essa atividade ainda não está nas camadas do Feixe" in fora
+    assert "Carregar as camadas do Feixe" in fora and "Posição geográfica de localidade" in fora
+    trocar = textos.sem_folhas("Nome local", [("Localidades", True), ("Hidrografia", True)], True)
+    assert trocar.startswith("Você está em Nome local, sem folhas na sua fila. Você tem folhas em Localidades e ")
+    assert "Ligue o modo Executar e escolha Localidades" in textos.sem_folhas(None, [("Localidades", True)], False)
+    assert "Troque de elemento" in textos.sem_amostras("Omissão")

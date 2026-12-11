@@ -7,7 +7,7 @@ Frases curtas de propósito: textos longos não são lidos. Na recusa, o que con
 from __future__ import annotations
 
 import re
-from typing import Optional
+from typing import List, Optional, Tuple
 
 from .diferencas import APAGADA, APAGAR, ATUALIZAR, INSERIR, REINSERIR, Conflito
 
@@ -25,6 +25,38 @@ def etiqueta_offline(folhas: int, alteracoes: int, recusas: int = 0) -> str:
     if recusas:
         partes.append(_n(recusas, "que o banco não aceita", "que o banco não aceita"))
     return " · ".join(partes)
+
+
+def _lista(nomes: List[str]) -> str:
+    return nomes[0] if len(nomes) == 1 else ", ".join(nomes[:-1]) + " e " + nomes[-1]
+
+
+def sem_folhas(atual: Optional[str], outras: List[Tuple[str, bool]], modo_execucao: bool) -> str:
+    """Trabalhar offline sem folhas na atividade ativa: onde há folhas na fila e o que fazer para chegar lá.
+    `outras`: (atividade, já está nas camadas do Feixe) das atividades em que a pessoa tem folhas."""
+    if not outras:
+        em = f" em {atual}" if atual else ""
+        return (f"Não há folhas na sua fila{em}, e a área do Trabalhar offline são as folhas da fila. Quando o "
+                "supervisor puser uma folha na sua fila, clique de novo.")  # fmt: skip
+    fora = [n for n, carregada in outras if not carregada]
+    nomes = _lista([n for n, _ in outras])
+    if fora:
+        x = _lista(fora)
+        essa = "essa atividade ainda não está" if len(fora) == 1 else "essas atividades ainda não estão"
+        return (f"Você tem folhas na fila em {x}, mas {essa} nas camadas do Feixe. Clique em Carregar as "
+                f"camadas do Feixe, escolha {fora[0]} no botão da atividade e clique em Trabalhar offline de "
+                "novo.")  # fmt: skip
+    if not modo_execucao or not atual:
+        return (f"Ligue o modo Executar e escolha {outras[0][0]} no botão da atividade: a área do Trabalhar "
+                f"offline são as folhas da sua fila nela. Você tem folhas em {nomes}.")  # fmt: skip
+    return (f"Você está em {atual}, sem folhas na sua fila. Você tem folhas em {nomes}: troque de atividade no "
+            "botão da barra e clique em Trabalhar offline de novo.")  # fmt: skip
+
+
+def sem_amostras(elemento: Optional[str]) -> str:
+    if not elemento:
+        return "Escolha um elemento no botão da barra: no modo Avaliar, a área são as folhas das suas amostras."
+    return f"Não há amostras suas por avaliar em {elemento}. Troque de elemento no botão da barra."
 
 
 def devolvido(alteracoes: int, camadas: int) -> str:
