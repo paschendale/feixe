@@ -218,3 +218,27 @@ def test_linhas_do_devolver_no_singular_e_no_plural():
     assert "escolha qual versão fica" in textos.linha_conflitos(1, 1)
     assert textos.linha_conflitos(3, 2).startswith("2 de 3 feições")
     assert textos.linha_conflitos(3, 0) == "Os 3 conflitos já têm escolha."
+
+
+def test_base_offline_desligada_no_build_e_ligada_so_pela_chave_local(monkeypatch):
+    import sys
+    import types
+
+    from feixe.core import recursos
+
+    assert recursos.BASE_OFFLINE is False  # a homologação sai desligada para todo mundo
+    valores_locais: dict = {}
+
+    class Settings:
+        def value(self, chave, padrao=None, type=None):  # noqa: A002
+            return valores_locais.get(chave, padrao)
+
+    core = types.ModuleType("qgis.core")
+    core.QgsSettings = Settings
+    monkeypatch.setitem(sys.modules, "qgis", types.ModuleType("qgis"))
+    monkeypatch.setitem(sys.modules, "qgis.core", core)
+    assert recursos.base_offline() is False
+    assert recursos.todos()["base_offline"] is False
+    valores_locais["feixe/recursos/base_offline"] = True
+    assert recursos.base_offline() is True
+    assert recursos.todos()["base_offline"] is True
