@@ -1,0 +1,175 @@
+"""Base offline: hash e comparação de valores, classificação das diferenças, registro e o pacote (sem QGIS)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import decimal
+import sqlite3
+
+from feixe.base_offline import diferencas as d
+from feixe.base_offline import pacote, registro, valores
+from feixe.base_offline.diferencas import Retratada
+
+
+# --- valores --------------------------------------------------------------------------------------------------------
+def test_hash_estavel_e_sensivel():
+    a = valores.hash_linha([1, "Lagoa", None, 1.5], b"\x01\x02")
+    assert a == valores.hash_linha([1, "Lagoa", None, 1.5], b"\x01\x02")
+    assert a != valores.hash_linha([1, "Lagoa", None, 1.6], b"\x01\x02")
+    assert a != valores.hash_linha([1, "Lagoa", None, 1.5], b"\x01\x03")
+    assert a != valores.hash_linha([1, "Lagoa", None, 1.5], None)
+
+
+def test_canonico_char_com_espacos_e_milissegundos():
+    assert valores.canonico("MI  ") == "MI"
+    t = dt.datetime(2026, 12, 1, 10, 0, 0, 123456)
+    assert valores.canonico(t) == "2026-12-01T10:00:00.123"
+    assert valores.canonico(decimal.Decimal("1.50")) == valores.canonico(1.5)
+
+
+def test_iguais_entre_pacote_e_banco():
+    assert valores.iguais("2026-12-01T10:00:00.123Z", dt.datetime(2026, 12, 1, 10, 0, 0, 123456))
+    assert valores.iguais("2026-12-01T10:00:00Z", dt.datetime(2026, 12, 1, 10, 0, 0))
+    assert not valores.iguais("2026-12-01T10:00:01Z", dt.datetime(2026, 12, 1, 10, 0, 0))
+    assert valores.iguais("2026-12-01", dt.date(2026, 12, 1))
+    assert valores.iguais(1, True) and valores.iguais(0, False) and not valores.iguais(1, False)
+    assert valores.iguais(-15.7801, -15.780099868774414)  # real (float4) no banco
+    assert valores.iguais("MI", "MI ")
+    assert valores.iguais(None, None) and not valores.iguais(None, 0) and not valores.iguais("", None)
+    assert valores.iguais(3, 3) and not valores.iguais(3, 4)
+    assert valores.iguais('{"a": 1}', {"a": 1})
+
+
+def test_chave_texto():
+    assert valores.chave_texto(198962) == "198962"
+    assert valores.chave_texto(198962.0) == "198962"
+    assert valores.chave_texto(None) is None
+
+
+# --- diferenças -----------------------------------------------------------------------------------------------------
+def _retrato():
+    return {
+        1: Retratada("10", "p1", "b1"),  # ninguém mexe
+        2: Retratada("20", "p2", "b2"),  # eu altero
+        3: Retratada("30", "p3", "b3"),  # eu apago
+        4: Retratada("40", "p4", "b4"),  # o banco muda
+        5: Retratada("50", "p5", "b5"),  # os dois alteram
+        6: Retratada("60", "p6", "b6"),  # eu altero, o banco apaga
+        7: Retratada("70", "p7", "b7"),  # eu apago, o banco altera
+        8: Retratada("80", "p8", "b8"),  # os dois apagam
+    }
+
+
+def test_comparar_classifica_cada_caso():
+    pacote_ = {1: "p1", 2: "p2x", 4: "p4", 5: "p5x", 6: "p6x", 9: "nova", 10: "colada"}
+    banco = {"10": "b1", "20": "b2", "30": "b3", "40": "b4x", "50": "b5x", "70": "b7x"}
+    r = d.comparar(_retrato(), pacote_, banco)
+    assert r.novas == [9, 10]
+    assert r.alteradas == [(2, "20")]
+    assert r.apagadas == [(3, "30")]
+    assert r.mudaram_no_banco == 1
+    assert {(c.fid, c.minha, c.outra) for c in r.conflitos} == {
+        (5, d.ALTERADA, d.ALTERADA), (6, d.ALTERADA, d.APAGADA), (7, d.APAGADA, d.ALTERADA),
+    }  # fmt: skip
+    assert r.alteracoes == 2 + 1 + 1 + 3
+
+
+def test_operacoes_respeitam_escolhas_e_descartes():
+    pacote_ = {1: "p1", 2: "p2x", 4: "p4", 5: "p5x", 6: "p6x", 9: "nova", 10: "colada"}
+    banco = {"10": "b1", "20": "b2", "30": "b3", "40": "b4x", "50": "b5x", "70": "b7x"}
+    r = d.comparar(_retrato(), pacote_, banco)
+    assert [c.fid for c in r.pendentes({})] == [5, 6, 7]
+    ops = r.operacoes({5: d.MINHA, 6: d.MINHA, 7: d.OUTRA, 10: d.DESCARTAR})
+    assert [(o.tipo, o.fid, o.chave) for o in ops] == [
+        (d.APAGAR, 3, "30"),
+        (d.ATUALIZAR, 2, "20"),
+        (d.ATUALIZAR, 5, "50"),
+        (d.REINSERIR, 6, "60"),
+        (d.INSERIR, 9, None),
+    ]
+    assert r.pendentes({5: d.MINHA, 6: d.MINHA, 7: d.OUTRA}) == []
+
+
+def test_resumo():
+    a = d.Diferencas(novas=[1], alteradas=[(2, "2")])
+    b = d.Diferencas()
+    c = d.Diferencas(conflitos=[d.Conflito(3, "3", d.ALTERADA, d.ALTERADA)])
+    assert d.resumo({"a": a, "b": b, "c": c}) == {"alteracoes": 3, "camadas": 2, "conflitos": 1}
+
+
+# --- registro -------------------------------------------------------------------------------------------------------
+def test_registro_anota_e_esquece(tmp_path):
+    gpkg = tmp_path / "p.gpkg"
+    gpkg.write_bytes(b"x")
+    projeto = str(tmp_path / "Posic.qgz")
+    assert registro.do_projeto("dev", "u_1", projeto, raiz=str(tmp_path)) is None
+    registro.anotar("dev", "u_1", projeto, str(gpkg), {"camadas": 2}, raiz=str(tmp_path))
+    item = registro.do_projeto("dev", "u_1", projeto, raiz=str(tmp_path))
+    assert item["gpkg"] == str(gpkg) and item["camadas"] == 2
+    assert registro.do_projeto("dev", "outra", projeto, raiz=str(tmp_path)) is None
+    gpkg.unlink()
+    assert registro.do_projeto("dev", "u_1", projeto, raiz=str(tmp_path)) is None  # pacote sumiu
+    registro.esquecer("dev", "u_1", projeto, raiz=str(tmp_path))
+    assert registro.ler("dev", "u_1", raiz=str(tmp_path)) == {}
+
+
+# --- pacote ---------------------------------------------------------------------------------------------------------
+def _blob_ponto(x: float, y: float) -> bytes:
+    import struct
+
+    wkb = struct.pack("<BIdd", 1, 1, x, y)
+    return b"GP\x00\x01" + struct.pack("<i", 4674) + wkb  # sem envelope
+
+
+def _gpkg_falso(caminho: str) -> None:
+    """O mínimo de GeoPackage que o pacote lê: a tabela da camada e o gpkg_geometry_columns."""
+    conn = sqlite3.connect(caminho)
+    conn.execute("CREATE TABLE gpkg_geometry_columns (table_name TEXT, column_name TEXT)")
+    conn.execute("INSERT INTO gpkg_geometry_columns VALUES ('loc', 'geom')")
+    conn.execute(
+        "CREATE TABLE loc (fid INTEGER PRIMARY KEY AUTOINCREMENT, geom BLOB, id INTEGER, nome TEXT, "
+        "dt_atualizacao DATETIME)"
+    )
+    conn.executemany(
+        "INSERT INTO loc (geom, id, nome, dt_atualizacao) VALUES (?, ?, ?, ?)",
+        [(_blob_ponto(-47.9, -15.8), 100, "Vila A", "2026-12-01T10:00:00.000Z"),
+         (_blob_ponto(-47.8, -15.7), 101, "Vila B", None)],
+    )  # fmt: skip
+    conn.commit()
+    conn.close()
+
+
+def test_pacote_manifesto_retrato_e_escolhas(tmp_path):
+    gpkg = str(tmp_path / "p.gpkg")
+    _gpkg_falso(gpkg)
+    pacote.preparar(gpkg, {"ambiente": "dev", "folhas": ["2530-1"]})
+    assert pacote.info(gpkg)["folhas"] == ["2530-1"]
+    cam = pacote.CamadaPacote(
+        layer_id="loc_abc", nome="Localidades", tabela="loc", provider="postgres", fonte="dbname='x' table=...",
+        editavel=True, esquema="base", tabela_banco="loc", chave="id", coluna_geom="geom",
+        colunas=["id", "nome", "dt_atualizacao"], conexao={"host": "h"},
+    )  # fmt: skip
+    pacote.gravar_camada(gpkg, cam)
+    assert pacote.camadas(gpkg) == [cam]
+
+    linhas = list(pacote.linhas(gpkg, cam))
+    assert [(f, v["id"], v["nome"]) for f, v, _ in linhas] == [(1, 100, "Vila A"), (2, 101, "Vila B")]
+    assert linhas[0][2][:1] == b"\x01"  # WKB, sem o cabeçalho do GeoPackage
+    assert pacote.chaves(gpkg, cam) == {1: "100", 2: "101"}
+    h = pacote.hashes(gpkg, cam)
+    pacote.gravar_retrato(gpkg, "loc", [(fid, str(100 + fid - 1), hp, "b") for fid, hp in h.items()])
+    assert pacote.retrato(gpkg, "loc")[1] == Retratada("100", h[1], "b")
+    assert list(pacote.linhas(gpkg, cam, fids=[2]))[0][0] == 2
+
+    pacote.escolher(gpkg, "loc", 1, d.MINHA)
+    assert pacote.escolhas(gpkg, "loc") == {1: d.MINHA}
+    pacote.escolher(gpkg, "loc", 1, None)
+    assert pacote.escolhas(gpkg, "loc") == {}
+
+    # a pessoa altera uma feição no pacote: só o hash dela muda
+    conn = sqlite3.connect(gpkg)
+    conn.execute("UPDATE loc SET nome = 'Vila B2' WHERE fid = 2")
+    conn.commit()
+    conn.close()
+    h2 = pacote.hashes(gpkg, cam)
+    assert h2[1] == h[1] and h2[2] != h[2]
