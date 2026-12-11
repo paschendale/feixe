@@ -57,6 +57,7 @@ O passo a passo completo, com imagens de cada tela, a senha mestra do QGIS, a in
 - O painel só responde no próprio computador (`127.0.0.1`), com um token por sessão.
 - A senha fica no gerenciador de autenticação do QGIS, protegida pela senha mestra. Não há senha em arquivo nem no código.
 - O acesso ao banco segue os papéis que já existem nele: cada pessoa vê e altera só o que o perfil dela permite.
+- O Feixe guarda na estação, em `.feixe/diagnostico` na pasta do usuário, um registro para entender falhas: o log do Feixe (sem senha, token nem dados de conexão), as versões do Feixe, do QGIS e do sistema e, se o QGIS fechar com erro, o que cada parte do programa fazia na hora. Nada disso sai da estação sozinho: **Exportar diagnóstico**, no menu Complementos › Feixe, salva um ZIP para mandar ao suporte quando a pessoa quiser.
 
 ## Banco de dados
 
