@@ -37,6 +37,22 @@ GRUPOS: List[Tuple[str, List[str]]] = [
 ]
 
 
+def _ciencia_ligada() -> bool:
+    """A chave da ciência de erros (`feixe/core/recursos.py`, D-218), lida do código como a barra: desligada, o
+    manual não mostra o Ciente."""
+    arvore = ast.parse(_ler(os.path.join(_RAIZ, "feixe", "core", "recursos.py")))
+    for no in arvore.body:
+        if isinstance(no, ast.Assign) and any(getattr(t, "id", None) == "CIENCIA_DE_ERROS" for t in no.targets):
+            return bool(ast.literal_eval(no.value))
+    return True
+
+
+def grupos_da_tabela() -> List[Tuple[str, List[str]]]:
+    if _ciencia_ligada():
+        return GRUPOS
+    return [("Correção" if g == "Ciência e correção" else g, [c for c in cs if c != "ciente"]) for g, cs in GRUPOS]
+
+
 def _ler(caminho: str) -> str:
     with open(caminho, encoding="utf-8") as f:
         return f.read()
@@ -92,7 +108,7 @@ def acoes_da_barra() -> Dict[str, dict]:
 def tabela_atalhos() -> str:
     acoes = acoes_da_barra()
     partes = []
-    for grupo, chaves in GRUPOS:
+    for grupo, chaves in grupos_da_tabela():
         linhas = []
         for c in chaves:
             a = acoes.get(c)

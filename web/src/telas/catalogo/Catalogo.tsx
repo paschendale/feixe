@@ -6,7 +6,7 @@ import type { Atividade, Catalogo as TCatalogo, Tema } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
 import { GERACAO, nivelGrade, plural } from '@/lib/formato'
 import { href, useRota } from '@/lib/rotas'
-import { useSessao } from '@/lib/sessao'
+import { useCienciaLigada, useSessao } from '@/lib/sessao'
 import { enviar, useApi } from '@/lib/useApi'
 import { cn } from '@/lib/utils'
 import { FormAtividade } from '../atividades/FormAtividade'
@@ -25,6 +25,7 @@ function uso(a: Atividade) {
 }
 
 function SecaoTema({ t, atividades, abrir, gerente, editar }: { t: Tema; atividades: Atividade[]; abrir: boolean; gerente: boolean; editar: (a: Atividade) => void }) {
+  const ciencia = useCienciaLigada()
   const [aberto, setAberto] = useState(abrir)
   const fases = [...new Set(atividades.map((a) => a.fase_nome))]
   return (
@@ -45,14 +46,14 @@ function SecaoTema({ t, atividades, abrir, gerente, editar }: { t: Tema; ativida
           ) : (
             <Tabela solta fixa largura={910} className="px-5">
               {/* Mesmas larguras em todos os temas: as colunas ficam alinhadas de um bloco para o outro. */}
-              <Colunas larguras={[undefined, 150, 120, 210, 90, 150, ...(gerente ? [110] : [])]} />
+              <Colunas larguras={[undefined, 150, 120, 210, ...(ciencia ? [90] : []), 150, ...(gerente ? [110] : [])]} />
               <thead>
                 <tr>
                   <th>Atividade</th>
                   <th>Fase</th>
                   <th>Gera cargas</th>
                   <th>Medida de qualidade</th>
-                  <th>Ciência</th>
+                  {ciencia && <th>Ciência</th>}
                   <th>Uso</th>
                   {gerente && <th />}
                 </tr>
@@ -64,7 +65,7 @@ function SecaoTema({ t, atividades, abrir, gerente, editar }: { t: Tema; ativida
                     <td>{a.fase_nome}</td>
                     <td>{geraCargas(a)}</td>
                     <td>{a.medida ?? '—'}</td>
-                    <td>{a.fase === 'cq' ? '—' : a.ciencia ? 'sim' : 'não'}</td>
+                    {ciencia && <td>{a.fase === 'cq' ? '—' : a.ciencia ? 'sim' : 'não'}</td>}
                     <td>{uso(a)}</td>
                     {gerente && (
                       <td className="text-right">

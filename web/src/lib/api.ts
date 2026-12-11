@@ -44,6 +44,8 @@ export type Status = {
   detalhe: string
   sincronizacao?: EstadoSincronizacao
   atualizacao?: Atualizacao
+  // Recursos que o build pode desligar (`feixe/core/recursos.py`). Ciência de erros: desligada desde a rc.14 (D-218).
+  recursos?: { ciencia: boolean }
 }
 
 // Aviso de atualização e versão obrigatória (D-163): vem em /api/status e no evento SSE `atualizacao`.

@@ -5,6 +5,7 @@ import type { FolhaCorrecao, Passagem, ResumoCQ } from '@/lib/api'
 import type { ResumoCargas } from '@/lib/api'
 import { lista, num, pc, plural } from '@/lib/formato'
 import { href } from '@/lib/rotas'
+import { useCienciaLigada } from '@/lib/sessao'
 import { useApi } from '@/lib/useApi'
 import { ABERTAS, Continuar, ContinuarAmostra, Preparando, fraseCQ, partesCQ, pendentesDe, porPassagem, usePainelExecucao, usePorDia } from '../execucao/comum'
 import { MeusConflitos } from '../execucao/MeusConflitos'
@@ -155,6 +156,7 @@ export function ResumoExecucao({ comTitulo }: { comTitulo: boolean }) {
   const { dados: painel } = usePainelExecucao()
   const { dias, hoje } = usePorDia()
   const [filtro, setFiltro] = useState<Filtro>('todas')
+  const cienciaLigada = useCienciaLigada()
   if (!dados || !painel) return null
   if (dados.preparando || painel.preparando) return comTitulo ? <Secao titulo="Execução" sub="as cargas que estão com você"><Preparando /></Secao> : <Preparando />
 
@@ -177,7 +179,7 @@ export function ResumoExecucao({ comTitulo }: { comTitulo: boolean }) {
   const cqComPendentes = folhasCQ.filter((ls) => somaCQ(ls).pendentes > 0)
   const amostrasPendentes = cqComPendentes.reduce((s, ls) => s + somaCQ(ls).pendentes, 0)
   const aTratar = painel.correcao.reduce((s, f) => s + f.pendentes, 0)
-  const ciencia = painel.ciencia.pendentes.length
+  const ciencia = cienciaLigada ? painel.ciencia.pendentes.length : 0
 
   const contagem = (t: Filtro) => (t === 'todas' ? resto.length : resto.filter((i) => i.tipo === t).length)
   const opcoes = (

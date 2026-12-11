@@ -22,7 +22,7 @@ Um clique em "Continuar no QGIS" no painel leva o mapa até a carga, e o painel 
 
 | Papel | O que faz no Feixe |
 |---|---|
-| Quem executa | Recebe cargas, trabalha sobre a imagem, conclui, dá ciência das ocorrências encontradas no seu trabalho. |
+| Quem executa | Recebe cargas, trabalha sobre a imagem, conclui e trata as ocorrências na correção de inspeção. |
 | Quem avalia | Avalia as amostras do controle de qualidade e registra ocorrências no mapa. |
 | Supervisor | Cria os lotes, gera as cargas, distribui o trabalho, acompanha o fluxo e decide cada passo. |
 | Gerente | Acompanha o andamento. |

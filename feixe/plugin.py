@@ -23,7 +23,7 @@ from qgis.PyQt.QtWidgets import QLabel, QMessageBox, QPushButton
 
 from .core import ambiente as ambmod
 from .core import atualizacao as at
-from .core import camadas, config, contas_dev, db, dispatch, edicao, log, troca
+from .core import camadas, config, contas_dev, db, dispatch, edicao, log, recursos, troca
 from .core.dados import ErroDados
 from .core.dados.local import cargas as lc
 from .core.dados.local import cq as lq
@@ -189,6 +189,10 @@ class FeixePlugin:
         self.verificar_rede()
         self.verificar_atualizacao()
         self._timer.start()
+        # Toda atualização do Feixe recarrega as camadas (D-218): agora, para o projeto já aberto (o QGIS reabriu ou o
+        # plugin acabou de ser atualizado), e a cada projeto aberto depois.
+        QgsProject.instance().readProject.connect(self._recarregar_depois)
+        self._recarregar_depois()
         if config.credenciais(self.amb) is None:
             QTimer.singleShot(500, self.pedir_credenciais)  # primeiro uso: pede usuário e senha
         troca.limpar_sobras(raiz_plugin())  # pastas de uma atualização interrompida
@@ -206,6 +210,8 @@ class FeixePlugin:
         for sinal in self._sinais_da_barra():
             with contextlib.suppress(TypeError):
                 sinal.disconnect(self._mostrar_barra_cq_depois)
+        with contextlib.suppress(TypeError):
+            QgsProject.instance().readProject.disconnect(self._recarregar_depois)
         self._desligar_edicao()
         self.trabalhador.parar()
         self.fim_folhas()
@@ -237,6 +243,9 @@ class FeixePlugin:
         carga = self._ler(lc.uma, None, atual) if atual is not None else None
         if carga is not None:
             preferidas = [g["chave"] for g in execucao if carga.get("id_atividade") in g["atividades"]]
+        # O grupo guarda a versão que o montou (D-218). Montando só um modo num grupo de outra versão, não marca: os
+        # outros modos continuam velhos, e a recarga (`_recarregar_se_atualizou`) ainda tem de passar.
+        marcar = not modos or not camadas.montado_por_outra_versao(versao_plugin())
         r = camadas.montar(
             self.amb,
             config.authcfg_id(self.amb),
@@ -250,6 +259,8 @@ class FeixePlugin:
             base,
             ligar,
         )
+        if marcar:
+            camadas.marcar_versao(versao_plugin())
         if not modos or "execucao" in modos:
             self._progresso_ativa = {}
         if not modos or "cq" in modos:
@@ -342,6 +353,7 @@ class FeixePlugin:
             "banco": self.amb.descricao_banco,
             "credencial": bool(cred),
             "versao_plugin": versao_plugin(),
+            "recursos": recursos.todos(),
             "qgis": Qgis.QGIS_VERSION,
             "clientes_sse": self.broker.conectados,
             **self.estado,
@@ -1323,6 +1335,9 @@ class FeixePlugin:
         ciência às cegas: seleciona e mostra a primeira, para a pessoa ler e confirmar."""
         if not self._pronto():
             return None
+        if not recursos.ciencia():  # desligada (D-218): o atalho e a ação da camada não fazem nada
+            self.iface.messageBar().pushMessage("Feixe", "A ciência de erros está desligada.", Qgis.Info, 5)
+            return None
         uuid = uuid or camadas.ocorrencia_selecionada("ocorrencias_ciencia")
         if uuid is None:
             if camadas.camada_ciencia() is None:
@@ -1659,6 +1674,45 @@ class FeixePlugin:
         else:
             self.iface.messageBar().pushMessage(
                 "Feixe", regras.texto_camadas(r.get("modos") or [], modo), Qgis.Success, 4
+            )
+        return r
+
+    def _recarregar_depois(self, *_):
+        """Depois que o projeto termina de abrir e a barra de mensagens já aparece."""
+        QTimer.singleShot(1500, self._recarregar_se_atualizou)
+
+    def _recarregar_se_atualizou(self):
+        """Toda atualização do Feixe recarrega as camadas (D-218): o grupo Feixe montado por outra versão (ou antes da
+        marca de versão) é remontado sozinho, com os mesmos modos e o mesmo modo ligado, para filtros, estilos e
+        formulários novos valerem sem a pessoa precisar clicar em Camadas. Sem usuário e senha, ou com a versão
+        bloqueada (obrigatória), não faz nada: a recarga fica para quando der."""
+        if self.barra is None or not camadas.montado_por_outra_versao(versao_plugin()):
+            return None
+        if self.motivo_bloqueio() or config.credenciais(self.amb) is None:
+            return None
+        if not self.servidor:
+            self.iniciar_servidor()
+        modos = camadas.modos_montados()
+        r = {}
+        try:
+            if modos:
+                r = rotas_camadas.montar(self.ctx, modos=modos, ligar=False)
+            self._garantir_feedback()  # o Feedback do CQ não é modo: remontado à parte (sai se não há o que mostrar)
+        except Exception as e:  # noqa: BLE001
+            motivo = e.mensagem if isinstance(e, ErroApi) else str(e)
+            log.erro(f"recarregar camadas depois de atualizar: {motivo}")
+            self.iface.messageBar().pushMessage(
+                "Feixe", f"Não foi possível recarregar as camadas: {motivo}", Qgis.Warning, 8
+            )
+            return None
+        camadas.marcar_versao(versao_plugin())
+        if self.barra:
+            self.barra.mostrar_modo(camadas.modo_atual())
+        for aviso in r.get("avisos") or []:
+            self.iface.messageBar().pushMessage("Feixe", aviso, Qgis.Warning, 10)
+        if camadas.modos_montados() or camadas.tem_feedback():
+            self.iface.messageBar().pushMessage(
+                "Feixe", f"Camadas do Feixe recarregadas para a versão {versao_plugin()}.", Qgis.Info, 5
             )
         return r
 

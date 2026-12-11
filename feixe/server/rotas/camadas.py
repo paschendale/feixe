@@ -44,24 +44,29 @@ def base_feedback(ctx) -> Tuple[Optional[Dict], List[str]]:
     return base, []
 
 
-def montar(ctx, modo: Optional[str] = None) -> dict:
+def montar(ctx, modo: Optional[str] = None, modos: Optional[List[str]] = None, ligar: bool = True) -> dict:
     """Usada pela rota e pela barra. As consultas (subgrupos por atividade em produção, D-102) rodam aqui; o QGIS só
     recebe o resultado. A execução vem do workspace (C4), online ou offline; a supervisão, da CCAR, e sem ela o grupo
     vem só com a Execução e um aviso (`avisos`).
 
     `modo` None monta os três modos; um modo (a seta do botão de camadas, D-197) monta só ele: a CCAR só é consultada
-    para a Supervisão, e o workspace só para a Execução e o CQ."""
-    if modo is not None and modo not in MODOS:
-        raise ErroApi(400, f"modo desconhecido: {modo}")
+    para a Supervisão, e o workspace só para a Execução e o CQ.
+
+    `modos` (a recarga depois de atualizar o Feixe, D-218) remonta só os modos que já estavam no projeto, e com `ligar`
+    False mantém o modo ligado."""
+    pedidos = [modo] if modo is not None else (list(modos) if modos else None)
+    for m in pedidos or []:
+        if m not in MODOS:
+            raise ErroApi(400, f"modo desconhecido: {m}")
     eu = ctx.eu()
     supervisor = "supervisor" in eu["papeis"]
     ws = ctx.ws()
     execucao = []
-    if modo != "supervisao":
+    if pedidos is None or set(pedidos) - {"supervisao"}:
         with ctx.leitura() as lx:
             execucao = grupos_local.execucao(lx)
     supervisao, responsaveis, avisos = None, [], []
-    if supervisor and modo in (None, "supervisao"):
+    if supervisor and (pedidos is None or "supervisao" in pedidos):
         try:
             with ctx.tx() as ex:
                 supervisao = grupos.supervisao(ex, eu.get("uf"))
@@ -76,7 +81,7 @@ def montar(ctx, modo: Optional[str] = None) -> dict:
             avisos.append(SUPERVISAO_SEM_CCAR)
     base, avisos_base = base_feedback(ctx)
     avisos += avisos_base
-    args = (eu, responsaveis, supervisao, execucao, ws.caminho, [modo] if modo else None, base)
+    args = (eu, responsaveis, supervisao, execucao, ws.caminho, pedidos, base, ligar)
     resultado = ctx.qgis("montar_camadas", *args)
     avisos += [f"Feedback do CQ: {e}" for e in (resultado.get("feedback") or {}).get("erros") or []]
     resultado = {**resultado, "avisos": avisos}

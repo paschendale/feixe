@@ -6,7 +6,7 @@ import type { FolhaCorrecao, Ocorrencia, OcorrenciaCorrecao, ResultadoTratar } f
 import { useAvisar } from '@/lib/avisos'
 import { diaMes, num, pc, plural } from '@/lib/formato'
 import { navegar, useRota } from '@/lib/rotas'
-import { useSessao } from '@/lib/sessao'
+import { useCienciaLigada, useSessao } from '@/lib/sessao'
 import { enviar } from '@/lib/useApi'
 
 function useTratar() {
@@ -79,17 +79,18 @@ function ProximoPasso({ f }: { f: FolhaCorrecao }) {
 }
 
 function Tabela({ f, acoes }: { f: FolhaCorrecao; acoes: ReturnType<typeof useTratar> }) {
+  const ciencia = useCienciaLigada()
   const { conectado } = useSessao()
   return (
     <TabelaDS fixa densa largura={900}>
-      <Colunas larguras={[150, 90, undefined, 140, 120, 120, 230]} />
+      <Colunas larguras={[150, 90, undefined, 140, ...(ciencia ? [120] : []), 120, 230]} />
       <thead>
         <tr>
           <th>Elemento</th>
           <th>Revisão</th>
           <th>Anotação</th>
           <th>Avaliador</th>
-          <th>Ciência do operador</th>
+          {ciencia && <th>Ciência do operador</th>}
           <th>Situação</th>
           <th />
         </tr>
@@ -107,7 +108,7 @@ function Tabela({ f, acoes }: { f: FolhaCorrecao; acoes: ReturnType<typeof useTr
             <td className="truncate text-muted-foreground">
               <NomePessoa nome={o.avaliador} conta={o.responsavel} />
             </td>
-            <td className="tab text-muted-foreground">{o.ciente_em ? `ciente ${diaMes(o.ciente_em)}` : o.ciencia ? 'sem ciência' : '—'}</td>
+            {ciencia && <td className="tab text-muted-foreground">{o.ciente_em ? `ciente ${diaMes(o.ciente_em)}` : o.ciencia ? 'sem ciência' : '—'}</td>}
             <td className="tab">{o.tratado ? <span className="text-muted-foreground">tratada {diaMes(o.tratado_em)}</span> : 'por tratar'}</td>
             <td className="py-1.5">
               <span className="flex justify-end gap-1.5">

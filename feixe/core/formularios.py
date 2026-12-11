@@ -22,6 +22,8 @@ from qgis.core import (
 )
 from qgis.PyQt.QtCore import QVariant
 
+from . import recursos
+
 # Situação da etapa no banco -> texto da tela.
 _SITUACAO = (
     "CASE WHEN \"{c}\" = 'pendente' THEN 'a iniciar' WHEN \"{c}\" = 'em_andamento' THEN 'em andamento' "
@@ -327,12 +329,14 @@ def ocorrencias(camada: QgsVectorLayer, papel: str) -> None:
     )  # fmt: skip
     for campo, rotulo in (("anotacao", "Anotação"), ("elemento", "Elemento"), ("responsavel", "Avaliador")):
         camada.setFieldAlias(camada.fields().indexOf(campo), rotulo)
+    # Com a ciência de erros desligada no Feixe (D-218), o formulário não fala dela.
+    ciencia = ["ciencia_txt"] if recursos.ciencia() else []
     acoes: Tuple = ()
     if papel == "ocorrencias":
         grupos = [
             ("Ocorrência", ["anotacao"], None, False),
             ("Onde", ["elemento", "folha_txt", "amostra_txt"], None, False),
-            ("Detalhes", ["registrada_txt", "ciencia_txt"], None, True),
+            ("Detalhes", ["registrada_txt", *ciencia], None, True),
         ]
         editaveis: Tuple[str, ...] = ("anotacao",)
     elif papel in ("correcao_pendentes", "correcao_tratadas"):
@@ -347,7 +351,7 @@ def ocorrencias(camada: QgsVectorLayer, papel: str) -> None:
         grupos = [
             ("Ocorrência", ["anotacao", "elemento"], None, False),
             ("Revisão", ["folha_revisao", "amostra_txt"], None, False),
-            ("Avaliação", ["responsavel", "registrada_txt", "ciencia_txt", "tratada_txt"], None, False),
+            ("Avaliação", ["responsavel", "registrada_txt", *ciencia, "tratada_txt"], None, False),
         ]
         editaveis = ()
         if papel == "correcao_pendentes":
@@ -361,7 +365,7 @@ def ocorrencias(camada: QgsVectorLayer, papel: str) -> None:
         grupos = [
             ("Ocorrência", ["anotacao", "elemento"], None, False),
             ("Onde", ["folha_txt", "amostra_txt"], None, False),
-            ("Avaliação", ["responsavel", "registrada_txt", "ciencia_txt"], None, False),
+            ("Avaliação", ["responsavel", "registrada_txt", *ciencia], None, False),
         ]
         editaveis = ()
         if papel == "ocorrencias_ciencia":

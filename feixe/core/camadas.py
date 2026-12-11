@@ -483,6 +483,7 @@ PAPEL_FEEDBACK = "feedback"  # o grupo Feedback do CQ (D-208), que não é modo
 _CHAVE, _ATIVIDADES, _ATIVA = "feixe/chave", "feixe/atividades", "feixe/ativa"
 _ATIVIDADE = "feixe/atividade"  # a atividade (o elemento) das camadas Amostras e Ocorrências do CQ (D-196)
 _ELEMENTOS = "feixe/elementos"  # os elementos do CQ (JSON), guardados no grupo Controle de qualidade (D-197)
+_VERSAO = "feixe/versao"  # a versão do Feixe que montou o grupo: outra versão recarrega as camadas (D-218)
 _SPEC = "feixe/spec"  # o que um subgrupo da Supervisão precisa para se encher (JSON), guardado nele (D-197)
 PAPEL_INFO = "minhas_cargas_info"  # a view juntada a Minhas cargas, no projeto e fora da árvore
 PAPEL_INFO_AMOSTRA, PAPEL_INFO_OCORRENCIA = "amostras_info", "ocorrencias_info"  # as views juntadas do CQ
@@ -644,6 +645,24 @@ def _remover_modo(grupo: QgsLayerTreeGroup, chave: str) -> None:
         return
     QgsProject.instance().removeMapLayers([c.layerId() for c in sub.findLayers()])
     grupo.removeChildNode(sub)
+
+
+def marcar_versao(versao: str) -> None:
+    """Grava no grupo Feixe a versão que acabou de montá-lo (D-218)."""
+    grupo = QgsProject.instance().layerTreeRoot().findGroup(GRUPO)
+    if grupo is not None:
+        grupo.setCustomProperty(_VERSAO, versao)
+
+
+def montado_por_outra_versao(versao: str) -> bool:
+    """O projeto tem o grupo Feixe montado por outra versão do Feixe (ou por uma anterior à marca, D-218): é preciso
+    recarregar as camadas, que podem ter mudado de filtro, estilo ou formulário."""
+    grupo = QgsProject.instance().layerTreeRoot().findGroup(GRUPO)
+    return grupo is not None and grupo.customProperty(_VERSAO) != versao
+
+
+def modos_montados() -> List[str]:
+    return [c for c in MODOS if tem_modo(c)]
 
 
 def tem_modo(chave: str) -> bool:
@@ -1036,7 +1055,7 @@ def _camada_ocorrencias(gpkg: str, infos: _Infos, nome: str, papel_: str, filtro
 def camada_ciencia_nova(gpkg: str, infos: Optional[_Infos] = None) -> Optional[QgsVectorLayer]:
     """Ocorrências para ciência, só se houver alguma (o operador que nunca recebeu ocorrência não ganha camada
     vazia). Uma camada só: a vazia é descartada antes de entrar no projeto."""
-    camada = _camada_gpkg(gpkg, "cq_inspecao", NOME_CIENCIA, lgrupos.FILTRO_CIENCIA)
+    camada = _camada_gpkg(gpkg, "cq_inspecao", NOME_CIENCIA, lgrupos.filtro_ciencia())
     if not _tem_feicao(camada):
         return None
     from . import formularios
@@ -1051,7 +1070,7 @@ def camada_ciencia_nova(gpkg: str, infos: Optional[_Infos] = None) -> Optional[Q
 
 def _camada_cientes(gpkg: str, infos: Optional[_Infos] = None) -> Optional[QgsVectorLayer]:
     """Com ciência: as que dei nos últimos dias (cinza, desligada), para reler depois. Só se houver alguma."""
-    camada = _camada_gpkg(gpkg, "cq_inspecao", NOME_CIENTES, lgrupos.FILTRO_CIENTES)
+    camada = _camada_gpkg(gpkg, "cq_inspecao", NOME_CIENTES, lgrupos.filtro_cientes())
     if not _tem_feicao(camada):
         return None
     from . import formularios

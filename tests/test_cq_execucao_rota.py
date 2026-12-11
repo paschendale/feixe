@@ -62,6 +62,7 @@ def test_amostras_e_avaliar(montar, cq):  # noqa: F811
     assert r.despachar("GET", "/api/amostras", {}, None)[0] == 403
 
 
+@pytest.mark.usefixtures("ciencia_ligada")
 def test_ocorrencia_registrar_editar_ciente_e_apagar(montar, cq):  # noqa: F811
     r, ch = montar(["avaliador", "operador"])
     status, obj = r.despachar(

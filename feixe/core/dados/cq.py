@@ -23,6 +23,7 @@ import re
 from decimal import Decimal
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from .. import recursos
 from ..cq import amostragem as am
 from . import JOIN_FILA, ErroDados, Executor, novo_uuid
 
@@ -881,7 +882,7 @@ def ocorrencias_do_lote(ex: Executor, uf: str, id_lote: int) -> Dict:
         "i.anotacao, i.responsavel, coalesce(ua.nom_usuario::text, i.responsavel) AS responsavel_nome, "
         "ca.responsavel AS autor, coalesce(ub.nom_usuario::text, ca.responsavel) AS autor_nome, "
         "i.ciente_em, i.ciente_por, i.tratado, i.tratado_em, i.tratado_por, i.criado_em, "
-        "coalesce(aa.ciencia, true) AS ciencia, "
+        f"{'coalesce(aa.ciencia, true)' if recursos.ciencia() else 'false'} AS ciencia, "
         "ST_X(i.geom) AS x, ST_Y(i.geom) AS y, le.revisao, le.instancia, le.situacao AS situacao_etapa, "
         "fe.nome AS etapa, mapcartacomp.f_rotulo(l.tipo, l.nome, le.revisao) AS folha_revisao "
         "FROM mapcartacomp.cq_inspecao i JOIN mapcartacomp.lote l ON l.id = i.id_lote "
@@ -899,6 +900,6 @@ def ocorrencias_do_lote(ex: Executor, uf: str, id_lote: int) -> Dict:
         "itens": itens,
         "total": len(itens),
         "pendentes": sum(1 for i in itens if not i["tratado"]),
-        # Sem ciência de erros na atividade (D-212), a ocorrência não espera o Ciente.
+        # Sem ciência de erros na atividade (D-212), ou desligada no Feixe (D-218), a ocorrência não espera o Ciente.
         "sem_ciente": sum(1 for i in itens if i["ciente_em"] is None and i["autor"] is not None and i["ciencia"]),
     }

@@ -55,3 +55,8 @@ export function useSessao(): Sessao {
   if (!s) throw new Error('useSessao fora do SessaoProvider')
   return s
 }
+
+// Ciência de erros (D-66, D-212) ligada no Feixe? Desligada desde a rc.14 (D-218): o painel não fala dela.
+export function useCienciaLigada(): boolean {
+  return useSessao().status?.recursos?.ciencia ?? false
+}
