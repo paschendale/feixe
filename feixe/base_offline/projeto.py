@@ -141,13 +141,15 @@ def em_edicao(camadas) -> List[str]:
 
 # --- área -----------------------------------------------------------------------------------------------------------
 def area(folhas: List[Dict]) -> Optional[QgsGeometry]:
-    """A união das folhas (blobs do GeoPackage, em SIRGAS2000) com 4 km em volta, em SIRGAS2000."""
+    """A união das folhas (`geoms` de `folhas_da_fila`: blobs do GeoPackage, em SIRGAS2000) com 4 km em volta, em
+    SIRGAS2000."""
     geoms = []
     for f in folhas:
-        g = QgsGeometry()
-        g.fromWkb(wkb_do_blob(f["geom"]))
-        if not g.isEmpty():
-            geoms.append(g)
+        for blob in f["geoms"]:
+            g = QgsGeometry()
+            g.fromWkb(wkb_do_blob(blob))
+            if not g.isEmpty():
+                geoms.append(g)
     if not geoms:
         return None
     uniao = QgsGeometry.unaryUnion(geoms)
