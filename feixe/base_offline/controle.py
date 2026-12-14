@@ -225,11 +225,13 @@ class BaseOffline:
         if modo == "cq":
             e = feixe_camadas.ativa_cq()
             if e is not None:
+                # O CQ de um tema se faz junto: a área são as amostras da pessoa em todos os elementos do tema ativo.
+                do_tema = [x["id_atividade"] for x in feixe_camadas.elementos_cq() if x["tema"] == e["tema"]]
                 with ws.leitura() as ex:
-                    folhas = lbase.folhas_da_fila(ex, [e["id_atividade"]], True)
+                    folhas = lbase.folhas_da_fila(ex, do_tema or [e["id_atividade"]], True)
                 if folhas:
-                    return (e["rotulo"], folhas, True), ""
-            return None, textos.sem_amostras(e["rotulo"] if e else None)
+                    return (f"CQ · {e['tema']}", folhas, True), ""
+            return None, textos.sem_amostras(f"CQ · {e['tema']}" if e else None)
         ativa = feixe_camadas.ativa() if modo == "execucao" else None
         with ws.leitura() as ex:
             if ativa is not None:

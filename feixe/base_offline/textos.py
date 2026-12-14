@@ -54,9 +54,10 @@ def sem_folhas(atual: Optional[str], outras: List[Tuple[str, bool]], modo_execuc
 
 
 def sem_amostras(elemento: Optional[str]) -> str:
+    """`elemento`: o CQ do tema ativo ("CQ · Hidrografia"); a área junta as amostras de todos os elementos dele."""
     if not elemento:
         return "Escolha um elemento no botão da barra: no modo Avaliar, a área são as folhas das suas amostras."
-    return f"Não há amostras suas por avaliar em {elemento}. Troque de elemento no botão da barra."
+    return f"Não há amostras suas em {elemento}. Escolha um elemento de outro tema no botão da barra."
 
 
 def devolvido(alteracoes: int, camadas: int) -> str:
