@@ -253,4 +253,4 @@ def test_sem_folhas_diz_onde_ha_folhas_e_o_que_fazer():
     trocar = textos.sem_folhas("Nome local", [("Localidades", True), ("Hidrografia", True)], True)
     assert trocar.startswith("Você está em Nome local, sem folhas na sua fila. Você tem folhas em Localidades e ")
     assert "Ligue o modo Executar e escolha Localidades" in textos.sem_folhas(None, [("Localidades", True)], False)
-    assert "Troque de elemento" in textos.sem_amostras("Omissão")
+    assert "outro tema" in textos.sem_amostras("CQ · Hidrografia")
