@@ -212,8 +212,9 @@ def _arquivos_da_pasta(pasta: str):
 
 def retrato_arquivos(pasta: str, destinos: Iterable[str]) -> Dict[str, list]:
     """{relativo: [tamanho, mtime]} dos arquivos copiados para a pasta ao levar (`destinos`, relativos com "/"; uma
-    pasta de dados, como o `.gdb`, entra arquivo por arquivo). Vai para o `pacote.json` (`arquivos`), para o fim do
-    envio saber se algum deles foi alterado na pasta."""
+    pasta de dados, como o `.gdb`, entra arquivo por arquivo), com o conteúdo resumido no fim para GeoPackage/SQLite
+    (`impressao_sqlite`). Vai para o `pacote.json` (`arquivos`), para o fim do envio saber se algum deles foi
+    alterado na pasta."""
     saida: Dict[str, list] = {}
     for rel in destinos:
         caminho = os.path.join(pasta, *rel.split("/"))
@@ -225,7 +226,40 @@ def retrato_arquivos(pasta: str, destinos: Iterable[str]) -> Dict[str, list]:
             with contextlib.suppress(OSError):
                 st = os.stat(c)
                 saida[r] = [int(st.st_size), round(st.st_mtime, 3)]
+                conteudo = impressao_sqlite(c)
+                if conteudo is not None:
+                    saida[r].append(conteudo)
     return saida
+
+
+_SQLITE = (".gpkg", ".sqlite", ".db")
+
+
+def impressao_sqlite(caminho: str) -> Optional[str]:
+    """O conteúdo de um GeoPackage/SQLite resumido (tabelas, linhas e o `last_change` do GeoPackage), ou None se não é
+    um nem abre. Abrir no QGIS muda a hora e o `-wal` desses arquivos sem mudar dado: para eles vale o conteúdo."""
+    if not caminho.lower().endswith(_SQLITE):
+        return None
+    try:
+        conn = sqlite3.connect(f"file:{caminho}?mode=ro", uri=True, timeout=5)
+    except sqlite3.Error:
+        return None
+    try:
+        tabelas = [r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' "
+            "AND name NOT LIKE 'rtree_%' AND name NOT IN ('gpkg_ogr_contents') ORDER BY name")]  # fmt: skip
+        partes = []
+        for t in tabelas:
+            n = conn.execute(f'SELECT count(*) FROM "{t.replace(chr(34), chr(34) * 2)}"').fetchone()[0]
+            partes.append(f"{t}={n}")
+        if "gpkg_contents" in tabelas:
+            partes += [f"{t}@{lc}" for t, lc in conn.execute(
+                "SELECT table_name, last_change FROM gpkg_contents ORDER BY table_name")]  # fmt: skip
+        return "|".join(partes)
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
 
 
 def _ignorado(rel: str, dados: Dict[str, Any]) -> bool:
@@ -259,7 +293,9 @@ def arquivos_alterados(pasta: str, dados: Dict[str, Any]) -> List[str]:
         except OSError:
             continue
         if rel.endswith("-wal"):
-            if st.st_size > 0 and not _ignorado(rel[:-4], dados):
+            dono = (retrato or {}).get(rel[:-4])
+            com_conteudo = isinstance(dono, list) and len(dono) > 2  # o conteúdo do dono já inclui o -wal
+            if st.st_size > 0 and not com_conteudo and not _ignorado(rel[:-4], dados):
                 saida.add(rel[:-4])
             continue
         if _ignorado(rel, dados):
@@ -269,6 +305,12 @@ def arquivos_alterados(pasta: str, dados: Dict[str, Any]) -> List[str]:
             if not antes:
                 saida.add(rel)
                 continue
+            if len(antes) > 2:
+                agora = impressao_sqlite(caminho)
+                if agora is not None:
+                    if agora != antes[2]:
+                        saida.add(rel)
+                    continue
             try:
                 tamanho, mtime = int(antes[0]), float(antes[1])
             except (TypeError, ValueError, IndexError):
