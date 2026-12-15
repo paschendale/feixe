@@ -83,6 +83,18 @@ def copia_velha(quando: str, maquina: str) -> str:
             "pasta mais nova; se não tiver, avise o supervisor.")  # fmt: skip
 
 
+VALIDADE_FUNDO_S = 300  # o segundo plano reconta e ensaia de novo um pacote que não mudou depois disto
+
+
+class Analise(list):
+    """A análise do envio: a lista de `_analisar` e, por tabela do pacote, (hashes do pacote por fid, hashes do banco
+    por chave) da hora da análise."""
+
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.hashes: Dict[str, Tuple[Dict[int, str], Dict[str, str]]] = {}
+
+
 class _Sinais(QObject):
     estado = pyqtSignal(dict)
 
@@ -148,6 +160,7 @@ class BaseOffline:
         self._faixa = None  # a faixa "Enviar edições" da barra de mensagens, depois de Corrigir ou Ver no mapa
         self._fim: Optional[fim.FimDoEnvio] = None  # o fim do envio de uma pasta, em andamento
         self.ultimo_fim: Optional[fim.FimDoEnvio] = None  # o último (onde a pasta ficou; para o log e os testes)
+        self._cache_fundo: Dict[str, tuple] = {}  # o que o segundo plano já contou, por pacote (ver `_impressao`)
         QgsProject.instance().cleared.connect(self.projeto_fechado)
 
     # --- utilidades -------------------------------------------------------------------------------------------------
@@ -306,16 +319,42 @@ class BaseOffline:
         self._estado.update(novo)
         self.mostrar()
 
+    @staticmethod
+    def _impressao(gpkg: str) -> tuple:
+        """Tamanho e hora do pacote e do `-wal` dele: mudam quando a pessoa salva uma edição (ou o Feixe grava o
+        retrato e as escolhas). O segundo plano não reconta nem ensaia de novo um pacote com a mesma impressão."""
+        saida = []
+        for sufixo in ("", "-wal"):
+            try:
+                st = os.stat(gpkg + sufixo)
+                saida.append((st.st_size, st.st_mtime_ns))
+            except OSError:
+                saida.append(None)
+        return tuple(saida)
+
+    def _guardado(self, tipo: str, gpkg: str, impressao: tuple, calcular):
+        """O valor de `calcular()` para o pacote, refeito só se a impressão mudou ou passou `VALIDADE_FUNDO_S`."""
+        g = self._cache_fundo.get(f"{tipo}:{gpkg}")
+        if g is not None and g[0] == impressao and time.monotonic() - g[1] < VALIDADE_FUNDO_S:
+            return g[2]
+        valor = calcular()
+        self._cache_fundo[f"{tipo}:{gpkg}"] = (impressao, time.monotonic(), valor)
+        return valor
+
     def _contar(self, gpkg: str) -> Tuple[int, int]:
         """(alterações da pessoa, folhas) sem o banco: o pacote contra o retrato."""
-        total = 0
-        for c in pac.camadas(gpkg):
-            if not c.editavel:
-                continue
-            retrato = pac.retrato(gpkg, c.tabela)
-            d = dif.comparar(retrato, pac.hashes(gpkg, c), {r.chave: r.hash_banco for r in retrato.values()})
-            total += d.alteracoes
-        return total, len(pac.info(gpkg).get("folhas") or [])
+
+        def contar() -> Tuple[int, int]:
+            total = 0
+            for c in pac.camadas(gpkg):
+                if not c.editavel:
+                    continue
+                retrato = pac.retrato(gpkg, c.tabela)
+                d = dif.comparar(retrato, pac.hashes(gpkg, c), {r.chave: r.hash_banco for r in retrato.values()})
+                total += d.alteracoes
+            return total, len(pac.info(gpkg).get("folhas") or [])
+
+        return self._guardado("contar", gpkg, self._impressao(gpkg), contar)
 
     def atualizar(self) -> None:
         """Relê o pacote ativo (thread principal) e mostra na barra."""
@@ -332,7 +371,8 @@ class BaseOffline:
         self.mostrar()
 
     def verificar_fundo(self) -> None:
-        """Na thread do `Trabalhador`: o banco de todas as camadas responde? Se sim, o ensaio, sem gravar."""
+        """Na thread do `Trabalhador`: o banco de todas as camadas responde? Se sim, o ensaio, sem gravar. Pacote que
+        não mudou não é recontado nem ensaiado de novo antes de `VALIDADE_FUNDO_S`."""
         gpkg = self._estado.get("gpkg")
         if not gpkg or not self._trava.acquire(blocking=False):
             return
@@ -343,7 +383,8 @@ class BaseOffline:
             try:
                 novo["alteracoes"], novo["folhas"] = self._contar(gpkg)
                 if pronto and all(p.get("password") for p in params.values()):
-                    novo["recusas"] = len(self._ensaiar(gpkg, params)[1])
+                    novo["recusas"] = self._guardado("recusas", gpkg, self._impressao(gpkg),
+                                                     lambda: len(self._ensaiar(gpkg, params)[1]))  # fmt: skip
             except Exception as e:  # noqa: BLE001
                 log.erro(f"base offline: teste em segundo plano: {e}")
             self.sinais.estado.emit(novo)
@@ -351,9 +392,10 @@ class BaseOffline:
             self._trava.release()
 
     # --- análise e ensaio -------------------------------------------------------------------------------------------
-    def _analisar(self, gpkg: str, conns: Dict[str, object]):
-        """[(camada, retrato, diferenças, escolhas, linhas do banco dos conflitos)] das camadas editáveis."""
-        saida = []
+    def _analisar(self, gpkg: str, conns: Dict[str, object]) -> Analise:
+        """[(camada, retrato, diferenças, escolhas, linhas do banco dos conflitos)] das camadas editáveis, com os
+        hashes de cada lado em `Analise.hashes` (o retrato novo, depois de gravar, sai deles)."""
+        saida = Analise()
         for c in pac.camadas(gpkg):
             if not c.editavel:
                 continue
@@ -362,8 +404,10 @@ class BaseOffline:
             linhas_b = banco.ler(cur, c, [r.chave for r in retrato.values()])
             conns[prj.chave_conexao(c.conexao)].rollback()
             hb = {k: banco.hash_banco(c, v) for k, v in linhas_b.items()}
-            d = dif.comparar(retrato, pac.hashes(gpkg, c), hb)
+            hp = pac.hashes(gpkg, c)
+            d = dif.comparar(retrato, hp, hb)
             saida.append((c, retrato, d, pac.escolhas(gpkg, c.tabela), linhas_b))
+            saida.hashes[c.tabela] = (hp, hb)
         return saida
 
     def _planos(self, gpkg: str, analise) -> Dict[str, List[banco.Plano]]:
@@ -1024,18 +1068,34 @@ class BaseOffline:
 
     def _atualizar_retrato(self, gpkg, analise, resultados, params) -> None:
         """O retrato do pacote passa a ser o de agora (as feições novas com a chave que o banco deu): um segundo
-        Devolver do mesmo pacote não vê nada a devolver."""
+        Devolver do mesmo pacote não vê nada a devolver. Os hashes vêm da análise (`Analise.hashes`): o pacote não
+        mudou desde ela, e do banco só se relê o que esta gravação mexeu (as chaves das operações e as novas)."""
         novas: Dict[Tuple[str, int], str] = {}
         for r in resultados:
             novas.update(r.novas_chaves)
-        conns = {k: banco.conectar(p) for k, p in params.items()}
+        hashes = getattr(analise, "hashes", {})
+        conns = {}
         try:
-            for c, retrato, _d, _e, _l in analise:
-                hp = pac.hashes(gpkg, c)
+            for c, retrato, d, esc, _l in analise:
+                chave_con = prj.chave_conexao(c.conexao)
+                if chave_con not in conns:
+                    conns[chave_con] = banco.conectar(params[chave_con])
+                conn = conns[chave_con]
+                if c.tabela in hashes:
+                    hp, hb_antes = hashes[c.tabela]
+                    tocadas = {op.chave for op in d.operacoes(esc) if op.chave is not None}
+                else:  # análise sem os hashes: tudo de novo, como antes
+                    hp, hb_antes, tocadas = pac.hashes(gpkg, c), {}, None
                 chaves = {fid: r.chave for fid, r in retrato.items() if fid in hp}
                 chaves.update({fid: k for (t, fid), k in novas.items() if t == c.tabela and fid in hp})
-                conn = conns[prj.chave_conexao(c.conexao)]
-                hb = banco.hashes(conn.cursor(), c, list(chaves.values()))
+                if tocadas is None:
+                    hb = banco.hashes(conn.cursor(), c, list(chaves.values()))
+                else:
+                    tocadas |= {k for (t, _fid), k in novas.items() if t == c.tabela}
+                    tocadas &= set(chaves.values())  # a apagada não fica no retrato: não precisa ser lida
+                    hb = {k: v for k, v in hb_antes.items() if k not in tocadas}
+                    if tocadas:
+                        hb.update(banco.hashes(conn.cursor(), c, sorted(tocadas)))
                 conn.rollback()
                 pac.gravar_retrato(gpkg, c.tabela, [(fid, k, hp[fid], hb.get(k, "")) for fid, k in chaves.items()])
                 pac.limpar_escolhas(gpkg, c.tabela)
