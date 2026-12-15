@@ -203,10 +203,12 @@ def test_levar_e_abrir_em_outra_maquina(app, tmp_path, monkeypatch):
     base_a = BaseOffline(pa, _icone())
     destino = str(tmp_path / "pendrive")
     os.makedirs(destino)
+    open(os.path.join(destino, "outra coisa.txt"), "w").close()  # pendrive com algo: pasta nova dentro dele
     try:
         pasta = _levar(base_a, arquivo, destino)
         c = portatil.caminhos(pasta)
         pr = QgsProject.instance()
+        assert os.path.dirname(pasta) == os.path.abspath(destino)
         assert os.path.basename(pasta).startswith("Meu Projeto-offline-")
         copia = os.path.join(pasta, "Meu Projeto.qgz")
         assert pr.fileName() == copia  # a sessão segue na cópia
@@ -286,7 +288,7 @@ def test_cancelar_volta_ao_original_e_apaga_a_pasta(app, tmp_path, monkeypatch):
     try:
         with pytest.raises(InterruptedError):
             _levar(base_a, arquivo, destino, _Progresso(cancelar_em="base"))
-        assert os.listdir(destino) == []
+        assert os.path.isdir(destino) and os.listdir(destino) == []  # a pasta vazia escolhida fica, vazia
         assert QgsProject.instance().fileName() == arquivo
         assert pa.conta.pacote is None
         cargas = QgsProject.instance().mapLayersByName("Minhas cargas")[0]
@@ -307,6 +309,7 @@ def test_pasta_devolvida_ou_de_outro_ambiente_nao_troca_o_workspace(app, tmp_pat
     os.makedirs(destino)
     try:
         pasta = _levar(base_a, arquivo, destino)
+        assert pasta == os.path.abspath(destino)  # pasta vazia: o trabalho offline fica nela mesma
         QgsProject.instance().clear()
     finally:
         base_a.encerrar()
@@ -330,3 +333,39 @@ def test_pasta_devolvida_ou_de_outro_ambiente_nao_troca_o_workspace(app, tmp_pat
         QgsProject.instance().clear()
         base_b.encerrar()
         pb._wse.fechar()
+
+
+def test_dialogo_levar_mostra_a_pasta_escolhida_e_onde_vai_ficar(app, tmp_path, monkeypatch):
+    from feixe.base_offline import dialogos
+    from qgis.PyQt.QtWidgets import QFileDialog
+
+    mesa = tmp_path / "Mesa"
+    escolhida = mesa / "projeto offline do feixe"
+    os.makedirs(escolhida)
+    open(mesa / "Projeto de ADE.qgz", "w").close()
+    aberta_em = []
+
+    def escolher(_parent, _titulo, inicio, *a, **k):
+        aberta_em.append(inicio)
+        return str(escolhida)
+
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(escolher))
+    d = dialogos.DialogoLevar(None, "ADE", ["2530-1"], [], [], "", destino=str(mesa),
+                              final=lambda e: portatil.pasta_final(e, "/x/Projeto de ADE.qgz"))  # fmt: skip
+    # A sugestão (não vazia): uma pasta nova dentro dela, dita antes de confirmar.
+    assert d._onde.text().startswith(f"{mesa}{os.sep}Projeto de ADE-offline-")
+    d._escolher()
+    assert aberta_em == [str(mesa)]  # o "Escolher…" abre na pasta do campo
+    assert d._campo.text() == d.destino == str(escolhida)  # o campo mostra exatamente a pasta escolhida
+    assert d._onde.text() == str(escolhida)  # vazia: ela mesma
+    assert "está vazia" in d._porque.text()
+    # Digitar no campo vale como escolher; uma pasta que ainda não existe abre o "Escolher…" na mais próxima.
+    digitada = str(tmp_path / "nova" / "pasta")
+    d._campo.setText(f'  "{digitada}" ')
+    d._campo.textEdited.emit(d._campo.text())
+    assert d.destino == digitada and d._onde.text() == digitada
+    d._escolher()
+    assert aberta_em[-1] == str(tmp_path)
+    d._campo.textEdited.emit("relativa/pasta")
+    d._levar()
+    assert d.result() != 1 and "caminho completo" in d._erro.text()

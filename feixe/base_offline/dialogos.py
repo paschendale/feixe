@@ -8,6 +8,7 @@ no mapa e duas saídas: Corrigir (vai até a feição no pacote) ou Desfazer a m
 
 from __future__ import annotations
 
+import os
 from typing import Callable, Dict, List, Optional, Tuple
 
 from qgis.PyQt.QtCore import QPointF, QSize, Qt
@@ -60,17 +61,21 @@ def _botao(texto: str, cor: Optional[str] = None) -> QPushButton:
 # --- Trabalhar offline ----------------------------------------------------------------------------------------------
 class DialogoLevar(QDialog):
     """As folhas da área, as camadas de banco achadas no projeto (por conexão, com as feições na área), a pasta onde o
-    trabalho offline vai ser salvo, os insumos que vão junto e o que fica de fora. `verificar(pasta)` diz por que a
-    pasta não serve (texto) ou None; o Levar só fecha o diálogo com uma pasta que serve."""
+    trabalho offline vai ser salvo, os insumos que vão junto e o que fica de fora. `final(escolhida)` diz onde o
+    trabalho vai ficar (a própria pasta, se vazia, ou uma pasta nova dentro dela), mostrado antes de confirmar.
+    `verificar(escolhida)` diz por que a pasta não serve (texto) ou None; o Levar só fecha o diálogo com uma pasta
+    que serve. O campo aceita digitar ou colar um caminho."""
 
     def __init__(self, parent, atividade: str, folhas: List[str], grupos: List[Tuple[str, List[Tuple[str, str, int]]]],
                  fora: List[str], rodape: str, destino: str = "", insumos: str = "",
-                 verificar: Optional[Callable[[str], Optional[str]]] = None):  # fmt: skip
+                 verificar: Optional[Callable[[str], Optional[str]]] = None,
+                 final: Optional[Callable[[str], str]] = None):  # fmt: skip
         super().__init__(parent)
         self.setWindowTitle("Feixe — Trabalhar offline")
         self.setMinimumWidth(560)
         self.destino = destino
         self._verificar = verificar
+        self._final = final or os.path.abspath
         lay = QVBoxLayout(self)
         lay.addWidget(_rotulo("Área", negrito=True))
         lay.addWidget(_rotulo(f"As folhas da sua fila em {atividade}, com 4 km em volta: {', '.join(folhas)}."))
@@ -90,16 +95,27 @@ class DialogoLevar(QDialog):
         lay.addWidget(_rotulo("Salvar o trabalho offline em", negrito=True))
         linha = QHBoxLayout()
         self._campo = QLineEdit(destino)
-        self._campo.setReadOnly(True)
+        self._campo.textEdited.connect(self._digitado)
         escolher = QPushButton("Escolher…")
         escolher.clicked.connect(self._escolher)
         linha.addWidget(self._campo, 1)
         linha.addWidget(escolher)
         lay.addLayout(linha)
-        lay.addWidget(_rotulo(
-            "Uma pasta nova é criada ali, com a cópia do projeto: é ela que você abre no outro computador. Pode ser "
-            "um pendrive.", cor="#6A737D",
-        ))  # fmt: skip
+        # Onde o trabalho vai ficar de fato (a pasta escolhida ou uma pasta nova dentro dela), antes de confirmar.
+        # O caminho num campo só de leitura, sem moldura: caminho longo não quebra no meio e dá para copiar.
+        self._linha_onde = QWidget()
+        lo = QHBoxLayout(self._linha_onde)
+        lo.setContentsMargins(0, 0, 0, 0)
+        lo.addWidget(_rotulo("Vai ficar em:", negrito=True, quebra=False))
+        self._onde = QLineEdit()
+        self._onde.setReadOnly(True)
+        self._onde.setFrame(False)
+        self._onde.setStyleSheet("QLineEdit { background: transparent; font-weight: bold; }")
+        lo.addWidget(self._onde, 1)
+        self._porque = _rotulo("", cor="#6A737D")
+        lay.addWidget(self._linha_onde)
+        lay.addWidget(self._porque)
+        lay.addWidget(_rotulo("Pode ser um pendrive.", cor="#6A737D"))
         self._erro = _rotulo("", cor="#B00020")
         self._erro.setVisible(False)
         lay.addWidget(self._erro)
@@ -117,18 +133,57 @@ class DialogoLevar(QDialog):
         botoes.addWidget(cancelar)
         botoes.addWidget(levar)
         lay.addLayout(botoes)
+        self._atualizar()
+
+    @staticmethod
+    def _normalizar(texto: str) -> str:
+        """O caminho digitado ou colado: sem espaços nem aspas nas pontas, com `~` expandido."""
+        return os.path.expanduser(texto.strip().strip('"').strip())
+
+    def pasta(self) -> str:
+        """Onde o trabalho offline vai ficar: a pasta escolhida, se vazia, ou a pasta nova dentro dela."""
+        return self._final(self.destino) if self.destino else ""
+
+    def _atualizar(self) -> None:
+        ok = bool(self.destino) and os.path.isabs(self.destino) and not os.path.isfile(self.destino)
+        self._linha_onde.setVisible(ok)
+        self._porque.setVisible(ok)
+        if ok:
+            final = self.pasta()
+            self._onde.setText(final)
+            self._onde.setCursorPosition(len(final))  # o fim do caminho, com a pasta nova, à vista
+            self._onde.setToolTip(final)
+            self._porque.setText(textos.onde_fica(self.destino, final))
+        lay = self.layout()
+        if self.isVisible() and lay is not None:  # a frase muda de tamanho entre vazia e não vazia
+            lay.activate()
+            self.resize(self.width(), max(self.height(), lay.totalHeightForWidth(self.width())))
+
+    def _digitado(self, texto: str) -> None:
+        self.destino = self._normalizar(texto)
+        self._erro.setVisible(False)
+        self._atualizar()
 
     def _escolher(self) -> None:
-        pasta = QFileDialog.getExistingDirectory(self, "Salvar o trabalho offline em", self.destino or "")
+        inicio = self.destino or ""
+        while inicio and not os.path.isdir(inicio) and os.path.dirname(inicio) != inicio:
+            inicio = os.path.dirname(inicio)  # digitada e ainda não existe: abre na mais próxima que existe
+        pasta = QFileDialog.getExistingDirectory(self, "Salvar o trabalho offline em", inicio)
         if pasta:
-            self.destino = pasta
-            self._campo.setText(pasta)
+            self.destino = os.path.abspath(pasta)
+            self._campo.setText(self.destino)
+            self._campo.setCursorPosition(len(self.destino))
             self._erro.setVisible(False)
+            self._atualizar()
 
     def _levar(self) -> None:
         motivo = None
         if not self.destino:
             motivo = "Escolha a pasta onde salvar o trabalho offline."
+        elif not os.path.isabs(self.destino):
+            motivo = "Digite o caminho completo da pasta ou use o botão Escolher."
+        elif os.path.isfile(self.destino):
+            motivo = "O caminho digitado é de um arquivo, não de uma pasta."
         elif self._verificar is not None:
             motivo = self._verificar(self.destino)
         if motivo:

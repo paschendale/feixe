@@ -1,7 +1,7 @@
 """A pasta portátil do Trabalhar offline: o `feixe/pacote.json`, os caminhos dentro da pasta, a cópia do workspace e a
 validação ao abrir a pasta em qualquer computador.
 
-Layout da pasta (`<Projeto>-offline-<AAAAMMDD>[-N]/`)::
+Layout da pasta (a escolhida, se vazia, ou `<Projeto>-offline-<AAAAMMDD>[-N]/` dentro dela)::
 
     <Projeto>.qgz              cópia do projeto, com caminhos relativos
     feixe/pacote.json          o que é a pasta (este módulo)
@@ -91,6 +91,27 @@ def nome_pasta(destino: str, projeto: str, data: Optional[dt.date] = None) -> st
     while os.path.lexists(os.path.join(destino, nome)):
         nome, i = f"{base}-{i}", i + 1
     return os.path.join(os.path.abspath(destino), nome)
+
+
+# Arquivos que o sistema põe sozinho numa pasta e que não a fazem "não vazia".
+ARQUIVOS_DO_SISTEMA = frozenset({".ds_store", "thumbs.db", "desktop.ini"})
+
+
+def pasta_vazia(caminho: str) -> bool:
+    """True se `caminho` é uma pasta sem nada dentro (além dos arquivos que o sistema põe sozinho)."""
+    try:
+        return all(n.casefold() in ARQUIVOS_DO_SISTEMA for n in os.listdir(caminho))
+    except OSError:
+        return False
+
+
+def pasta_final(escolhida: str, projeto: str, data: Optional[dt.date] = None) -> str:
+    """Onde o trabalho offline fica, para a pasta que a pessoa escolheu: a própria pasta, se está vazia ou ainda não
+    existe; senão uma pasta nova `<Projeto>-offline-<AAAAMMDD>[-N]` dentro dela (`nome_pasta`)."""
+    escolhida = os.path.abspath(escolhida)
+    if not os.path.lexists(escolhida) or (os.path.isdir(escolhida) and pasta_vazia(escolhida)):
+        return escolhida
+    return nome_pasta(escolhida, projeto, data)
 
 
 def agora_iso() -> str:

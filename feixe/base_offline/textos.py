@@ -163,6 +163,18 @@ def pendentes_no_levar(n: int) -> str:
             f"{'vai junto' if n == 1 else 'vão junto'} e o Feixe não as aplica duas vezes.")  # fmt: skip
 
 
+def onde_fica(escolhida: str, final: str) -> str:
+    """A frase sob a pasta escolhida no Trabalhar offline: onde o trabalho vai ficar, antes de confirmar."""
+    if os.path.normcase(os.path.abspath(escolhida)) != os.path.normcase(final):
+        return (f"A pasta escolhida não está vazia: o Feixe cria dentro dela a pasta {os.path.basename(final)}, com a "
+                "cópia do projeto. É ela que você abre no outro computador.")  # fmt: skip
+    if os.path.isdir(final):
+        return ("A pasta escolhida está vazia: o trabalho offline fica nela, com a cópia do projeto. É ela que você "
+                "abre no outro computador.")  # fmt: skip
+    return ("A pasta ainda não existe: o Feixe cria e o trabalho offline fica nela, com a cópia do projeto. É ela que "
+            "você abre no outro computador.")  # fmt: skip
+
+
 def levado(pasta: str, camadas: int) -> str:
     return (f"Trabalho offline pronto em {os.path.basename(pasta)}, com {_n(camadas, 'camada', 'camadas')} de banco "
             "no pacote. O projeto aberto agora é a cópia da pasta. Para trabalhar em outro computador, feche o "

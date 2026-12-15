@@ -374,19 +374,25 @@ class BaseOffline:
         extra = self._espaco_extra(total)
         fora = textos.ficam_de_fora([f.nome for f in inv.servicos], [f.nome for f in inv.faltando],
                                     [f.nome for f in inv.memoria])  # fmt: skip
-        sugestao = os.path.dirname(proj.absolutePath()) or proj.absolutePath()
+        # A sugestão é a pasta do projeto (ela tem o projeto: o trabalho offline fica numa pasta nova dentro dela).
+        original = proj.fileName()
+        sugestao = proj.absolutePath() or os.path.dirname(original)
+
+        def final(escolhida: str) -> str:
+            return portatil.pasta_final(escolhida, original)
+
         dlg = dialogos.DialogoLevar(
             self.janela, atividade, [f["folha"] for f in folhas], list(grupos.items()), fora,
             f"{total:,} feições na área".replace(",", "."), destino=sugestao,
             insumos=textos.insumos(len(inv.arquivos), inv.tamanho),
-            verificar=lambda d: pastas.verificar_destino(d, inv, extra),
+            verificar=lambda d: pastas.verificar_destino(final(d), inv, extra), final=final,
         )  # fmt: skip
         if not dlg.exec_():
             return
         if not self._salvar_projeto():
             return
         inv = pastas.inventariar(proj, proj.absolutePath())  # de novo: o projeto acabou de ser salvo
-        motivo = pastas.verificar_destino(dlg.destino, inv, extra)
+        motivo = pastas.verificar_destino(final(dlg.destino), inv, extra)
         if motivo:
             self._avisar(motivo, Qgis.Warning, 0)
             return
@@ -414,7 +420,8 @@ class BaseOffline:
             prog.fechar()
 
     def levar_para(self, destino, inv, cbs, area_, params, atividade, folhas, prog) -> str:
-        """Monta a pasta portátil em `destino` e passa a sessão para ela (a cópia do projeto, a conta e o workspace
+        """Monta a pasta portátil em `destino` (nela mesma, se vazia; senão numa pasta nova dentro dela, ver
+        `portatil.pasta_final`) e passa a sessão para ela (a cópia do projeto, a conta e o workspace
         da pasta). `prog`: `fase(texto, total)` e `valor(feito)`, que devolvem False para cancelar. Volta o caminho
         da pasta. Cancelado ou com erro, a sessão volta ao projeto original como estava, a pasta pela metade é
         apagada e o erro sobe (`InterruptedError` no cancelamento)."""
@@ -422,7 +429,8 @@ class BaseOffline:
         original = proj.fileName()
         conta = self._usuario()
         ws = self.p.workspace()
-        pasta = portatil.nome_pasta(destino, original)
+        pasta = portatil.pasta_final(destino, original)
+        antes = set(os.listdir(pasta)) if os.path.isdir(pasta) else None  # a pasta vazia escolhida fica, se der erro
         c = portatil.caminhos(pasta)
         mexeu = False
         try:
@@ -457,7 +465,7 @@ class BaseOffline:
             )  # fmt: skip
             portatil.gravar(pasta, dados)
         except BaseException:
-            self._desfazer_levar(original, pasta, mexeu)
+            self._desfazer_levar(original, pasta, mexeu, antes)
             raise
         registro.anotar_pasta(self.amb.nome, conta, uid, pasta, original,
                               {"copia": copia, "levado_em": dados["criado_em"], "atividade": atividade,
@@ -473,9 +481,10 @@ class BaseOffline:
         self._avisar(texto, Qgis.Warning if falhas else Qgis.Success, 0 if (falhas or pendentes) else 15)
         return pasta
 
-    def _desfazer_levar(self, original: str, pasta: str, mexeu: bool) -> None:
+    def _desfazer_levar(self, original: str, pasta: str, mexeu: bool, antes: Optional[set] = None) -> None:
         """A sessão volta ao projeto original (reaberto do disco, onde ficou salvo antes de começar; o `cleared`
-        devolve a conta e o workspace da máquina) e a pasta pela metade é apagada."""
+        devolve a conta e o workspace da máquina) e a pasta pela metade é apagada. `antes`: o que já havia na pasta,
+        quando ela é a pasta vazia que a pessoa escolheu; ela fica, só sai o que o Feixe pôs nela."""
         if mexeu:
             try:
                 QgsProject.instance().read(original)
@@ -484,8 +493,20 @@ class BaseOffline:
         if self.p.pacote_ativo() is not None:
             with contextlib.suppress(Exception):
                 self.p.largar_pacote()
-        shutil.rmtree(pasta, ignore_errors=True)
-        if os.path.exists(pasta):
+        if antes is None:
+            shutil.rmtree(pasta, ignore_errors=True)
+            sobrou = os.path.exists(pasta)
+        else:
+            dentro = os.listdir(pasta) if os.path.isdir(pasta) else []
+            novos = [os.path.join(pasta, n) for n in dentro if n not in antes]
+            for item in novos:
+                if os.path.isdir(item) and not os.path.islink(item):
+                    shutil.rmtree(item, ignore_errors=True)
+                else:
+                    with contextlib.suppress(OSError):
+                        os.remove(item)
+            sobrou = any(os.path.lexists(i) for i in novos)
+        if sobrou:
             log.erro(f"base offline: a pasta pela metade ficou em {pasta}")
 
     def _criar_base(self, gpkg, cbs, area_, params, atividade, folhas, prog, uid) -> List[pac.CamadaPacote]:

@@ -65,6 +65,37 @@ def test_nome_da_pasta_nao_repete(tmp_path):
     assert os.path.basename(b) == "Posic geo_ local-offline-20261215-2"
 
 
+def test_pasta_final_vazia_e_ela_mesma(tmp_path):
+    hoje = dt.date(2026, 12, 15)
+    escolhida = tmp_path / "projeto offline do feixe"
+    os.makedirs(escolhida)
+    assert portatil.pasta_final(str(escolhida), "/x/Projeto de ADE.qgz", hoje) == str(escolhida)
+    for lixo in (".DS_Store", "Thumbs.db", "desktop.ini"):  # o que o sistema põe sozinho não conta
+        open(escolhida / lixo, "w").close()
+    assert portatil.pasta_final(str(escolhida), "/x/Projeto de ADE.qgz", hoje) == str(escolhida)
+
+
+def test_pasta_final_que_nao_existe_e_ela_mesma(tmp_path):
+    escolhida = str(tmp_path / "nova pasta" / "do pendrive")
+    assert portatil.pasta_final(escolhida, "/x/Projeto de ADE.qgz") == escolhida
+
+
+def test_pasta_final_nao_vazia_cria_subpasta(tmp_path):
+    hoje = dt.date(2026, 12, 15)
+    escolhida = tmp_path / "Área de Trabalho" / "projeto offline do feixe"
+    os.makedirs(escolhida)
+    open(escolhida / "Projeto de ADE.qgz", "w").close()
+    a = portatil.pasta_final(str(escolhida), "/x/Projeto de ADE.qgz", hoje)
+    assert a == os.path.join(str(escolhida), "Projeto de ADE-offline-20261215")
+    os.makedirs(a)
+    b = portatil.pasta_final(str(escolhida), "/x/Projeto de ADE.qgz", hoje)
+    assert b == os.path.join(str(escolhida), "Projeto de ADE-offline-20261215-2")
+    # Só pasta dentro (sem arquivo) também é não vazia.
+    so_pasta = tmp_path / "so pasta"
+    os.makedirs(so_pasta / "sub")
+    assert os.path.dirname(portatil.pasta_final(str(so_pasta), "p.qgz", hoje)) == str(so_pasta)
+
+
 def test_relativo():
     assert portatil.relativo("/a/b/feixe/base_offline.gpkg", "/a/b") == "feixe/base_offline.gpkg"
 
