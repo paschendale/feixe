@@ -45,7 +45,8 @@ export type Status = {
   sincronizacao?: EstadoSincronizacao
   atualizacao?: Atualizacao
   // Recursos que o build pode desligar (`feixe/core/recursos.py`). Ciência de erros: desligada desde a rc.14 (D-218).
-  recursos?: { ciencia: boolean }
+  // Base offline: Levar trabalho na barra do QGIS; ligada, a Equipe mostra quem o supervisor libera para levar.
+  recursos?: { ciencia: boolean; base_offline?: boolean }
 }
 
 // Aviso de atualização e versão obrigatória (D-163): vem em /api/status e no evento SSE `atualizacao`.
@@ -671,7 +672,7 @@ export type EstadoLote = {
 
 export type Historico = { em: string; acao: string; observacao: string | null; por: string; por_nome: string; etapa: string; instancia: number }
 
-export type Pessoa = { conta: string; nome: string; perfis: string; pendentes: number; folhas: number; ultima: string | null; fora_da_equipe?: boolean }
+export type Pessoa = { conta: string; nome: string; perfis: string; pendentes: number; folhas: number; ultima: string | null; fora_da_equipe?: boolean; pode_offline?: boolean }
 // Sub-equipes da unidade (D-194): pessoas que fazem certas etapas dos fluxos; prioridade ao distribuir, nunca filtro.
 export type EtapaSubEquipe = { id: number; id_sub_equipe: number | null; nome: string; fase: string; ordem: number; id_fluxo: number; fluxo: string; ativo: boolean; abertas: number }
 export type SubEquipe = { id: number; nome: string; pessoas: { conta: string; nome: string; fora_da_equipe: boolean }[]; etapas: EtapaSubEquipe[] }

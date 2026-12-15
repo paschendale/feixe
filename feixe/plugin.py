@@ -25,6 +25,7 @@ from .core import ambiente as ambmod
 from .core import atualizacao as at
 from .core import camadas, config, contas_dev, db, diagnostico, dispatch, edicao, log, recursos, troca
 from .core import conta as contamod
+from .core import permissao_offline as permissao
 from .core.dados import ErroDados
 from .core.dados.local import cargas as lc
 from .core.dados.local import cq as lq
@@ -56,6 +57,7 @@ class _Sinais(QObject):
     estado_mudou = pyqtSignal(dict)
     sincronizacao_mudou = pyqtSignal(dict)
     atualizacao_mudou = pyqtSignal(str)
+    permissao_levar = pyqtSignal(str, bool)  # (conta, pode levar trabalho) lida do banco numa sincronização
 
 
 # Releitura do manifesto de atualização junto com a sincronização, no máximo a cada tanto (D-163).
@@ -200,6 +202,7 @@ class FeixePlugin:
         self.sinais.estado_mudou.connect(self._aplicar_estado)
         self.sinais.sincronizacao_mudou.connect(self._aplicar_sincronizacao)
         self.sinais.atualizacao_mudou.connect(self._aplicar_atualizacao)
+        self.sinais.permissao_levar.connect(self._aplicar_permissao_levar)
         # Edição pela tabela de atributos e pelo formulário (C4): toda camada Minhas cargas do workspace que entra no
         # projeto (ao montar, ou ao abrir um projeto salvo com o grupo Feixe) passa a gravar pela outbox.
         QgsProject.instance().layersAdded.connect(self._ligar_edicao)
@@ -682,7 +685,50 @@ class FeixePlugin:
         r = self.sinc.sincronizar()
         if r["estado"] == "erro":
             log.erro(f"sincronizar: {r.get('mensagem')}")
+        elif r["estado"] == "ok":
+            self._ler_permissao_levar()
         return r
+
+    # --- permissão de levar trabalho (base offline) -----------------------------------------------------------------
+    def pode_levar(self) -> bool:
+        """Se a barra mostra Levar trabalho: a permissão guardada da conta efetiva (ou a chave local da base offline,
+        que a dispensa). Sem banco."""
+        return permissao.pode_levar(self.amb.nome, self.conta_efetiva())
+
+    def _ler_permissao_levar(self):
+        """Na thread do `Trabalhador`, depois de uma sincronização que chegou à CCAR: relê a permissão do supervisor e a
+        guarda no perfil do QGIS (pela thread principal), para a barra decidir sem banco."""
+        conta = self.conta_efetiva()
+        if self.base is None or not conta or recursos.levar_sem_permissao():
+            return
+        try:
+            with db.transacao(self.amb, timeout_conexao=5) as ex:
+                pode = permissao.ler(ex, conta)
+        except Exception as e:  # noqa: BLE001 - fica a permissão guardada; a próxima sincronização tenta de novo
+            log.erro(f"permissão de levar trabalho: {e}")
+            return
+        self.sinais.permissao_levar.emit(conta, pode)
+
+    def _aplicar_permissao_levar(self, conta, pode):
+        if permissao.guardar(self.amb.nome, conta, pode) and self.base is not None:
+            self.base.mostrar()
+
+    def conferir_permissao_levar(self):
+        """Ao clicar em Levar trabalho (thread principal): confere a permissão de novo no banco. None = pode levar;
+        senão, a frase para a pessoa. Levar já exige a rede: sem o banco, não leva."""
+        if recursos.levar_sem_permissao():
+            return None
+        cred = self.credenciais_efetivas()
+        if cred is None:
+            return 'Clique em "Conectar ao Feixe" e depois em "Levar trabalho".'
+        try:
+            with db.transacao(self.amb, timeout_conexao=5) as ex:
+                pode = permissao.ler(ex, cred[0])
+        except Exception as e:  # noqa: BLE001
+            log.erro(f"permissão de levar trabalho: {e}")
+            return "Sem rede do IBGE: não dá para levar agora. Conecte-se e tente de novo."
+        self._aplicar_permissao_levar(cred[0], pode)
+        return None if pode else permissao.SEM_PERMISSAO
 
     def _sincronizacao_terminou(self, est):
         """Na thread que sincronizou: o painel fica sabendo pelo SSE e a barra pela thread principal. Se algo mudou

@@ -175,3 +175,24 @@ def test_fora_da_equipe_sai_das_escolhas_e_volta(amb):
     assert dc.atribuir(ex, "DF", "t_apm_b", ids=[minhas[1]])["atribuidas"] == 1
     # Fora da UF ou sem perfil não se marca.
     assert _recusa(ex, dc.marcar_fora, "DF", "t_go", True).status == 404
+
+
+def test_pode_levar_trabalho_liga_desliga_e_tolera_o_banco_sem_a_coluna(amb):
+    """Migração 016: o supervisor libera quem leva trabalho; começa desligado, a equipe mostra, a leitura do plugin
+    acompanha. Sem a coluna (banco antes da 016), a equipe e a leitura seguem, com todos sem a permissão."""
+    from feixe.core import permissao_offline as po
+
+    _, ex = amb
+    assert {e["conta"]: e["pode_offline"] for e in dc.equipe(ex, "DF", 5, com_fora=True)}["t_apm_a"] is False
+    assert po.ler(ex, "t_apm_a") is False and po.tem_coluna(ex) is True
+    assert dc.marcar_pode_offline(ex, "DF", "t_apm_a", True) == {"conta": "t_apm_a", "pode_offline": True}
+    assert {e["conta"]: e["pode_offline"] for e in dc.equipe(ex, "DF", 5)}["t_apm_a"] is True
+    assert po.ler(ex, "t_apm_a") is True and po.ler(ex, "t_apm_b") is False
+    dc.marcar_pode_offline(ex, "DF", "t_apm_a", False)
+    assert po.ler(ex, "t_apm_a") is False
+    assert _recusa(ex, dc.marcar_pode_offline, "DF", "t_go", True).status == 404
+
+    ex.cur.execute("ALTER TABLE mapcartacomp.usuario_feixe DROP COLUMN pode_offline")
+    assert po.tem_coluna(ex) is False and po.ler(ex, "t_apm_a") is False
+    assert {e["pode_offline"] for e in dc.equipe(ex, "DF", 5, com_fora=True)} == {False}
+    assert "ainda não tem" in _recusa(ex, dc.marcar_pode_offline, "DF", "t_apm_a", True).mensagem

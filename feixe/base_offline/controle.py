@@ -13,9 +13,10 @@ conta e o workspace da pasta (`plugin.usar_pacote`). Abrir a cópia em qualquer 
 faz o mesmo; fechar o projeto ou abrir outro volta à conta e ao workspace da máquina (`plugin.largar_pacote`).
 
 Devolver da pasta portátil (`devolucao`): a base primeiro, com a conta do pacote e a marca de devolvido no banco do
-Feixe (`marca`), depois as cargas da pasta pela sincronização do plugin; as camadas voltam ao banco assim que a base
-foi gravada, e a pasta fica `devolvida` quando a outbox dela esvazia (no fim do Devolver ou numa sincronização de
-segundo plano, `sincronizou`). No fim, o resumo por folha (`resumo`).
+Feixe (`marca`), depois as cargas da pasta pela sincronização do plugin; gravada a base, as camadas dela na cópia ficam
+só para ver, e a pasta fica `devolvida` quando a outbox dela esvazia (no fim do Devolver ou numa sincronização de
+segundo plano, `sincronizou`). Aí, o resumo por folha (`resumo`) e o fim do envio (`fim`): o projeto original abre no
+lugar da cópia, e a pasta é renomeada para `-sincronizado-` e vai para a Lixeira.
 
 O resto roda na thread principal.
 """
@@ -33,7 +34,7 @@ import uuid as uuidmod
 from typing import Dict, List, Optional, Tuple
 
 from qgis.core import Qgis, QgsCoordinateTransform, QgsGeometry, QgsProject, QgsRectangle
-from qgis.PyQt.QtCore import QObject, Qt, pyqtSignal
+from qgis.PyQt.QtCore import QObject, Qt, QTimer, pyqtSignal
 from qgis.PyQt.QtWidgets import QApplication, QFileDialog, QMessageBox, QProgressDialog, QPushButton
 
 from ..core import camadas as feixe_camadas
@@ -43,7 +44,7 @@ from ..core.dados.local import grupos as lgrupos
 from ..core.versao import versao_plugin
 from ..sync import esquema
 from ..sync import workspace as wsmod
-from . import banco, devolucao, dialogos, erros, marca, pastas, portatil, registro, resumo, textos
+from . import banco, devolucao, dialogos, erros, fim, marca, pastas, portatil, registro, resumo, textos
 from . import diferencas as dif
 from . import pacote as pac
 from . import projeto as prj
@@ -118,6 +119,14 @@ def _travado(ws):
     return trava if trava is not None else contextlib.nullcontext()
 
 
+def _fechar_edicao(camada) -> bool:
+    """Fecha a edição de uma camada sem alteração pendente (antes de trocar a fonte ou travar a camada). False se ela
+    continua em edição (com alteração não salva)."""
+    if camada.isEditable() and not camada.isModified():
+        camada.rollBack()
+    return not camada.isEditable()
+
+
 def _mesmo_arquivo(a: Optional[str], b: Optional[str]) -> bool:
     if not a or not b:
         return False
@@ -137,6 +146,8 @@ class BaseOffline:
         self._estado = {"gpkg": None, "alteracoes": 0, "folhas": 0, "recusas": 0, "pronto": False}
         self._devolvendo = False
         self._faixa = None  # a faixa "Enviar edições" da barra de mensagens, depois de Corrigir ou Ver no mapa
+        self._fim: Optional[fim.FimDoEnvio] = None  # o fim do envio de uma pasta, em andamento
+        self.ultimo_fim: Optional[fim.FimDoEnvio] = None  # o último (onde a pasta ficou; para o log e os testes)
         QgsProject.instance().cleared.connect(self.projeto_fechado)
 
     # --- utilidades -------------------------------------------------------------------------------------------------
@@ -283,7 +294,8 @@ class BaseOffline:
             return
         e = self._estado
         if not e["gpkg"]:
-            barra.mostrar_base("online", "")
+            # Levar trabalho só para quem o supervisor liberou (Equipe); Enviar edições nunca depende disso.
+            barra.mostrar_base("online" if self.p.pode_levar() else None, "")
             return
         barra.mostrar_base("pronto" if e["pronto"] else "offline",
                            textos.etiqueta_offline(e["folhas"], e["alteracoes"], e["recusas"]))  # fmt: skip
@@ -431,6 +443,14 @@ class BaseOffline:
             self._avisar("Este projeto já é um trabalho levado. Para levar outro, abra o projeto original.", Qgis.Info,
                          10)  # fmt: skip
             return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            recusa = self.p.conferir_permissao_levar()  # de novo no banco: o supervisor pode ter tirado há pouco
+        finally:
+            QApplication.restoreOverrideCursor()
+        if recusa:
+            self._avisar(recusa, Qgis.Warning, 10)
+            return
         cbs = prj.camadas_de_banco()
         if not cbs:
             self._avisar("Este projeto não tem camadas da base para levar.", Qgis.Info)
@@ -552,6 +572,7 @@ class BaseOffline:
             if not prog.fase("Copiando os arquivos do projeto…", inv.tamanho):
                 raise InterruptedError("cancelado")
             novas = pastas.copiar(inv, pasta, lambda feito, _t, _d: prog.valor(feito))
+            arquivos = portatil.retrato_arquivos(pasta, inv.destinos())  # o fim do envio vê o que mudou na pasta
             if not prog.fase("Copiando as suas cargas…", 1):
                 raise InterruptedError("cancelado")
             uid, maquina = str(uuidmod.uuid4()), socket.gethostname()
@@ -575,7 +596,7 @@ class BaseOffline:
                 raise RuntimeError(f"a cópia do projeto não foi gravada: {proj.error()}")
             dados = portatil.novo(
                 conta, self.amb.nome, versao_plugin(), esquema.VERSAO, original, os.path.basename(copia), maquina,
-                extra={"atividade": atividade, "folhas": [f["folha"] for f in folhas]}, uuid=uid,
+                extra={"atividade": atividade, "folhas": [f["folha"] for f in folhas], "arquivos": arquivos}, uuid=uid,
             )  # fmt: skip
             portatil.gravar(pasta, dados)
         except BaseException:
@@ -1078,28 +1099,64 @@ class BaseOffline:
         return prj.fonte_nesta_maquina(c.fonte, conta, authcfg)
 
     def _voltar_camadas(self, gpkg: Optional[str]) -> None:
-        """As camadas do pacote voltam a ler o banco (a cópia do projeto continua sendo o projeto aberto) e a marca de
-        offline sai do projeto. Idempotente: no Devolver retomado, o que já voltou fica como está."""
+        """As camadas do pacote voltam a ler o banco (o projeto aberto continua o mesmo) e a marca de offline sai do
+        projeto, que é gravado depois (`_salvar_depois`). Idempotente: no Devolver retomado, o que já voltou fica como
+        está. Pacote antigo (em ~/.feixe) e cópia velha de uma pasta; a pasta enviada não passa por aqui (`fim`)."""
         cred = self.p.credenciais_efetivas() if self.p.pacote_ativo() is not None else None
+        trocadas = []
         if gpkg and os.path.isfile(gpkg):
             for c in pac.camadas(gpkg):
                 camada = self._camada(c)
                 if camada is None or not prj.no_pacote(camada, gpkg):
                     continue
+                if not _fechar_edicao(camada):
+                    log.erro(f"base offline: {camada.name()} continua em edição: fica no pacote")
+                    continue
                 fonte = self._fonte_da_volta(c)
                 if cred is not None:
                     prj.lembrar_senha(fonte, cred[1])
                 prj.para_o_banco(camada, c, fonte)
+                trocadas.append(camada.id())
             try:
                 pac.marcar_info(gpkg, "devolvido_em", portatil.agora_iso())
             except Exception as e:  # noqa: BLE001
                 log.erro(f"base offline: marcar devolvido: {e}")
         if prj.ler_propriedade() is not None:
             prj.apagar_propriedade()
-            self._salvar_projeto()
+            self._salvar_depois(trocadas)
         self.indicadores.limpar()
         self._fundo = {}
         self.atualizar()
+
+    def _salvar_depois(self, trocadas: List[str], ms: int = 200) -> None:
+        """Grava o projeto depois que o QGIS processou a troca das fontes (`trocadas`: os ids das camadas), nunca na
+        mesma pilha do `setDataSource` (no Windows, `QgsProject.write()` logo depois dele derrubou o QGIS). Outro
+        projeto aberto nesse meio tempo, ou uma dessas camadas de novo em edição: não grava."""
+        arquivo = QgsProject.instance().fileName()
+
+        def salvar() -> None:
+            proj = QgsProject.instance()
+            if not arquivo or proj.fileName() != arquivo:
+                return
+            camadas = [proj.mapLayer(i) for i in trocadas]
+            if any(c is not None and c.isEditable() for c in camadas):
+                log.erro("base offline: projeto não gravado depois da volta das camadas: camada em edição")
+                return
+            self._salvar_projeto()
+
+        QTimer.singleShot(ms, salvar)
+
+    def _travar_camadas(self, gpkg: Optional[str]) -> None:
+        """A base da pasta já está no banco: as camadas dela na cópia ficam só para ver, sem trocar a fonte nem
+        gravar o projeto (o que fosse editado nelas daqui em diante ficaria só na pasta). Idempotente."""
+        if not gpkg or not os.path.isfile(gpkg):
+            return
+        for c in pac.camadas(gpkg):
+            camada = self._camada(c)
+            if camada is None or not prj.no_pacote(camada, gpkg):
+                continue
+            if _fechar_edicao(camada):
+                camada.setReadOnly(True)
 
     def _fechar(self, gpkg: str) -> None:
         """Pacote antigo (em ~/.feixe) devolvido: as camadas voltam e ele sai do registro."""
@@ -1133,7 +1190,12 @@ class BaseOffline:
 
     def _mostrar_desfecho(self, pasta: str, d: devolucao.Desfecho) -> None:
         if d.tipo == devolucao.JA_DEVOLVIDO:
-            self._avisar(textos.JA_VOLTOU, Qgis.Info, 8)
+            dados = portatil.ler(pasta)
+            if dados.get("copia_antiga"):
+                self._avisar(textos.JA_VOLTOU, Qgis.Info, 8)
+                return
+            registro.esquecer_pasta(self.amb.nome, dados.get("conta") or self._usuario(), dados["uuid"])
+            self._agendar_fim(pasta)  # tudo já está no banco: falta só o fim do envio
             return
         if d.tipo == devolucao.SEM_BANCO:
             err = erros.traduzir(d.erro)
@@ -1160,11 +1222,47 @@ class BaseOffline:
             self._avisar(textos.ja_tinha_voltado(), Qgis.Info, 10)
         r = self._resumo(pasta, d.pendentes)
         log.info(f"base offline: devolver {dados.get('uuid')}: {resumo.texto(r)}")
+        if d.tipo != devolucao.DEVOLVIDO:
+            dialogos.DialogoResumo(self.janela, r.titulo, r.base, r.folhas, r.pendentes).exec_()
+            return
+        # Primeiro o resumo, ainda na cópia (ele lê o workspace da pasta); ao fechá-lo, o fim do envio.
+        dialogos.DialogoResumo(self.janela, r.titulo, r.base, r.folhas, r.pendentes, self._botao_fim(dados)).exec_()
+        self._agendar_fim(pasta)
+
+    def _botao_fim(self, dados: Dict) -> str:
+        """O botão do resumo antes do fim do envio: diz o que acontece ao fechar."""
         original = dados.get("projeto_origem") or ""
-        abrir = None
-        if d.tipo == devolucao.DEVOLVIDO and original and os.path.isfile(original):
-            abrir = lambda o=original: self.iface.addProject(o)  # noqa: E731
-        dialogos.DialogoResumo(self.janela, r.titulo, r.base, r.folhas, r.pendentes, abrir).exec_()
+        return textos.ABRIR_ORIGINAL if original and os.path.isfile(original) else "Fechar"
+
+    def _agendar_fim(self, pasta: str, r: Optional[resumo.Resumo] = None) -> None:
+        """O fim do envio (`fim`), fora da pilha de quem chamou (o sinal de projeto aberto, a sincronização, o
+        clique): abrir outro projeto ali dentro seria reentrante. `r`: o resumo, mostrado antes. Um por vez."""
+        if self._fim is not None:
+            return
+        f = fim.FimDoEnvio(self, pasta, self._informar_fim, self._fim_acabou)
+        self._fim = self.ultimo_fim = f
+
+        def comecar() -> None:
+            if r is not None:
+                try:
+                    dados = portatil.ler(pasta)
+                    dialogos.DialogoResumo(self.janela, r.titulo, r.base, r.folhas, r.pendentes,
+                                           self._botao_fim(dados)).exec_()  # fmt: skip
+                except Exception as e:  # noqa: BLE001
+                    log.erro(f"base offline: resumo do envio: {e}")
+            try:
+                f.comecar()
+            except Exception as e:  # noqa: BLE001
+                log.erro(f"base offline: fim do envio: {e}")
+                self._fim_acabou()
+
+        QTimer.singleShot(0, comecar)
+
+    def _informar_fim(self, texto: str) -> None:
+        informar(self.janela, texto, "Fechar", titulo=textos.TITULO_FIM)
+
+    def _fim_acabou(self) -> None:
+        self._fim = None
 
     def _resumo(self, pasta: str, pendentes: int) -> resumo.Resumo:
         dados = portatil.ler(pasta)
@@ -1194,11 +1292,13 @@ class BaseOffline:
         """Depois de cada sincronização (thread principal): numa pasta com a base já devolvida, a outbox que esvaziou
         fecha o Devolver."""
         pasta = self._pasta_ativa()
-        if pasta is None or est.get("pendentes") or self._devolvendo:
+        if pasta is None or est.get("pendentes") or self._devolvendo or self._fim is not None:
             return
         self._conferir_devolvendo(pasta)
 
     def _conferir_devolvendo(self, pasta: str, ao_abrir: bool = False) -> None:
+        """Pasta `devolvendo` com a base no banco: a outbox vazia a deixa devolvida, e vem o resumo e o fim do envio
+        (agendado: aqui pode ser o sinal de projeto aberto ou o fim de uma sincronização)."""
         try:
             dados = portatil.ler(pasta)
         except portatil.PacoteInvalido:
@@ -1214,7 +1314,8 @@ class BaseOffline:
         self._copiar_registros(pasta)
         registro.esquecer_pasta(self.amb.nome, self._usuario(), dados["uuid"])
         r = self._resumo(pasta, 0)
-        self._avisar(textos.pasta_devolvida() + " " + " ".join(r.folhas), Qgis.Success, 10)
+        log.info(f"base offline: pasta {dados.get('uuid')} devolvida: {resumo.texto(r)}")
+        self._agendar_fim(pasta, r)
 
     # --- abrir e fechar o projeto -----------------------------------------------------------------------------------
     def projeto_aberto(self, *_) -> None:
@@ -1273,6 +1374,13 @@ class BaseOffline:
         c = portatil.caminhos(pasta)
         resultado, msg = portatil.validar(dados, self.amb.nome, portatil.meta_workspace(c.workspace), esquema.VERSAO,
                                           esquema.MIGRACOES)  # fmt: skip
+        if resultado == portatil.JA_DEVOLVIDO and not dados.get("copia_antiga"):
+            # Esta pasta já foi enviada: falta só o fim do envio (o original no lugar da cópia; a pasta para a
+            # Lixeira), que a queda do QGIS ou uma versão anterior do Feixe não deixou acontecer.
+            self._largar()
+            registro.esquecer_pasta(self.amb.nome, dados.get("conta") or self._usuario(), dados["uuid"])
+            self._agendar_fim(pasta)
+            return
         if resultado != portatil.OK:
             self._largar()
             if resultado == portatil.JA_DEVOLVIDO:
@@ -1302,6 +1410,7 @@ class BaseOffline:
             self._marcar(pac.camadas(gpkg))
         if dados.get("estado") == portatil.DEVOLVENDO and devolucao.base_gravada(dados):
             try:  # o Devolver parou depois da base: o que falta são as cargas, que a sincronização leva
+                self._travar_camadas(gpkg)
                 self._conferir_devolvendo(pasta, ao_abrir=True)
             except Exception as e:  # noqa: BLE001
                 log.erro(f"base offline: conferir a pasta devolvendo: {e}")
@@ -1425,6 +1534,9 @@ class _PassosDevolver(devolucao.Passos):
         analise, resultados = r
         portatil.marcar(self.pasta, resumo_base=resumo.base_para_json(BaseOffline.resumo_base(analise, resultados)))
         return resultados or True  # gravou (nada a mudar na base também conta)
+
+    def travar_camadas(self) -> None:
+        self.b._travar_camadas(self.gpkg or self.b.gpkg_ativo())
 
     def voltar_camadas(self) -> None:
         self.b._voltar_camadas(self.gpkg or self.b.gpkg_ativo())

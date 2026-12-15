@@ -312,11 +312,16 @@ def _rodada1(bat, sup, p, A, B, st):
     antes = {x["id"]: x for x in c.linhas_base(ESQUEMA, TABELA)}
     with res.passo(ATV_AQ, M, "B devolve: senha da conta do pacote, base primeiro, depois as cargas; resumo") as r:
         _abrir_pasta(p, B, copia_b, "03-B-reabrir")
-        s = p.devolver("04-B-devolver", [c.DEVOLVER], senha=senha, abrir_original=False)
+        s = p.devolver("04-B-devolver", [c.DEVOLVER], senha=senha)
         vistos = [v["dialogo"] for v in s.vistos or []]
         r["captura"] = next((v["captura"] for v in s.vistos if v["dialogo"] == "resumo"), None)
         assert vistos[:1] == ["senha"] and "devolver" in vistos and vistos[-1] == "resumo", (vistos, s.mensagens)
-        dados = portatil.ler(st["pasta_b"])
+        # o fim do envio em B: o projeto original é de A (não está aqui), então um projeto em branco e a caixa
+        assert s.lixeira and s.enviada and not os.path.exists(st["pasta_b"]), (s.enviada, s.mensagens)
+        assert "-sincronizado-" in os.path.basename(s.enviada), s.enviada
+        assert QgsProject.instance().fileName() == "" and p.p.pacote_ativo() is None
+        assert any("não está neste computador" in m and "foi para a Lixeira" in m for m in s.perguntas), s.perguntas
+        dados = portatil.ler(s.enviada)
         assert dados["estado"] == "devolvido", dados
         depois = {x["id"]: x for x in c.linhas_base(ESQUEMA, TABELA)}
         novas = [x for k, x in depois.items() if k not in antes]
@@ -412,7 +417,10 @@ def _rodada2(bat, sup, p, A, B2, st):
         s = p.devolver("11-A-devolver-2", [c.DEVOLVER])
         vistos = [v["dialogo"] for v in s.vistos or []]
         assert "senha" not in vistos and "devolver" in vistos and vistos[-1] == "resumo", (vistos, s.mensagens)
-        assert portatil.ler(de_volta)["estado"] == "devolvido"
+        # o fim do envio em A: o projeto original abre e a pasta vai para a Lixeira
+        assert s.lixeira and s.enviada and not os.path.exists(de_volta), (s.enviada, s.perguntas)
+        assert QgsProject.instance().fileName() == p.projeto_arquivo, QgsProject.instance().fileName()
+        assert portatil.ler(s.enviada)["estado"] == "devolvido"
         linha = {x["id"]: x for x in c.linhas_base(ESQUEMA, TABELA)}[B2_ALTERA]
         assert linha["nome"] == st2["nome_b2"] and linha.get("id_usuario") == p.cod_usuario, linha
         concl = c.consultar_admin(f"SELECT concluido FROM {c.S}.carga_trabalho WHERE id = %s",

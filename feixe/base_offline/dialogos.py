@@ -599,11 +599,11 @@ Chamada = Callable[[], None]
 
 # --- resumo do fim do envio ----------------------------------------------------------------------------------------
 class DialogoResumo(QDialog):
-    """O que foi enviado: as feições por camada e as cargas por folha, em frases curtas. `abrir_original`: o botão
-    Abrir o projeto original (quando ele existe neste computador)."""
+    """O que foi enviado: as feições por camada e as cargas por folha, em frases curtas. Um botão só, `fechar`: no fim
+    do envio, "Abrir o projeto original" (é o que acontece ao fechar o resumo, por ele ou pelo X)."""
 
     def __init__(self, parent, titulo: str, base: List[str], folhas: List[str], pendentes: List[str],
-                 abrir_original: Optional[Callable[[], None]] = None):  # fmt: skip
+                 fechar: str = "Fechar"):  # fmt: skip
         super().__init__(parent)
         self.setWindowTitle("Feixe — Envio concluído")
         self.setMinimumWidth(560)
@@ -617,11 +617,7 @@ class DialogoResumo(QDialog):
             lay.addWidget(_rotulo(f, cor=LARANJA))
         botoes = QHBoxLayout()
         botoes.addStretch(1)
-        if abrir_original is not None:
-            b = QPushButton(textos.ABRIR_ORIGINAL)
-            b.clicked.connect(lambda: (self.accept(), abrir_original()))
-            botoes.addWidget(b)
-        fechar = _botao("Fechar", AZUL)
-        fechar.clicked.connect(self.accept)
-        botoes.addWidget(fechar)
+        self.fechar = _botao(fechar or "Fechar", AZUL)
+        self.fechar.clicked.connect(self.accept)
+        botoes.addWidget(self.fechar)
         lay.addLayout(botoes)
