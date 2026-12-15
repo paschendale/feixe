@@ -372,10 +372,14 @@ class BarraFeixe(QToolBar):
         self.bt_devolver.setDefaultAction(self.acao_devolver)
         self.bt_devolver.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.bt_devolver.setCursor(Qt.PointingHandCursor)
+        # No estilo do Atualizar o Feixe: fundo claro, texto escuro e borda na cor do ícone. Fundo e texto fixos, para
+        # ler igual no tema claro e no escuro do QGIS; o ícone verde fica à vista (no fundo verde de antes, sumia).
         self.bt_devolver.setStyleSheet(
-            "QToolButton#FeixeDevolver { font-weight: bold; color: #ffffff; background: #2f8f4e; "
-            "border: 1px solid #23703c; border-radius: 4px; padding: 2px 8px; margin: 0 4px; }"
-            "QToolButton#FeixeDevolver:hover { background: #287d43; }"
+            "QToolButton#FeixeDevolver { font-weight: bold; color: #14532d; background: #dcf1e3; "
+            "border: 1px solid #2f8f4e; border-bottom: 2px solid #23703c; border-radius: 4px; padding: 2px 8px; "
+            "margin: 0 4px; }"
+            "QToolButton#FeixeDevolver:hover { background: #c4e7cf; }"
+            "QToolButton#FeixeDevolver:pressed { background: #a9dbb9; border-bottom-width: 1px; }"
         )
         self.acao_bt_devolver = self.addWidget(self.bt_devolver)
         self.mostrar_base(None)
