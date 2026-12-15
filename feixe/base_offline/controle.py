@@ -560,6 +560,7 @@ class BaseOffline:
             if not prog.fase("Copiando os arquivos do projeto…", inv.tamanho):
                 raise InterruptedError("cancelado")
             novas = pastas.copiar(inv, pasta, lambda feito, _t, _d: prog.valor(feito))
+            arquivos = portatil.retrato_arquivos(pasta, inv.destinos())  # o fim do envio vê o que mudou na pasta
             if not prog.fase("Copiando as suas cargas…", 1):
                 raise InterruptedError("cancelado")
             uid, maquina = str(uuidmod.uuid4()), socket.gethostname()
@@ -583,7 +584,7 @@ class BaseOffline:
                 raise RuntimeError(f"a cópia do projeto não foi gravada: {proj.error()}")
             dados = portatil.novo(
                 conta, self.amb.nome, versao_plugin(), esquema.VERSAO, original, os.path.basename(copia), maquina,
-                extra={"atividade": atividade, "folhas": [f["folha"] for f in folhas]}, uuid=uid,
+                extra={"atividade": atividade, "folhas": [f["folha"] for f in folhas], "arquivos": arquivos}, uuid=uid,
             )  # fmt: skip
             portatil.gravar(pasta, dados)
         except BaseException:
