@@ -189,8 +189,9 @@ class DialogoDevolver(QDialog):
             linha.addWidget(b)
             lay.addLayout(linha)
         lay.addWidget(_rotulo(
-            "Grava tudo numa só transação no banco, com o seu login, para os gatilhos e o histórico do banco "
-            "registrarem você. Se algo falhar, nada fica pela metade e o pacote continua como está.", cor="#6A737D",
+            "Grava a base numa só transação no banco, com a conta do trabalho offline, para os gatilhos e o "
+            "histórico do banco registrarem quem editou. Se algo falhar, nada fica pela metade e o trabalho offline "
+            "continua como está.", cor="#6A737D",
         ))  # fmt: skip
         botoes = QHBoxLayout()
         mapa = QPushButton("Ver alterações no mapa")
