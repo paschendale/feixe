@@ -25,6 +25,16 @@ SQLite. Por isso:
   transação que já leu (onde o SQLite devolveria erro sem esperar);
 - `synchronous=FULL`: a outbox é o que não pode se perder numa queda de energia.
 
+Workspace de pasta portátil (`Workspace.abrir(..., portatil=True)`): o arquivo pode estar num pendrive e ser levado
+sem o QGIS fechar direito. Ele usa `journal_mode=DELETE` (o journal some a cada commit e o `.gpkg` sozinho fica
+completo; no WAL o que está no `-wal` se perderia se só o `.gpkg` fosse copiado ou se o pendrive saísse) e nunca é
+recriado: fora da rede o pull não traz de volta o espelho, e a pasta ficaria sem cargas, fila e amostras. Esquema sem
+migração, mais novo, ou UF diferente: `WorkspaceRecusado`. `busy_timeout` e `synchronous=FULL` continuam: no modo
+DELETE um leitor (o OGR) segura a escrita até terminar, e o FULL é o que garante o journal no disco antes do commit.
+
+Máquina: cada item da outbox leva a máquina cujo relógio gravou a hora (`maquina()`, o nome do computador). O push só
+corrige pelo desvio medido agora os itens da máquina que envia (ver `push.py`).
+
 SQLite: nada de `ON CONFLICT ... DO UPDATE` (UPSERT, SQLite 3.24) nem `FILTER` em agregados (3.30): o QGIS-LTR 3.22
 do Mac traz o SQLite 3.35.2, mas a versão do Python do QGIS no Windows não está garantida. `gravar_remoto` faz UPDATE
 e, se não achou a linha, INSERT, dentro da mesma transação.
@@ -41,6 +51,7 @@ import datetime as dt
 import json
 import os
 import re
+import socket
 import sqlite3
 import threading
 from decimal import Decimal
@@ -195,10 +206,26 @@ def _registrar_st(conn: sqlite3.Connection) -> None:
         conn.create_function(nome, 1, env(i))
 
 
-def _conectar(path: str) -> sqlite3.Connection:
+def maquina() -> str:
+    """Esta máquina, como vai nos itens da outbox: o nome do computador em minúsculas, sem o domínio. É o relógio dela
+    que grava a hora das ações; o push só aplica o desvio medido agora às ações gravadas aqui."""
+    try:
+        nome = socket.gethostname()
+    except OSError:
+        nome = ""
+    return (nome or "").strip().lower().split(".")[0] or "desconhecida"
+
+
+def _conectar(path: str, portatil: bool = False) -> sqlite3.Connection:
     conn = sqlite3.connect(path, timeout=TIMEOUT_OCUPADO, isolation_level=None, check_same_thread=False)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    if portatil:
+        # Sair do WAL precisa do arquivo só para esta conexão; se outro programa (o OGR) ainda o tem aberto, fica
+        # como está até a próxima abertura (o `fechar(checkpoint=True)` cobre o meio tempo).
+        with contextlib.suppress(sqlite3.OperationalError):
+            conn.execute("PRAGMA journal_mode=DELETE")
+    else:
+        conn.execute("PRAGMA journal_mode=WAL")
     conn.execute(f"PRAGMA busy_timeout={int(TIMEOUT_OCUPADO * 1000)}")
     conn.execute("PRAGMA synchronous=FULL")
     _registrar_st(conn)
@@ -215,12 +242,20 @@ class ExecutorLocal(Executor):
     ação (`agora`, uma só por transação: todos os itens da outbox de uma ação têm a mesma hora). `acao` identifica a
     transação nos itens da outbox: o push (C3) trata os itens de uma ação juntos (o puxar da fila é uma unidade)."""
 
-    def __init__(self, conn: sqlite3.Connection, usuario: str, uf: str, hora: Optional[dt.datetime] = None):
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        usuario: str,
+        uf: str,
+        hora: Optional[dt.datetime] = None,
+        maquina: Optional[str] = None,
+    ):
         self.conn = conn
         self.usuario = usuario
         self.uf = uf
         self.agora = hora or agora()
         self.acao = novo_uuid()
+        self.maquina = maquina
 
     @property
     def agora_iso(self) -> str:
@@ -287,10 +322,10 @@ class ExecutorLocal(Executor):
 
     def _outbox(self, tabela, uuid, operacao, campos, versao_base) -> None:
         self.executar(
-            "INSERT INTO outbox (tabela, uuid, operacao, campos, hora, versao_base, chave, acao) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO outbox (tabela, uuid, operacao, campos, hora, versao_base, chave, acao, maquina) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (tabela, uuid, operacao, json.dumps(campos, default=_json_padrao, ensure_ascii=False),
-             iso_exato(self.agora), versao_base, novo_uuid(), self.acao),
+             iso_exato(self.agora), versao_base, novo_uuid(), self.acao, self.maquina),
         )  # fmt: skip
 
     # --- escrita vinda da CCAR (pull, C2), sem outbox ---
@@ -389,22 +424,32 @@ def _valores(t: esquema.Tabela, linha: Dict[str, Any]) -> Dict[str, Any]:
 class Workspace:
     """Um workspace aberto. Use `Workspace.abrir(...)`, depois `transacao()` para escrever e `leitura()` para ler."""
 
-    def __init__(self, path: str, ambiente: str, usuario: str, uf: str):
+    def __init__(self, path: str, ambiente: str, usuario: str, uf: str, portatil: bool = False):
         self.caminho = path
         self.ambiente = ambiente
         self.usuario = usuario
         self.uf = uf
+        self.portatil = portatil  # workspace de pasta portátil: sem WAL e nunca recriado
+        self.maquina = maquina()  # vai em cada item da outbox; o push compara com a dele (testes trocam)
         self._trava = _trava_de(path)
         self._conn: Optional[sqlite3.Connection] = None
         self._ex: Optional[ExecutorLocal] = None  # transação aberta (para aninhar na mesma thread)
 
     @classmethod
     def abrir(
-        cls, ambiente: str, usuario: str, uf: str, raiz: Optional[str] = None, path: Optional[str] = None
+        cls,
+        ambiente: str,
+        usuario: str,
+        uf: str,
+        raiz: Optional[str] = None,
+        path: Optional[str] = None,
+        portatil: bool = False,
     ) -> Workspace:
+        """`portatil`: o workspace de uma pasta portátil (`path` = o `.gpkg` da pasta). Sem WAL e nunca recriado: o
+        que não der para abrir como está (ou migrar) é `WorkspaceRecusado`."""
         path = path or caminho(ambiente, usuario, raiz)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        ws = cls(path, ambiente, usuario, uf)
+        ws = cls(path, ambiente, usuario, uf, portatil=portatil)
         with ws._trava:
             ws._preparar()
         return ws
@@ -432,7 +477,7 @@ class Workspace:
     @property
     def conn(self) -> sqlite3.Connection:
         if self._conn is None:
-            self._conn = _conectar(self.caminho)
+            self._conn = _conectar(self.caminho, self.portatil)
         return self._conn
 
     # --- transações ---
@@ -449,7 +494,7 @@ class Workspace:
             conn.execute("BEGIN IMMEDIATE")
             # Interruptor dos gatilhos de guarda (esquema, C4): ligado só dentro desta transação; o ROLLBACK desfaz.
             conn.execute("UPDATE controle_escrita SET plugin = 1")
-            self._ex = ExecutorLocal(conn, self.usuario, self.uf, hora)
+            self._ex = ExecutorLocal(conn, self.usuario, self.uf, hora, self.maquina)
             try:
                 yield self._ex
                 conn.execute("UPDATE controle_escrita SET plugin = 0")
@@ -469,7 +514,7 @@ class Workspace:
                 return
             conn = self.conn
             conn.execute("BEGIN")
-            self._ex = ExecutorLocal(conn, self.usuario, self.uf)
+            self._ex = ExecutorLocal(conn, self.usuario, self.uf, maquina=self.maquina)
             try:
                 yield self._ex
             finally:
@@ -497,6 +542,8 @@ class Workspace:
                 f"este workspace é do usuário {meta.get('usuario')!r}, não de {self.usuario!r}: cada conta tem o seu"
             )
         versao = int(meta.get("versao_esquema") or 0)
+        if self.portatil:
+            self._conferir_portatil(meta, versao)
         if versao > esquema.VERSAO:
             raise WorkspaceRecusado(
                 f"este workspace foi gravado por um Feixe mais novo (esquema {versao}, este entende até "
@@ -513,7 +560,32 @@ class Workspace:
                 conn.execute("ROLLBACK")
                 raise
         if versao < esquema.VERSAO or meta.get("uf") != self.uf:
+            if self.portatil:  # `_conferir_portatil` já recusou; defesa contra apagar a pasta
+                raise WorkspaceRecusado("o Feixe não refaz o workspace de uma pasta portátil")
             self._recriar()
+
+    def _conferir_portatil(self, meta: Dict[str, str], versao: int) -> None:
+        """Pasta portátil: recusa antes de mexer no arquivo o que levaria a recriar (o espelho só volta pelo pull, que
+        fora da rede não vem). Migração que existe roda no lugar, como no workspace da máquina."""
+        if versao > esquema.VERSAO:
+            raise WorkspaceRecusado(
+                f"esta pasta foi gravada por um Feixe mais novo (esquema {versao}; este entende até {esquema.VERSAO}). "
+                "Atualize o Feixe neste computador para abrir a pasta."
+            )
+        passo = versao
+        while passo < esquema.VERSAO and passo in esquema.MIGRACOES:
+            passo += 1
+        if passo < esquema.VERSAO:
+            raise WorkspaceRecusado(
+                f"esta pasta foi gravada por um Feixe antigo (esquema {versao}) que este Feixe só abre refazendo o "
+                "workspace pelo banco, e isso apagaria o que está na pasta. Abra a pasta num computador com a versão "
+                "do Feixe que a criou e devolva o trabalho por lá."
+            )
+        if meta.get("uf") != self.uf:
+            raise WorkspaceRecusado(
+                f"esta pasta é da lotação {meta.get('uf')!r}, não de {self.uf!r}: o Feixe não refaz o workspace de uma "
+                "pasta portátil"
+            )
 
     def _criar(self, conn: sqlite3.Connection) -> None:
         conn.execute(f"PRAGMA application_id={esquema.GPKG_ID_APLICACAO}")

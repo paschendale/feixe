@@ -63,7 +63,9 @@ class WorkspaceEfetivo:
         return ws is not None and ws.usuario == conta and _mesmo_arquivo(ws.caminho, caminho)
 
     def _abrir(self, caminho: str, conta: str, uf: str) -> Workspace:
-        self._ws = Workspace.abrir(self.amb.nome, conta, uf, path=caminho)
+        # O do pacote é o arquivo da pasta (talvez num pendrive): sem WAL e nunca recriado.
+        portatil = self.conta.pacote is not None
+        self._ws = Workspace.abrir(self.amb.nome, conta, uf, path=caminho, portatil=portatil)
         self._usar(self._ws)
         return self._ws
 
@@ -122,6 +124,12 @@ class WorkspaceEfetivo:
             return
         with self.trava:
             caminho = self.caminho()
+            if self.conta.pacote is not None:
+                # A pasta portátil nunca é recriada: lotação nova não troca a UF dela (vale quando o trabalho voltar
+                # ao workspace da máquina).
+                uf = self._ws.uf if self._vale(conta, caminho) else wsmod.uf_gravada(caminho)
+                if uf != eu["uf"]:
+                    return
             if self._ws is not None and (self._ws.uf != eu["uf"] or not self._vale(conta, caminho)):
                 self.fechar()
             if self._ws is None:

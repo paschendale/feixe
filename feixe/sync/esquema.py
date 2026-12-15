@@ -31,7 +31,8 @@ from .geometria import SRID
 # do CQ da fase D (D0, em 002/004 da CCAR): fração crítica do plano, passagem de CQ e carga avaliada da ocorrência. 5: o
 # elemento de qualidade da atividade de CQ (o nome da medida no SGBC), que a ocorrência registrada offline grava (D3a).
 # 6: as views das camadas do CQ no QGIS (amostras e ocorrências, D3c). 7: a ciência de erros da atividade (D-212).
-VERSAO = 7
+# 8: a máquina que gravou cada item da outbox (pacote portátil: o desvio do relógio só vale para a própria máquina).
+VERSAO = 8
 
 _AUDITORIA = [
     ("criado_em", "DATETIME"),
@@ -207,7 +208,8 @@ CONTROLE = [
     "    tentativas INTEGER NOT NULL DEFAULT 0,\n"
     "    erro TEXT,\n"
     "    chave TEXT,\n"  # uuid do item: vai no sync_log da CCAR, para o push repetido não aplicar duas vezes (C3)
-    "    acao TEXT\n"  # uuid da transação local: os itens de uma ação (o puxar da fila) vão juntos (C3)
+    "    acao TEXT,\n"  # uuid da transação local: os itens de uma ação (o puxar da fila) vão juntos (C3)
+    "    maquina TEXT\n"  # a máquina cujo relógio gravou a hora (`workspace.maquina`); nula nos itens de antes do v8
     ")",
     "CREATE INDEX outbox_linha_idx ON outbox (tabela, uuid)",
     # Mesmos campos que mapcartacomp.sync_log (005), com id local.
@@ -368,6 +370,14 @@ _COLUNAS_V4 = {
 }
 
 
+def _v7_para_v8(conn) -> None:
+    """A máquina de cada item da outbox (pacote portátil). Os itens que já estavam lá ficam sem máquina e o push os
+    trata como antes: corrigidos pelo desvio da máquina que envia."""
+    existentes = {r[1] for r in conn.execute("PRAGMA table_info(outbox)")}
+    if "maquina" not in existentes:
+        conn.execute("ALTER TABLE outbox ADD COLUMN maquina TEXT")
+
+
 def _v6_para_v7(conn) -> None:
     """A ciência de erros da atividade (D-212). Como no v5, sem o md5 guardado o próximo pull relê a tabela inteira,
     já com a coluna; até lá ela fica nula, e nula conta como ciência ligada (o padrão da CCAR)."""
@@ -440,6 +450,7 @@ MIGRACOES: Dict[int, object] = {
     4: _v4_para_v5,
     5: _v5_para_v6,
     6: _v6_para_v7,
+    7: _v7_para_v8,
 }
 
 

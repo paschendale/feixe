@@ -96,18 +96,19 @@ def test_usar_pacote_troca_conta_e_workspace_e_largar_volta(cenario):
     assert conta.pacote is None and ws._conn is None
 
 
-def test_troca_faz_checkpoint_do_wal(cenario):
+def test_workspace_da_pasta_sem_wal(cenario):
     ef = cenario["ef"]
     ws = ef.usar_pacote(cenario["pac"], "u_pacote")
+    assert ws.portatil and ws.conn.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
     with ws.transacao() as ex:
         ex.definir_meta("depois", "1")
     wal = cenario["pac"] + "-wal"
-    assert os.path.getsize(wal) > 0
-    ef.largar_pacote()
     assert not os.path.exists(wal) or os.path.getsize(wal) == 0
-    # Só o .gpkg, copiado sem o -wal, já tem tudo (a pasta pode ser levada).
+    # Só o .gpkg, copiado com o pacote ainda aberto (pendrive tirado sem fechar o QGIS), já tem tudo.
     copia = os.path.join(os.path.dirname(cenario["pac"]), "copia.gpkg")
     shutil.copyfile(cenario["pac"], copia)
+    volta = ef.largar_pacote()
+    assert not volta.portatil and volta.conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     conn = sqlite3.connect(copia)
     try:
         assert conn.execute("SELECT valor FROM meta WHERE chave = 'depois'").fetchone() == ("1",)
