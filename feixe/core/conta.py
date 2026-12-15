@@ -1,7 +1,7 @@
 """Conta efetiva: qual conta vale agora no Feixe, a da máquina ou a de um pacote portátil aberto.
 
 Sem pacote, vale a conta configurada na máquina (`config.credenciais`, Authentication Manager), como sempre. Com um
-pacote portátil aberto (a pasta do Trabalhar offline levada a outra máquina, ou aberta nesta), vale a conta do pacote,
+pacote portátil aberto (a pasta do trabalho levado, aberta em outra máquina ou nesta), vale a conta do pacote,
 sem mexer na conta configurada: a máquina pode ter outra conta, ou nenhuma.
 
 A senha da conta do pacote, quando ela não é a da máquina, nunca é gravada: fica só na memória do QGIS, depois que a
@@ -97,6 +97,11 @@ class ContaEfetiva:
             raise ValueError("conta e senha vazias")
         with self._trava:
             self._senhas[conta] = senha
+
+    def esquecer_senha(self, conta: str) -> None:
+        """A senha de uma conta não serviu mais (a base disse que está errada): sai da memória."""
+        with self._trava:
+            self._senhas.pop(conta, None)
 
     def esquecer_senhas(self) -> None:
         with self._trava:

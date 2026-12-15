@@ -56,6 +56,18 @@ def test_pacote_de_outra_conta_vale_a_dele_e_a_senha_so_na_memoria(tmp_path):
     assert c.precisa_senha(AMB)
 
 
+def test_senha_que_nao_serviu_sai_da_memoria_so_a_daquela_conta(tmp_path):
+    c = contamod.ContaEfetiva(_Maquina(None))
+    c.usar_pacote(str(tmp_path / "w.gpkg"), "u_pacote")
+    c.guardar_senha("u_pacote", "errada")
+    c.guardar_senha("u_outra", "s3")
+    c.esquecer_senha("u_pacote")
+    assert c.precisa_senha(AMB)
+    c.esquecer_senha("u_nunca_vista")  # conta sem senha guardada: nada acontece
+    c.usar_pacote(str(tmp_path / "w2.gpkg"), "u_outra")
+    assert c.credenciais(AMB) == ("u_outra", "s3")
+
+
 def test_pacote_da_mesma_conta_usa_a_senha_da_maquina(tmp_path):
     c = contamod.ContaEfetiva(_Maquina(("u_mesma", "s1")))
     c.usar_pacote(str(tmp_path / "w.gpkg"), "u_mesma")

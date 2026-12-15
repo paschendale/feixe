@@ -417,13 +417,13 @@ class FeixePlugin:
         troca: pede só a senha dela, se faltar."""
         if self.conta.pacote is not None:
             if not self.conta.precisa_senha(self.amb):
-                self.iface.messageBar().pushMessage(
+                barra = self.iface.messageBar()
+                msg = barra.createMessage(
                     "Feixe",
-                    f"Este projeto é um pacote offline da conta {self.conta.pacote.conta}: enquanto ele estiver "
-                    "aberto, a conta não se troca.",
-                    Qgis.Info,
-                    6,
+                    f"Trabalho levado por {self.conta.pacote.conta}. Para usar outra conta, feche este projeto.",
                 )
+                msg.setIcon(icone("offline"))  # o mesmo do Levar trabalho: liga o aviso ao trabalho levado
+                barra.pushWidget(msg, Qgis.Info, 8)
                 return
             self.pedir_senha_do_pacote()
             return
@@ -556,14 +556,17 @@ class FeixePlugin:
         """O caminho do workspace de uma conta em ~/.feixe desta máquina (exista ele ou não)."""
         return self._wse.caminho_da_maquina(conta)
 
-    def pedir_senha_do_pacote(self) -> bool:
+    def pedir_senha_do_pacote(self, aviso=None) -> bool:
         """A senha da conta do pacote aberto, pelo diálogo do Feixe com a conta preenchida e fixa; testada no banco e
         guardada só na memória (nem arquivo, nem Authentication Manager) até o QGIS fechar. Na thread principal.
-        Devolve se a senha está à mão agora."""
+        Devolve se a senha está à mão agora.
+
+        Com `aviso` ("Senha incorreta."), a senha que estava à mão não serviu: o diálogo abre mesmo assim, com o aviso
+        em vermelho, e a senha da memória é esquecida se a pessoa cancelar."""
         p = self.conta.pacote
         if p is None:
             return self.conta.credenciais(self.amb) is not None
-        if not self.conta.precisa_senha(self.amb):
+        if aviso is None and not self.conta.precisa_senha(self.amb):
             return True
         dlg = DialogoCredenciais(
             self.amb,
@@ -571,8 +574,11 @@ class FeixePlugin:
             testar=lambda u, s: db.testar(self.amb, u, s),
             parent=self.iface.mainWindow(),
             conta_fixa=True,
+            aviso=aviso,
         )
         if not dlg.exec_():
+            if aviso is not None:
+                self.conta.esquecer_senha(p.conta)
             return False
         _, senha = dlg.valores()
         self.conta.guardar_senha(p.conta, senha)
