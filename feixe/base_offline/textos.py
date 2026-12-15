@@ -282,5 +282,36 @@ def falta_cargas_ao_abrir(n: int) -> str:
     return f"As feições já foram enviadas. {falta} nas cargas; o Feixe envia sozinho quando houver rede."
 
 
-def pasta_devolvida() -> str:
-    return "Envio concluído. Pode fechar este projeto e abrir o original."
+# --- fim do envio ---------------------------------------------------------------------------------------------------
+NAO_ESTA = None  # `fim_do_envio(abriu=...)`: o projeto original não está neste computador
+TITULO_FIM = "Feixe — Envio concluído"
+SALVE_PARA_TERMINAR = f'Salve as edições e clique em "{ENVIAR}" para terminar.'
+
+
+def _arquivos(nomes: List[str], maximo: int = 5) -> str:
+    if len(nomes) <= maximo:
+        return _lista(nomes)
+    return ", ".join(nomes[:maximo]) + f" e mais {len(nomes) - maximo}"
+
+
+def fim_do_envio(original: str, abriu: Optional[bool], onde: str, lixeira: bool, alterados: List[str]) -> str:
+    """O que aconteceu no fim do envio, em poucas frases. `abriu`: True (o projeto original abriu), False (ele está
+    aqui e não abriu) ou `NAO_ESTA` (não está neste computador); `onde`: onde a pasta ficou (quando não foi para a
+    Lixeira); `alterados`: os arquivos que só estão na pasta."""
+    partes = ["Edições enviadas."]
+    if abriu:
+        partes.append("O projeto original foi aberto" + (" e a pasta do trabalho foi para a Lixeira." if lixeira
+                                                          else "."))  # fmt: skip
+    elif abriu is NAO_ESTA:
+        partes.append(f"O projeto original não está neste computador (estava em {original}).")
+    else:
+        partes.append(f"O projeto original não abriu (está em {original}).")
+    if lixeira and not abriu:
+        partes.append("A pasta do trabalho foi para a Lixeira.")
+    if not lixeira:
+        if alterados:
+            partes.append(f"Estes arquivos foram alterados só na pasta do trabalho: {_arquivos(alterados)}.")
+            partes.append(f"A pasta ficou em {onde}.")
+        else:
+            partes.append(f"A pasta do trabalho ficou em {onde}. Pode apagá-la.")
+    return " ".join(partes)

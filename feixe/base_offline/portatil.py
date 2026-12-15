@@ -10,7 +10,8 @@ Layout da pasta (a escolhida, se vazia, ou `<Projeto>-levado-<AAAA-MM-DD>[-N]/` 
     insumos/... externos/...   os insumos de arquivo (`pastas`)
 
 O `pacote.json` diz de quem é a pasta (conta, ambiente), com que Feixe e esquema do workspace ela foi feita, de onde
-veio (projeto e computador de origem) e em que estado está (`offline`, `devolvendo` ou `devolvido`; ver `devolucao`).
+veio (projeto e computador de origem), em que estado está (`offline`, `devolvendo` ou `devolvido`; ver `devolucao`) e
+o tamanho e a hora de cada arquivo copiado (`arquivos`), para o fim do envio saber o que foi alterado na pasta.
 Ao abrir, a pasta só vale com o mesmo ambiente do build e um esquema que este Feixe abre sem recriar o workspace: o
 workspace da pasta tem o trabalho feito offline, e recriá-lo sem o banco o esvaziaria.
 
@@ -23,10 +24,11 @@ import contextlib
 import datetime as dt
 import json
 import os
+import re
 import sqlite3
 import urllib.request
 import uuid as uuidmod
-from typing import Any, Dict, Iterable, NamedTuple, Optional, Tuple
+from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 from .pastas import nome_seguro
 
@@ -121,6 +123,140 @@ def pasta_final(escolhida: str, projeto: str, data: Optional[dt.date] = None) ->
 
 def agora_iso() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
+# --- o fim do envio: o nome da pasta enviada e os arquivos alterados nela -------------------------------------------
+_LEVADO = re.compile(r"^(?P<base>.+)-levado-\d{4}-\d{2}-\d{2}(?:-\d+)?$")
+_SINCRONIZADO = re.compile(r"-sincronizado-\d{4}-\d{2}-\d{2}(?:-\d+)?$")
+
+
+def raiz(pasta: str) -> bool:
+    """True se `pasta` é a raiz de uma unidade ou de um volume (a pessoa escolheu o pendrive vazio inteiro): ela não
+    pode ser renomeada nem ir para a Lixeira."""
+    pasta = os.path.abspath(pasta)
+    return os.path.dirname(pasta) == pasta or os.path.ismount(pasta)
+
+
+def data_local(iso: Optional[str]) -> dt.date:
+    """A data (no horário deste computador) de uma hora ISO; hoje, se não houver."""
+    if iso:
+        try:
+            d = dt.datetime.fromisoformat(iso)
+            return (d.astimezone() if d.tzinfo is not None else d).date()
+        except ValueError:
+            pass
+    return dt.date.today()
+
+
+def nome_sincronizado(pasta: str, data: dt.date) -> str:
+    """O caminho novo da pasta enviada: `<Projeto>-levado-AAAA-MM-DD[-N]` vira `<Projeto>-sincronizado-AAAA-MM-DD`
+    (a data do envio); um nome fora desse padrão (a pasta vazia que a pessoa escolheu) ganha `-sincronizado-AAAA-MM-DD`
+    no fim. Com `-2`, `-3`... se já existir. Pasta que já se chama `-sincronizado-` (ou raiz de unidade) fica como
+    está."""
+    pasta = os.path.abspath(pasta)
+    if raiz(pasta):
+        return pasta
+    pai, nome = os.path.split(pasta)
+    if _SINCRONIZADO.search(nome):
+        return pasta
+    m = _LEVADO.match(nome)
+    base = f"{m.group('base') if m else nome}-sincronizado-{data.strftime('%Y-%m-%d')}"
+    novo, i = base, 2
+    while os.path.lexists(os.path.join(pai, novo)):
+        novo, i = f"{base}-{i}", i + 1
+    return os.path.join(pai, novo)
+
+
+# Arquivos que o QGIS, o GDAL ou o sistema criam sozinhos ao lado dos dados: não contam como arquivo novo.
+_SUFIXOS_AUTOMATICOS = ("-wal", "-shm", "-journal", ".aux.xml", "~", ".lock")
+TOLERANCIA_MTIME = 2.0  # segundos: o FAT32 do pendrive guarda a hora de 2 em 2 segundos
+
+
+def _arquivos_da_pasta(pasta: str):
+    """(relativo com "/", caminho) de cada arquivo da pasta, fora a subpasta `feixe/`."""
+    for raiz_, pastas_, nomes in os.walk(pasta):
+        if os.path.normcase(os.path.abspath(raiz_)) == os.path.normcase(os.path.abspath(pasta)):
+            pastas_[:] = [p for p in pastas_ if p.casefold() != PASTA_FEIXE]
+        for n in nomes:
+            caminho = os.path.join(raiz_, n)
+            yield relativo(caminho, pasta), caminho
+
+
+def retrato_arquivos(pasta: str, destinos: Iterable[str]) -> Dict[str, list]:
+    """{relativo: [tamanho, mtime]} dos arquivos copiados para a pasta ao levar (`destinos`, relativos com "/"; uma
+    pasta de dados, como o `.gdb`, entra arquivo por arquivo). Vai para o `pacote.json` (`arquivos`), para o fim do
+    envio saber se algum deles foi alterado na pasta."""
+    saida: Dict[str, list] = {}
+    for rel in destinos:
+        caminho = os.path.join(pasta, *rel.split("/"))
+        itens = [(rel, caminho)]
+        if os.path.isdir(caminho):
+            itens = [(relativo(os.path.join(r, n), pasta), os.path.join(r, n)) for r, _p, ns in os.walk(caminho)
+                     for n in ns]  # fmt: skip
+        for r, c in itens:
+            with contextlib.suppress(OSError):
+                st = os.stat(c)
+                saida[r] = [int(st.st_size), round(st.st_mtime, 3)]
+    return saida
+
+
+def _ignorado(rel: str, dados: Dict[str, Any]) -> bool:
+    nome = rel.rsplit("/", 1)[-1]
+    copia = str(dados.get("arquivo") or "")
+    if copia and rel.casefold() in (copia.casefold(), copia.casefold() + "~"):
+        return True  # a cópia do projeto (e o backup que o QGIS grava ao lado)
+    if os.path.splitext(nome)[1].lower() in (".qgz", ".qgs", ".qgd") and "/" not in rel:
+        return True  # projetos na raiz da pasta: a cópia, com outro nome ou caixa
+    return nome.casefold() in ARQUIVOS_DO_SISTEMA or nome.lower().endswith(_SUFIXOS_AUTOMATICOS)
+
+
+def arquivos_alterados(pasta: str, dados: Dict[str, Any]) -> List[str]:
+    """Os arquivos da pasta (relativos, com "/", em ordem) que foram alterados ou criados depois de levar: essa edição
+    só existe na pasta. Não contam a cópia do projeto, a subpasta `feixe/` nem os arquivos que o QGIS e o sistema
+    criam sozinhos. Com o retrato do levar (`arquivos` no `pacote.json`): tamanho ou hora diferente, ou arquivo que
+    não estava nele. Pasta sem o retrato (feita antes dele): hora posterior ao `criado_em` do pacote (a cópia ao
+    levar guarda a hora do original; só os GeoPackage têm a hora da cópia, que vem antes do `criado_em`). Um `-wal`
+    com conteúdo conta como alteração do arquivo dele."""
+    retrato = dados.get("arquivos")
+    criado = None
+    if not isinstance(retrato, dict):
+        retrato = None
+        with contextlib.suppress(TypeError, ValueError):
+            c = dt.datetime.fromisoformat(str(dados.get("criado_em")))
+            criado = (c if c.tzinfo is not None else c.astimezone()).timestamp()
+    saida = set()
+    for rel, caminho in _arquivos_da_pasta(pasta):
+        try:
+            st = os.stat(caminho)
+        except OSError:
+            continue
+        if rel.endswith("-wal"):
+            if st.st_size > 0 and not _ignorado(rel[:-4], dados):
+                saida.add(rel[:-4])
+            continue
+        if _ignorado(rel, dados):
+            continue
+        if retrato is not None:
+            antes = retrato.get(rel)
+            if not antes:
+                saida.add(rel)
+                continue
+            try:
+                tamanho, mtime = int(antes[0]), float(antes[1])
+            except (TypeError, ValueError, IndexError):
+                saida.add(rel)
+                continue
+            if st.st_size != tamanho or abs(st.st_mtime - mtime) > TOLERANCIA_MTIME:
+                saida.add(rel)
+        elif criado is None or st.st_mtime > criado + TOLERANCIA_MTIME:
+            saida.add(rel)
+    return sorted(saida)
+
+
+def vai_para_lixeira(pasta: str, alterados: Iterable[str]) -> bool:
+    """A pasta enviada vai para a Lixeira? Só sem arquivos alterados nela (senão a edição deles se perderia) e se não
+    for a raiz de uma unidade."""
+    return not list(alterados) and not raiz(pasta)
 
 
 # --- pacote.json ----------------------------------------------------------------------------------------------------

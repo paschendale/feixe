@@ -123,3 +123,15 @@ def test_levar_enxuto_com_o_resto_em_detalhes(app, tmp_path):
     d._campo.textEdited.emit("")
     d._levar()
     assert d._erro.text() == 'Escolha onde salvar: digite o caminho ou clique em "Escolher…".'
+
+
+def test_resumo_tem_um_botao_que_diz_o_que_acontece_ao_fechar(app):
+    from qgis.PyQt.QtWidgets import QPushButton
+
+    r = dialogos.DialogoResumo(None, "Tudo enviado.", ["3 em Rios"], ["Folha 2534-3: concluída."], [],
+                               textos.ABRIR_ORIGINAL)  # fmt: skip
+    assert [b.text() for b in r.findChildren(QPushButton)] == [textos.ABRIR_ORIGINAL]
+    r.fechar.click()
+    assert r.result() == 1
+    sem = dialogos.DialogoResumo(None, "Tudo enviado.", [], [], [])
+    assert [b.text() for b in sem.findChildren(QPushButton)] == ["Fechar"]

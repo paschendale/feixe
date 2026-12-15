@@ -53,6 +53,7 @@ class _Barra:
 class _Iface:
     def __init__(self):
         self.barra = _Barra()
+        self.abertos = []  # os projetos que o Feixe abriu ("" = projeto em branco)
 
     def mainWindow(self):  # noqa: N802
         return None
@@ -64,7 +65,12 @@ class _Iface:
         return None
 
     def addProject(self, caminho):  # noqa: N802
+        self.abertos.append(caminho)
         return QgsProject.instance().read(caminho)
+
+    def newProject(self, perguntar=False):  # noqa: N802
+        self.abertos.append("")
+        QgsProject.instance().clear()
 
 
 class _Plugin:
@@ -318,10 +324,11 @@ def test_pasta_devolvida_ou_de_outro_ambiente_nao_troca_o_workspace(app, tmp_pat
     base_b = BaseOffline(pb, _icone())
     try:
         copia = os.path.join(pasta, "Meu Projeto.qgz")
-        portatil.marcar(pasta, estado=portatil.DEVOLVIDO, devolvido_em="2026-12-15T15:00:00+00:00")
+        # cópia velha (o envio foi de outra cópia): fica como está, só com o aviso
+        portatil.marcar(pasta, estado=portatil.DEVOLVIDO, devolvido_em="2026-12-15T15:00:00+00:00", copia_antiga=True)
         assert QgsProject.instance().read(copia)
         base_b.projeto_aberto()
-        assert pb.conta.pacote is None
+        assert pb.conta.pacote is None and base_b._fim is None
         assert any("já foi enviado" in m for m in pb.iface.barra.mensagens)
         portatil.marcar(pasta, estado=portatil.OFFLINE, ambiente="producao")
         QgsProject.instance().clear()
