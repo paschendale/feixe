@@ -61,6 +61,12 @@ Nesta versão o banco não restringe linhas: quem tem os GRANTs lê e altera os 
 
 As views `vw_*` (menos `vw_carga_supervisao`, só leitura e limitada pela RLS por UF) filtram pelo usuário conectado e são editáveis (por RULE): quem continuar operando direto no QGIS conclui cargas e avalia amostras por elas, como hoje no `*_apoio`. Inserir ocorrência pela `vw_cq_inspecao` exige o campo `uuid` preenchido (no QGIS, valor padrão `uuid()`); o banco nunca gera uuid.
 
+## Retenção do `sync_log`
+
+As linhas de `mapcartacomp.sync_log` com `tabela = 'pacote_offline'` não podem ser expurgadas. Cada uma marca um trabalho offline que já voltou ao banco, e é ela que impede que uma cópia da mesma pasta devolva a base de novo (feições novas duplicadas). São poucas: uma por Devolver.
+
+O resto do `sync_log` também não deve ser expurgado sem combinar: o Feixe procura nele cada alteração já recebida para não aplicar duas vezes a que chegar de novo de uma pasta offline copiada.
+
 ## Rollback
 
 - Banco da CCAR antes de ter dados de produção: `DROP SCHEMA mapcartacomp CASCADE;` volta ao estado anterior (nada fora do schema é alterado pelas migrações, exceto os GRANTs nas roles, que somem com o schema).
