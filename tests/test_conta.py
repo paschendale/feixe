@@ -7,7 +7,6 @@ import os
 
 import pytest
 from feixe.core import conta as contamod
-from feixe.core import db
 from feixe.core.ambiente import Ambiente
 
 AMB = Ambiente("dev", "Dev", "#000", "127.0.0.1", 5433, "gisdb")
@@ -92,7 +91,13 @@ def test_pacote_e_senha_vazios_recusados(tmp_path):
 
 
 @pytest.fixture
-def conta_atual(monkeypatch):
+def db():
+    """O `core.db` precisa do psycopg2, que só existe com o QGIS (o CI roda sem)."""
+    return pytest.importorskip("feixe.core.db")
+
+
+@pytest.fixture
+def conta_atual(monkeypatch, db):
     """A conta efetiva do plugin (a que o `core.db` usa), com uma máquina de teste."""
     maq = _Maquina(("u_maquina", "s1"))
     c = contamod.ContaEfetiva(maq)
@@ -102,7 +107,7 @@ def conta_atual(monkeypatch):
     db.esquecer()
 
 
-def test_banco_usa_a_credencial_da_conta_efetiva(conta_atual, tmp_path):
+def test_banco_usa_a_credencial_da_conta_efetiva(conta_atual, db, tmp_path):
     c, maq = conta_atual
     assert "user='u_maquina'" in db.conninfo(AMB) and "password='s1'" in db.conninfo(AMB)
     assert maq.leituras == 1  # lida uma vez (o Authentication Manager decifra a cada leitura)
@@ -118,7 +123,7 @@ def test_banco_usa_a_credencial_da_conta_efetiva(conta_atual, tmp_path):
     assert "user='u_maquina'" in db.conninfo(AMB)
 
 
-def test_banco_sem_conta_nenhuma_continua_sem_credencial(conta_atual):
+def test_banco_sem_conta_nenhuma_continua_sem_credencial(conta_atual, db):
     _, maq = conta_atual
     maq.cred = None
     with pytest.raises(db.SemCredencial) as e:
