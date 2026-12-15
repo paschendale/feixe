@@ -1,22 +1,22 @@
-"""Liga a base offline à barra e ao plugin: Trabalhar offline, Devolver, a volta ao abrir o projeto e o teste em
+"""Liga a base offline à barra e ao plugin: Modo Offline, Enviar edições, a volta ao abrir o projeto e o teste em
 segundo plano que mostra o Devolver.
 
-Estados da barra (`BarraFeixe.mostrar_base`): `online` (botão Trabalhar offline), `offline` (etiqueta laranja com as
-folhas e as alterações, sem Devolver), `pronto` (o banco de todas as camadas responde: aparece Devolver). O teste roda
-junto com a sincronização das cargas, na thread do `Trabalhador`; a base só volta com o clique, porque pode ter
-conflito. Quando o banco responde, o ensaio também roda ali (sem gravar nada) e a etiqueta já conta o que o banco não
-aceita.
+Estados da barra (`BarraFeixe.mostrar_base`): `online` (botão Modo Offline), `offline` (etiqueta laranja com as folhas,
+as alterações e as cargas concluídas, sem Devolver), `pronto` (o banco de todas as camadas responde: aparece Devolver).
+O teste roda junto com a sincronização das cargas, na thread do `Trabalhador`; a base só volta com o clique, porque pode
+ter conflito. Quando o banco responde, o ensaio também roda ali (sem gravar nada) e a etiqueta já conta o que o banco
+não aceita.
 
-Pasta portátil: o Trabalhar offline monta uma pasta escolhida pela pessoa (`portatil`), com a cópia do projeto, os
-insumos de arquivo (`pastas`), o workspace do Feixe e o pacote da base; o projeto aberto passa a ser a cópia, com a
-conta e o workspace da pasta (`plugin.usar_pacote`). Abrir a cópia em qualquer computador valida o `pacote.json` e
-faz o mesmo; fechar o projeto ou abrir outro volta à conta e ao workspace da máquina (`plugin.largar_pacote`).
+Pasta portátil: o Modo Offline monta uma pasta nova no local escolhido pela pessoa (`portatil`), com a cópia do projeto,
+os insumos de arquivo (`pastas`), o workspace do Feixe e o pacote da base; o projeto aberto passa a ser a cópia, com a
+conta e o workspace da pasta (`plugin.usar_pacote`). Abrir a cópia em qualquer computador valida o `pacote.json` e faz o
+mesmo; fechar o projeto ou abrir outro volta à conta e ao workspace da máquina (`plugin.largar_pacote`).
 
 Devolver da pasta portátil (`devolucao`): a base primeiro, com a conta do pacote e a marca de devolvido no banco do
 Feixe (`marca`), depois as cargas da pasta pela sincronização do plugin; gravada a base, as camadas dela na cópia ficam
 só para ver, e a pasta fica `devolvida` quando a outbox dela esvazia (no fim do Devolver ou numa sincronização de
 segundo plano, `sincronizou`). Aí, o resumo por folha (`resumo`) e o fim do envio (`fim`): o projeto original abre no
-lugar da cópia, e a pasta é renomeada para `-sincronizado-` e vai para a Lixeira.
+lugar da cópia, e a pasta é renomeada para `<Atividade> - Sincronizado - AAAA-MM-DD` e vai para a Lixeira.
 
 O resto roda na thread principal.
 """
@@ -50,7 +50,7 @@ from . import pacote as pac
 from . import projeto as prj
 
 ENVIAR = textos.ENVIAR  # o botão da barra que abre o envio (o mesmo nome nas mensagens)
-TITULO_SENHA_LEVAR = "Feixe: senha para levar o trabalho"
+TITULO_SENHA_LEVAR = f"Feixe: senha para o {textos.LEVAR}"
 
 
 def perguntar(janela, texto: str, sim: str, nao: str, titulo: str = "Feixe") -> bool:
@@ -275,7 +275,7 @@ class BaseOffline:
     def _salvar_projeto(self) -> bool:
         proj = QgsProject.instance()
         if not proj.fileName():
-            caminho, _ = QFileDialog.getSaveFileName(self.janela, "Salve o projeto antes de levar o trabalho", "",
+            caminho, _ = QFileDialog.getSaveFileName(self.janela, f"Salve o projeto antes do {textos.LEVAR}", "",
                                                      "Projetos QGIS (*.qgz)")  # fmt: skip
             if not caminho:
                 return False
@@ -294,11 +294,12 @@ class BaseOffline:
             return
         e = self._estado
         if not e["gpkg"]:
-            # Levar trabalho só para quem o supervisor liberou (Equipe); Enviar edições nunca depende disso.
+            # O Modo Offline só para quem o supervisor liberou (Equipe); Enviar edições nunca depende disso.
             barra.mostrar_base("online" if self.p.pode_levar() else None, "")
             return
         barra.mostrar_base("pronto" if e["pronto"] else "offline",
-                           textos.etiqueta_offline(e["folhas"], e["alteracoes"], e["recusas"]))  # fmt: skip
+                           textos.etiqueta_offline(e["folhas"], e["alteracoes"], e.get("concluidas", 0),
+                                                   e["recusas"]))  # fmt: skip
 
     def _aplicar_estado(self, novo: dict) -> None:
         if novo.get("gpkg") != self._estado.get("gpkg") and novo.get("gpkg") is not None:
@@ -317,6 +318,28 @@ class BaseOffline:
             total += d.alteracoes
         return total, len(pac.info(gpkg).get("folhas") or [])
 
+    def _concluidas(self, gpkg: str) -> int:
+        """As cargas que a pessoa concluiu desde que entrou no Modo Offline: no workspace que vale agora (o da pasta),
+        as dela concluídas depois da hora em que o pacote da base foi feito (`levado_em`)."""
+        try:
+            ws = self.p.workspace()
+            if ws is None:
+                return 0
+            desde = pac.info(gpkg).get("levado_em")
+            with ws.leitura() as ex:
+                return lbase.concluidas_desde(ex, desde)
+        except Exception as e:  # noqa: BLE001 - a contagem nunca impede a barra
+            log.erro(f"base offline: contar as cargas concluídas: {e}")
+            return 0
+
+    def cargas_mudaram(self) -> None:
+        """Uma carga foi concluída ou desfeita: só o contador de cargas concluídas da etiqueta, sem reler as camadas."""
+        gpkg = self._estado.get("gpkg")
+        if not gpkg:
+            return
+        self._estado["concluidas"] = self._concluidas(gpkg)
+        self.mostrar()
+
     def atualizar(self) -> None:
         """Relê o pacote ativo (thread principal) e mostra na barra."""
         gpkg = self.gpkg_ativo()
@@ -325,7 +348,7 @@ class BaseOffline:
             self.mostrar()
             return
         alteracoes, folhas = self._contar(gpkg)
-        self._estado.update(gpkg=gpkg, alteracoes=alteracoes, folhas=folhas)
+        self._estado.update(gpkg=gpkg, alteracoes=alteracoes, folhas=folhas, concluidas=self._concluidas(gpkg))
         if not self._fundo:
             conexoes = [c.conexao for c in pac.camadas(gpkg) if c.editavel]
             self._fundo = self._params(conexoes, perguntar=False) or {}
@@ -411,7 +434,7 @@ class BaseOffline:
         """((atividade, folhas, cq), "") ou (None, o que a pessoa precisa fazer)."""
         ws = self.p.workspace()
         if ws is None:
-            return None, 'Clique em "Conectar ao Feixe" e depois em "Levar trabalho".'
+            return None, f'Clique em "Conectar ao Feixe" e depois em "{textos.LEVAR}".'
         modo = feixe_camadas.modo_atual()
         if modo == "cq":
             e = feixe_camadas.ativa_cq()
@@ -440,8 +463,8 @@ class BaseOffline:
             self.atualizar()
             return
         if self.p.pacote_ativo() is not None:
-            self._avisar("Este projeto já é um trabalho levado. Para levar outro, abra o projeto original.", Qgis.Info,
-                         10)  # fmt: skip
+            self._avisar(f"Este projeto já está no {textos.LEVAR}. Para converter outro trabalho, abra o projeto "
+                         "original.", Qgis.Info, 10)  # fmt: skip
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
@@ -453,7 +476,7 @@ class BaseOffline:
             return
         cbs = prj.camadas_de_banco()
         if not cbs:
-            self._avisar("Este projeto não tem camadas da base para levar.", Qgis.Info)
+            self._avisar("Este projeto não tem camadas da base para converter.", Qgis.Info)
             return
         if not self._salvar_antes([cb.camada for cb in cbs]):
             return
@@ -481,7 +504,8 @@ class BaseOffline:
         for chave, p in params.items():
             if not banco.alcancavel(p, timeout=5):
                 log.erro(f"base offline: levar: {chave} não responde")
-                self._avisar("Sem rede do IBGE: não dá para levar agora. Conecte-se e tente de novo.", Qgis.Warning, 0)
+                self._avisar("Sem rede do IBGE: não dá para converter agora. Conecte-se e tente de novo.", Qgis.Warning,
+                             0)  # fmt: skip
                 return
 
         QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -507,7 +531,7 @@ class BaseOffline:
         sugestao = pastas.pendrive() or proj.absolutePath() or os.path.dirname(original)
 
         def final(escolhida: str) -> str:
-            return portatil.pasta_final(escolhida, original)
+            return portatil.pasta_final(escolhida, original, atividades=[atividade])
 
         dlg = dialogos.DialogoLevar(
             self.janela, atividade, [f["folha"] for f in folhas], list(grupos.items()), fora,
@@ -544,17 +568,17 @@ class BaseOffline:
         except Exception as e:  # noqa: BLE001
             err = erros.traduzir(e)
             if err.tipo == erros.REDE:
-                texto = "Sem rede do IBGE: não dá para levar agora. Nada mudou."
+                texto = "Sem rede do IBGE: não dá para converter agora. Nada mudou."
             elif err.tipo == erros.OUTRO:
-                texto = "Não deu para levar o trabalho. Nada mudou."
+                texto = "Não deu para converter o trabalho. Nada mudou."
             else:
-                texto = f"Não deu para levar o trabalho: {err.frase[:1].lower()}{err.frase[1:]} Nada mudou."
+                texto = f"Não deu para converter o trabalho: {err.frase[:1].lower()}{err.frase[1:]} Nada mudou."
             self._avisar_erro(texto, err, "levar", Qgis.Critical)
         finally:
             prog.fechar()
 
     def levar_para(self, destino, inv, cbs, area_, params, atividade, folhas, prog) -> str:
-        """Monta a pasta portátil em `destino` (nela mesma, se vazia; senão numa pasta nova dentro dela, ver
+        """Monta a pasta portátil numa pasta nova `<Atividade> - Offline - AAAA-MM-DD` dentro de `destino` (ver
         `portatil.pasta_final`) e passa a sessão para ela (a cópia do projeto, a conta e o workspace
         da pasta). `prog`: `fase(texto, total)` e `valor(feito)`, que devolvem False para cancelar. Volta o caminho
         da pasta. Cancelado ou com erro, a sessão volta ao projeto original como estava, a pasta pela metade é
@@ -563,8 +587,8 @@ class BaseOffline:
         original = proj.fileName()
         conta = self._usuario()
         ws = self.p.workspace()
-        pasta = portatil.pasta_final(destino, original)
-        antes = set(os.listdir(pasta)) if os.path.isdir(pasta) else None  # a pasta vazia escolhida fica, se der erro
+        pasta = portatil.pasta_final(destino, original, atividades=[atividade])
+        antes = set(os.listdir(pasta)) if os.path.isdir(pasta) else None  # nova: se der erro, sai inteira
         c = portatil.caminhos(pasta)
         mexeu = False
         try:
@@ -691,7 +715,7 @@ class BaseOffline:
 
     def _marcar(self, levadas: List[pac.CamadaPacote]) -> None:
         self.indicadores.marcar([c.layer_id for c in levadas],
-                                f'Trabalho levado: suas edições ficam aqui até você clicar em "{ENVIAR}".')  # fmt: skip
+                                f'{textos.LEVAR}: suas edições ficam aqui até você clicar em "{ENVIAR}".')  # fmt: skip
 
     # --- Devolver ---------------------------------------------------------------------------------------------------
     def _ver_no_mapa(self, c: pac.CamadaPacote, fid: Optional[int], wkb_banco: Optional[bytes] = None) -> None:
@@ -836,9 +860,21 @@ class BaseOffline:
         dlg = dialogos.DialogoDevolver(
             self.janela, textos.TITULO_ENVIO, textos.subtitulo_envio(quando, conta), linhas,
             (tot[0], tot[1], tot[2], total), conflitos, pendentes, len(recusas), len(abertas),
-            textos.botao_devolver(total),
+            textos.botao_devolver(total), original=self._original_no_envio(), concluidas=self._concluidas(gpkg),
         )  # fmt: skip
         return dlg.acao if dlg.exec_() else None
+
+    def _original_no_envio(self) -> Optional[str]:
+        """O projeto original que o fim do envio abre: o caminho, se está neste computador; "" se não está (abre um em
+        branco); None fora de uma pasta do Modo Offline (o projeto aberto já é o original)."""
+        pasta = self._pasta_ativa()
+        if pasta is None:
+            return None
+        try:
+            original = portatil.ler(pasta).get("projeto_origem") or ""
+        except portatil.PacoteInvalido:
+            return ""
+        return original if os.path.isfile(original) else ""
 
     def _escolher(self, gpkg, analise) -> None:
         itens, chaves = [], []
@@ -1342,7 +1378,8 @@ class BaseOffline:
         item = registro.do_projeto(self.amb.nome, self._usuario(), arquivo)
         if not item:
             return
-        if self._perguntar("Este projeto tem edições levadas, ainda não enviadas.", "Continuar editando", "Agora não"):
+        if self._perguntar(f"Este projeto tem edições do {textos.LEVAR}, ainda não enviadas.", "Continuar editando",
+                           "Agora não"):  # fmt: skip
             self._retomar(item["gpkg"])
 
     def projeto_fechado(self, *_) -> None:

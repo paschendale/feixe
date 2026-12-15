@@ -24,7 +24,7 @@ def _dados(**kw):
 
 # --- pacote.json ----------------------------------------------------------------------------------------------------
 def test_pacote_json_grava_le_e_marca(tmp_path):
-    pasta = str(tmp_path / "P-levado-2026-12-15")
+    pasta = str(tmp_path / "P - Offline - 2026-12-15")
     d = _dados(folhas=["2534-3"])
     portatil.gravar(pasta, d)
     assert portatil.pasta_do_projeto(os.path.join(pasta, "Projeto.qgz")) == os.path.abspath(pasta)
@@ -57,44 +57,51 @@ def test_pacote_json_invalido(tmp_path):
         assert "pacote.json" not in str(e) and "pacote.json" in e.detalhe  # o caminho só no detalhe
 
 
-def test_nome_da_pasta_nao_repete(tmp_path):
+def test_nome_da_pasta_e_a_atividade_e_nao_repete(tmp_path):
     hoje = dt.date(2026, 12, 15)
-    a = portatil.nome_pasta(str(tmp_path), "/x/Posic geo: local.qgz", hoje)
-    assert os.path.basename(a) == "Posic geo_ local-levado-2026-12-15"
+    a = portatil.nome_pasta(str(tmp_path), "/x/Projeto.qgz", hoje, ["Hidrografia"])
+    assert os.path.basename(a) == "Hidrografia - Offline - 2026-12-15"
     os.makedirs(a)
-    b = portatil.nome_pasta(str(tmp_path), "/x/Posic geo: local.qgz", hoje)
-    assert os.path.basename(b) == "Posic geo_ local-levado-2026-12-15-2"
+    b = portatil.nome_pasta(str(tmp_path), "/x/Projeto.qgz", hoje, ["Hidrografia"])
+    assert os.path.basename(b) == "Hidrografia - Offline - 2026-12-15 (2)"
+    os.makedirs(b)
+    c = portatil.nome_pasta(str(tmp_path), "/x/Projeto.qgz", hoje, ["Hidrografia"])
+    assert os.path.basename(c) == "Hidrografia - Offline - 2026-12-15 (3)"
 
 
-def test_pasta_final_vazia_e_ela_mesma(tmp_path):
+def test_nome_da_pasta_com_varias_atividades_usa_o_projeto(tmp_path):
     hoje = dt.date(2026, 12, 15)
-    escolhida = tmp_path / "projeto offline do feixe"
-    os.makedirs(escolhida)
-    assert portatil.pasta_final(str(escolhida), "/x/Projeto de ADE.qgz", hoje) == str(escolhida)
-    for lixo in (".DS_Store", "Thumbs.db", "desktop.ini"):  # o que o sistema põe sozinho não conta
-        open(escolhida / lixo, "w").close()
-    assert portatil.pasta_final(str(escolhida), "/x/Projeto de ADE.qgz", hoje) == str(escolhida)
+    a = portatil.nome_pasta(str(tmp_path), "C:/x/Base DF.qgz", hoje, ["Hidrografia", "ADE", "Hidrografia"])
+    assert os.path.basename(a) == "Base DF - Offline - 2026-12-15"
+    # a mesma atividade repetida é uma só; sem atividade, o projeto
+    assert os.path.basename(portatil.nome_pasta(str(tmp_path), "p.qgz", hoje, ["ADE", " ADE "])).startswith("ADE -")
+    assert os.path.basename(portatil.nome_pasta(str(tmp_path), "/x/Meu.qgz", hoje)) == "Meu - Offline - 2026-12-15"
 
 
-def test_pasta_final_que_nao_existe_e_ela_mesma(tmp_path):
-    escolhida = str(tmp_path / "nova pasta" / "do pendrive")
-    assert portatil.pasta_final(escolhida, "/x/Projeto de ADE.qgz") == escolhida
-
-
-def test_pasta_final_nao_vazia_cria_subpasta(tmp_path):
+def test_nome_da_pasta_sem_caracteres_invalidos_no_windows(tmp_path):
     hoje = dt.date(2026, 12, 15)
-    escolhida = tmp_path / "Área de Trabalho" / "projeto offline do feixe"
-    os.makedirs(escolhida)
-    open(escolhida / "Projeto de ADE.qgz", "w").close()
-    a = portatil.pasta_final(str(escolhida), "/x/Projeto de ADE.qgz", hoje)
-    assert a == os.path.join(str(escolhida), "Projeto de ADE-levado-2026-12-15")
-    os.makedirs(a)
-    b = portatil.pasta_final(str(escolhida), "/x/Projeto de ADE.qgz", hoje)
-    assert b == os.path.join(str(escolhida), "Projeto de ADE-levado-2026-12-15-2")
-    # Só pasta dentro (sem arquivo) também é não vazia.
-    so_pasta = tmp_path / "so pasta"
-    os.makedirs(so_pasta / "sub")
-    assert os.path.dirname(portatil.pasta_final(str(so_pasta), "p.qgz", hoje)) == str(so_pasta)
+    a = portatil.nome_pasta(str(tmp_path), "p.qgz", hoje, ['  CQ: Hidro/ADE <"x"> | a?b*  '])
+    assert os.path.basename(a) == "CQ Hidro ADE x a b - Offline - 2026-12-15"
+    assert portatil.limpar_nome(" Posic geo: local. ") == "Posic geo local"
+    assert portatil.titulo_pasta([], "/x/:::.qgz") == "Projeto"  # nada sobra: um nome genérico
+
+
+def test_pasta_final_e_sempre_uma_pasta_nova_dentro_do_local(tmp_path):
+    hoje = dt.date(2026, 12, 15)
+    vazia = tmp_path / "projeto offline do feixe"
+    os.makedirs(vazia)
+    assert portatil.pasta_final(str(vazia), "/x/P.qgz", hoje, ["ADE"]) == os.path.join(
+        str(vazia), "ADE - Offline - 2026-12-15"
+    )
+    nao_existe = str(tmp_path / "nova pasta" / "do pendrive")
+    assert portatil.pasta_final(nao_existe, "/x/P.qgz", hoje, ["ADE"]) == os.path.join(
+        nao_existe, "ADE - Offline - 2026-12-15"
+    )
+    cheia = tmp_path / "Área de Trabalho"
+    os.makedirs(cheia / "ADE - Offline - 2026-12-15")
+    assert portatil.pasta_final(str(cheia), "/x/P.qgz", hoje, ["ADE"]) == os.path.join(
+        str(cheia), "ADE - Offline - 2026-12-15 (2)"
+    )
 
 
 def test_relativo():
@@ -209,9 +216,9 @@ def test_textos_da_pasta():
     ]
     assert textos.insumos(0, 0) == ""
     assert textos.insumos(2, 3 * 1024**2) == "Vão também 2 arquivos do projeto (3 MB)."
-    assert "2 trabalhos levados" in textos.pastas_fora(["A", "B"], "")
+    assert "2 pastas do Modo Offline" in textos.pastas_fora(["A", "B"], "")
     um = textos.pastas_fora(["A"], " em 14/12/2026 às 16:05")
-    assert um.startswith("Este projeto tem um trabalho levado em 14/12/2026 às 16:05, ainda não enviado.")
+    assert um.startswith("Este projeto tem uma pasta do Modo Offline em 14/12/2026 às 16:05, ainda não enviada.")
     assert um.endswith('clique em "Enviar edições".')
     assert textos.falta_cargas_ao_abrir(1) == (
         "As feições já foram enviadas. Falta 1 ação nas cargas; o Feixe envia sozinho quando houver rede."

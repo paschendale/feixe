@@ -24,8 +24,8 @@ const perfis = (s: string) => [...new Set(s.split(',').map((x) => PERFIL[x.trim(
 // Supervisão › Equipe: quem pode receber cargas, onde está e há quanto tempo não conclui. Quem está sem carga vem
 // primeiro, depois quem está há mais tempo sem concluir. Quem tem perfil no SGBC mas não trabalha na equipe sai das
 // escolhas por "Tirar da equipe" (D-194) e fica numa lista recolhida embaixo, de onde volta. Com a base offline
-// ligada, a coluna "Pode levar trabalho": o supervisor libera, pessoa por pessoa, quem leva trabalho para outro
-// computador (Levar trabalho na barra do QGIS); tirar não impede quem já levou de enviar as edições.
+// ligada, a coluna "Modo Offline": o supervisor libera, pessoa por pessoa, quem usa o Modo Offline da barra do QGIS
+// (trabalho numa pasta, em outro computador ou sem rede); tirar não impede quem já converteu de enviar as edições.
 export default function Equipe() {
   const avisar = useAvisar()
   const { eu } = useSessao()
@@ -103,7 +103,7 @@ export default function Equipe() {
     try {
       await enviar('/api/equipe/pode_offline', { conta: x.conta, pode })
       const quem = x.conta === eu?.conta ? 'Você' : nomeCurto(x.nome)
-      avisar(pode ? `${quem} pode levar trabalho.` : `${quem} não pode mais levar trabalho.`)
+      avisar(pode ? `${quem} pode usar o Modo Offline.` : `${quem} não pode mais usar o Modo Offline.`)
     } catch (e) {
       avisar((e as Error).message, 'erro')
     } finally {
@@ -292,8 +292,8 @@ export default function Equipe() {
               checked={!!x.pode_offline}
               disabled={enviando}
               onCheckedChange={(v) => liberar(x, v)}
-              aria-label={`${nomeCurto(x.nome ?? x.conta)} pode levar trabalho`}
-              title="Pode levar trabalho"
+              aria-label={`${nomeCurto(x.nome ?? x.conta)} pode usar o Modo Offline`}
+              title="Pode usar o Modo Offline"
             />
           </td>
         )}
@@ -342,7 +342,7 @@ export default function Equipe() {
           <th className="text-right">Pendentes</th>
           <th className="text-right whitespace-nowrap">Em 7 dias</th>
           <th>Última conclusão</th>
-          {baseOffline && <th className="whitespace-normal">Pode levar trabalho</th>}
+          {baseOffline && <th className="whitespace-normal">Modo Offline</th>}
           <th />
         </tr>
       </thead>

@@ -423,9 +423,9 @@ class FeixePlugin:
                 barra = self.iface.messageBar()
                 msg = barra.createMessage(
                     "Feixe",
-                    f"Trabalho levado por {self.conta.pacote.conta}. Para usar outra conta, feche este projeto.",
+                    f"Pasta do Modo Offline de {self.conta.pacote.conta}. Para usar outra conta, feche este projeto.",
                 )
-                msg.setIcon(icone("offline"))  # o mesmo do Levar trabalho: liga o aviso ao trabalho levado
+                msg.setIcon(icone("offline"))  # o mesmo do Modo Offline: liga o aviso à pasta
                 barra.pushWidget(msg, Qgis.Info, 8)
                 return
             self.pedir_senha_do_pacote()
@@ -691,7 +691,7 @@ class FeixePlugin:
 
     # --- permissão de levar trabalho (base offline) -----------------------------------------------------------------
     def pode_levar(self) -> bool:
-        """Se a barra mostra Levar trabalho: a permissão guardada da conta efetiva (ou a chave local da base offline,
+        """Se a barra mostra o Modo Offline: a permissão guardada da conta efetiva (ou a chave local da base offline,
         que a dispensa). Sem banco."""
         return permissao.pode_levar(self.amb.nome, self.conta_efetiva())
 
@@ -714,19 +714,19 @@ class FeixePlugin:
             self.base.mostrar()
 
     def conferir_permissao_levar(self):
-        """Ao clicar em Levar trabalho (thread principal): confere a permissão de novo no banco. None = pode levar;
+        """Ao clicar em Modo Offline (thread principal): confere a permissão de novo no banco. None = pode levar;
         senão, a frase para a pessoa. Levar já exige a rede: sem o banco, não leva."""
         if recursos.levar_sem_permissao():
             return None
         cred = self.credenciais_efetivas()
         if cred is None:
-            return 'Clique em "Conectar ao Feixe" e depois em "Levar trabalho".'
+            return 'Clique em "Conectar ao Feixe" e depois em "Modo Offline".'
         try:
             with db.transacao(self.amb, timeout_conexao=5) as ex:
                 pode = permissao.ler(ex, cred[0])
         except Exception as e:  # noqa: BLE001
             log.erro(f"permissão de levar trabalho: {e}")
-            return "Sem rede do IBGE: não dá para levar agora. Conecte-se e tente de novo."
+            return "Sem rede do IBGE: não dá para converter agora. Conecte-se e tente de novo."
         self._aplicar_permissao_levar(cred[0], pode)
         return None if pode else permissao.SEM_PERMISSAO
 
@@ -1329,6 +1329,8 @@ class FeixePlugin:
         camadas.recarregar_cargas(so_workspace)
         self.mostrar_progresso(progresso)
         self._atualizar_cq()
+        if self.base is not None:
+            self.base.cargas_mudaram()  # o contador de cargas concluídas do Modo Offline
 
     # --- CQ: amostras, ocorrências e ciência (D3c) ----------------------------------------------------------------
     # Tudo pelo workspace (D-140), com as funções de `core/dados/local/cq.py` e as rotas de `server/rotas/cq.py`: a

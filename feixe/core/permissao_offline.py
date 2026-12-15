@@ -1,9 +1,9 @@
-"""Quem pode levar trabalho (base offline): o supervisor decide, pessoa por pessoa, na tela Equipe
+"""Quem pode usar o Modo Offline (base offline): o supervisor decide, pessoa por pessoa, na tela Equipe
 (`usuario_feixe.pode_offline`, migração 016).
 
 O plugin lê a permissão do banco a cada sincronização que chega à CCAR e guarda no perfil do QGIS, por ambiente e
-conta (`guardar`), para a barra decidir sem banco se mostra Levar trabalho. Ao levar, confere de novo no banco. Enviar
-edições nunca depende dela.
+conta (`guardar`), para a barra decidir sem banco se mostra o Modo Offline. Ao converter, confere de novo no banco.
+Enviar edições nunca depende dela.
 
 Tolerância: a coluna pode ainda não existir no banco (a migração chega à homologação por uma tarefa à parte). A
 leitura vai por `to_jsonb(linha)`, que não falha sem a coluna: sem ela, ninguém tem a permissão. A sobreposição para
@@ -28,7 +28,7 @@ SQL_TEM_COLUNA = (
 # Para a lista da equipe (alias `f` = usuario_feixe, num LEFT JOIN): falso sem a linha ou sem a coluna.
 EXPR_EQUIPE = "coalesce(bool_or((to_jsonb(f) ->> 'pode_offline')::boolean), false)"
 
-SEM_PERMISSAO = "Seu supervisor ainda não liberou levar trabalho."
+SEM_PERMISSAO = "Seu supervisor ainda não liberou o Modo Offline para você."
 
 
 def ler(ex, conta: str) -> bool:
@@ -81,5 +81,5 @@ def guardar(ambiente: str, conta: Optional[str], pode: bool) -> bool:
 
 
 def pode_levar(ambiente: str, conta: Optional[str]) -> bool:
-    """Se a barra mostra Levar trabalho: a chave local da base offline dispensa a permissão; senão, a guardada."""
+    """Se a barra mostra o Modo Offline: a chave local da base offline dispensa a permissão; senão, a guardada."""
     return recursos.levar_sem_permissao() or guardada(ambiente, conta)
