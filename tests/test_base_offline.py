@@ -176,16 +176,39 @@ def test_pacote_manifesto_retrato_e_escolhas(tmp_path):
 
 
 # --- textos ---------------------------------------------------------------------------------------------------------
-def test_textos_da_barra_e_do_devolver():
+def test_textos_da_barra_e_do_envio():
     from feixe.base_offline import textos as t
 
-    assert t.etiqueta_offline(4, 37) == "Offline · 4 folhas · 37 alterações"
-    assert t.etiqueta_offline(1, 1, 2) == "Offline · 1 folha · 1 alteração · 2 que o banco não aceita"
-    assert t.devolvido(37, 4).startswith("Devolvido: 37 alterações em 4 camadas.")
-    assert t.botao_devolver(37) == "Devolver 37 alterações"
-    assert t.no_banco(0, 0) == "nada mudou"
-    assert t.no_banco(2, 0) == "2 mudaram, sem choque"
-    assert t.no_banco(2, 1) == "1 conflito"
+    assert t.etiqueta_offline(4, 37) == "Trabalho levado · 4 folhas · 37 edições"
+    assert t.etiqueta_offline(1, 1, 2) == "Trabalho levado · 1 folha · 1 edição · 2 não aceitas"
+    assert t.devolvido(37, 4) == "Enviado: 37 edições em 4 camadas."
+    assert t.botao_devolver(37) == "Enviar 37 edições"
+    assert t.botao_devolver(1) == "Enviar 1 edição"
+    assert t.botao_devolver(0) == "Encerrar"
+    assert t.botao_escolher(1) == "Escolher versão" and t.botao_escolher(2) == "Escolher 2 versões"
+    assert t.botao_resolver(1) == "Resolver 1 edição" and t.botao_resolver(3) == "Resolver 3 edições"
+    assert t.no_banco(0, 0) == ""
+    assert t.no_banco(2, 0) == "2 mudaram, sem problema"
+    assert t.no_banco(2, 1) == "1 para decidir"
+    assert t.subtitulo_envio(" em 14/12/2026 às 16:05", "u_2") == "Levado em 14/12/2026 às 16:05 · enviando como u_2"
+    assert t.subtitulo_envio(" em 14/12/2026 às 16:05") == "Levado em 14/12/2026 às 16:05"
+    assert t.grava_com(None) == ""
+    # nomes antigos continuam valendo
+    assert t.TRABALHAR == t.LEVAR == "Levar trabalho" and t.DEVOLVER == t.ENVIAR == "Enviar edições"
+
+
+def test_frase_no_lugar_da_tabela_do_envio():
+    from feixe.base_offline import textos as t
+
+    uma = [("lml_nome_local_p", "2", "1", "0", ""), ("lml_limite_l", "–", "–", "–", "só leitura")]
+    assert t.frase_envio(uma) == "3 edições em lml_nome_local_p. Nada mudou na base depois que você levou o trabalho."
+    assert t.coluna_base_vazia(uma)
+    nada = [("a", "0", "0", "0", ""), ("b", "0", "0", "0", "")]
+    assert t.frase_envio(nada).startswith("Nenhuma edição para enviar.")
+    duas = [("a", "1", "0", "0", ""), ("b", "0", "0", "1", "")]
+    assert t.frase_envio(duas) is None and t.coluna_base_vazia(duas)
+    mudou = [("a", "1", "0", "0", "2 mudaram, sem problema")]
+    assert t.frase_envio(mudou) is None and not t.coluna_base_vazia(mudou)
 
 
 def test_pergunta_do_conflito_e_frase_da_recusa():
@@ -193,39 +216,60 @@ def test_pergunta_do_conflito_e_frase_da_recusa():
 
     c = d.Conflito(1, "1", d.ALTERADA, d.ALTERADA)
     assert t.pergunta_conflito(c, "hid_massa_dagua_a") == (
-        "Esta feição de hid_massa_dagua_a também mudou no banco depois que você levou o trabalho offline (por outra "
-        "pessoa ou por você, em outro computador). Qual fica?"
+        "Esta feição de hid_massa_dagua_a mudou na base depois que você levou o trabalho. Qual versão fica?"
     )
-    assert "foi apagada no banco" in t.pergunta_conflito(d.Conflito(1, "1", d.ALTERADA, d.APAGADA), "x")
+    assert "foi apagada na base" in t.pergunta_conflito(d.Conflito(1, "1", d.ALTERADA, d.APAGADA), "x")
     assert "Você apagou" in t.pergunta_conflito(d.Conflito(1, "1", d.APAGADA, d.ALTERADA), "x")
-    # neutro: quem mudou no banco pode ser a própria pessoa, em outro computador
+    # neutro: quem mudou na base pode ser a própria pessoa, em outro computador
     for minha, outra in ((d.ALTERADA, d.ALTERADA), (d.ALTERADA, d.APAGADA), (d.APAGADA, d.ALTERADA)):
-        assert not t.pergunta_conflito(d.Conflito(1, "1", minha, outra), "x").startswith("Outra pessoa")
-    assert t.outra_rotulo(c) == "A do banco"
-    assert t.outra_rotulo(d.Conflito(1, "1", d.ALTERADA, d.APAGADA)) == "A do banco (apagada)"
+        frase = t.pergunta_conflito(d.Conflito(1, "1", minha, outra), "x")
+        assert "outra pessoa" not in frase.lower() and "banco" not in frase
+    assert t.outra_rotulo(c) == "Versão da base"
+    assert t.outra_rotulo(d.Conflito(1, "1", d.ALTERADA, d.APAGADA)) == "Versão da base (apagada)"
     assert "outra pessoa" not in t.linha_conflitos(1, 1).lower()
-    assert t.minha_rotulo(d.Conflito(1, "1", d.APAGADA, d.ALTERADA)) == "A minha (apagada)"
+    assert t.minha_rotulo(c) == "Minha versão"
+    assert t.minha_rotulo(d.Conflito(1, "1", d.APAGADA, d.ALTERADA)) == "Minha versão (apagada)"
     frase = t.frase_recusa(
         d.APAGAR, "lml_posic_geo_localidade_p",
         "Usuario conectado [u_1 LML_POSIC_GEO_LOCALIDADE_P 198962] não pode excluir esse dado.",
         "Para excluir uma localidade validada no BNGB, é preciso usar função específica para exclusão ou, no caso de "
         "cidade e vila, entrar em contato com a GNG. Dúvidas contatar DGC/CCAR/GID-Desenv.",
     )  # fmt: skip
-    assert frase.startswith("O banco não deixa apagar esta feição de lml_posic_geo_localidade_p. Para excluir")
+    assert frase.startswith("Não foi possível apagar esta feição de lml_posic_geo_localidade_p. Motivo: Para excluir")
     assert "Dúvidas" not in frase and frase.endswith("GNG.")
     assert (
         t.frase_recusa(d.ATUALIZAR, "x", "valor inválido", None)
-        == "O banco não deixa alterar esta feição de x. valor inválido"
+        == "Não foi possível alterar esta feição de x. Motivo: valor inválido"
     )
+    assert t.frase_recusa(d.INSERIR, "x", "", None) == "Não foi possível criar esta feição de x."
 
 
-def test_linhas_do_devolver_no_singular_e_no_plural():
-    assert textos.linha_recusas(1, 1) == "O banco não aceita 1 alteração. Corrija ou desfaça cada uma."
-    assert textos.linha_recusas(3, 2) == "O banco não aceita 2 alterações. Corrija ou desfaça cada uma."
-    assert textos.linha_recusas(2, 0) == "As recusas do banco já foram resolvidas."
-    assert "escolha qual versão fica" in textos.linha_conflitos(1, 1)
-    assert textos.linha_conflitos(3, 2).startswith("2 de 3 feições")
-    assert textos.linha_conflitos(3, 0) == "Os 3 conflitos já têm escolha."
+def test_linhas_do_envio_no_singular_e_no_plural():
+    assert textos.linha_recusas(1, 1) == '1 edição não aceita. Clique em "Resolver".'
+    assert textos.linha_recusas(3, 2) == '2 edições não aceitas. Clique em "Resolver".'
+    assert textos.linha_recusas(2, 0) == "Resolvido."
+    assert textos.linha_conflitos(1, 1) == "1 feição para decidir: ela mudou na base depois que você levou o trabalho."
+    assert textos.linha_conflitos(3, 2).startswith("2 feições para decidir")
+    assert textos.linha_conflitos(3, 0) == "3 versões escolhidas."
+    assert textos.linha_conflitos(1, 0) == "Versão escolhida."
+
+
+def test_nenhum_texto_da_tela_usa_o_vocabulario_antigo():
+    from feixe.base_offline import textos as t
+
+    frases = [
+        t.etiqueta_offline(2, 3, 1), t.devolvido(3, 1), t.botao_devolver(0), t.linha_recusas(2, 1),
+        t.linha_conflitos(2, 2), t.levado("/x/P-levado-2026-12-15", 3), t.conta_do_pacote("u_1"),
+        t.pastas_fora(["a"], " em 14/12/2026 às 16:05"), t.pastas_fora(["a", "b"], ""), t.JA_VOLTOU, t.MUDARAM_AGORA,
+        t.copia_antiga(" em 14/12/2026 às 16:05", "ESTACAO-1"), t.sem_banco_feixe(), t.ja_tinha_voltado(),
+        t.falta_cargas_ao_abrir(2), t.pasta_devolvida(), t.insumos(2, 2048), t.pendentes_no_levar(2),
+        t.RODAPE_ENVIO, t.ABRIR_OFFLINE, *t.ficam_de_fora(["a"], ["b"], ["c"]),
+        t.sem_folhas("X", [], True), t.sem_folhas("X", [("Y", True)], True), t.sem_amostras(None),
+    ]  # fmt: skip
+    for f in frases:
+        baixo = f.lower()
+        for proibido in ("offline", "devolv", "banco", "pacote", "insumo", "voltar ao", "transação", "gatilho"):
+            assert proibido not in baixo, (proibido, f)
 
 
 def test_base_offline_desligada_no_build_e_ligada_so_pela_chave_local(monkeypatch):
@@ -254,11 +298,11 @@ def test_base_offline_desligada_no_build_e_ligada_so_pela_chave_local(monkeypatc
 
 def test_sem_folhas_diz_onde_ha_folhas_e_o_que_fazer():
     nada = textos.sem_folhas("Nome local", [], True)
-    assert "Não há folhas na sua fila em Nome local" in nada
+    assert nada.startswith("Sua fila está vazia em Nome local. Peça uma folha ao supervisor")
     fora = textos.sem_folhas("Nome local", [("Posição geográfica de localidade", False)], True)
-    assert "essa atividade ainda não está nas camadas do Feixe" in fora
-    assert "Carregar as camadas do Feixe" in fora and "Posição geográfica de localidade" in fora
+    assert fora.startswith("Suas folhas estão em Posição geográfica de localidade. Faça assim: 1)")
+    assert "Carregar as camadas do Feixe" in fora and '3) "Levar trabalho"' in fora
     trocar = textos.sem_folhas("Nome local", [("Localidades", True), ("Hidrografia", True)], True)
-    assert trocar.startswith("Você está em Nome local, sem folhas na sua fila. Você tem folhas em Localidades e ")
-    assert "Ligue o modo Executar e escolha Localidades" in textos.sem_folhas(None, [("Localidades", True)], False)
+    assert trocar.startswith("Sem folhas em Nome local. Troque para Localidades no botão da atividade")
+    assert "Ligue o modo Executar, escolha Localidades" in textos.sem_folhas(None, [("Localidades", True)], False)
     assert "outro tema" in textos.sem_amostras("CQ · Hidrografia")

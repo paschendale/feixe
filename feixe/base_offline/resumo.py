@@ -1,4 +1,4 @@
-"""O resumo do fim do Devolver: o que voltou ao banco, por folha, em português simples.
+"""O resumo do fim do envio: o que foi enviado, por folha, em português simples.
 
 Duas fontes: o que a base devolveu (por camada, guardado no `pacote.json` em `resumo_base`, porque a base não sabe de
 folha) e o `sync_log` do workspace da pasta desde que a base foi gravada (o push das cargas: concluídas, amostras
@@ -38,7 +38,7 @@ class Folha:
     tratadas: int = 0
     outras: int = 0  # outras alterações aplicadas (a fila, a ciência)
     recusas: Dict[str, int] = field(default_factory=dict)  # motivo -> quantas
-    perdidas: int = 0  # conflito perdido: ficou a versão do banco, mais nova
+    perdidas: int = 0  # conflito perdido: ficou a versão da base, mais nova
 
     @property
     def vazia(self) -> bool:
@@ -65,7 +65,7 @@ def por_folha(linhas: Iterable[Dict[str, Any]]) -> List[Folha]:
         nome = str((d.get("ref") or {}).get("folha") or SEM_FOLHA)
         f = folhas.setdefault(nome, Folha(nome))
         if resultado == "recusado":
-            motivo = str(d.get("motivo") or "o banco não aceitou").strip()
+            motivo = str(d.get("motivo") or "não foi aceito").strip()
             f.recusas[motivo] = f.recusas.get(motivo, 0) + 1
             continue
         if resultado == "conflito_perdido":
@@ -104,22 +104,18 @@ def frase_folha(f: Folha) -> List[str]:
     if f.tratadas:
         feito.append(_n(f.tratadas, "ocorrência tratada", "ocorrências tratadas"))
     if f.outras and not feito:
-        feito.append(_n(f.outras, "alteração", "alterações"))
+        feito.append(_n(f.outras, "outra ação", "outras ações"))
     saida = [f"{rotulo}: {_lista(feito)}."] if feito else []
     for motivo, n in f.recusas.items():
-        nao = "não ficou" if n == 1 else "não ficaram"
-        saida.append(f"{rotulo}: {_n(n, 'alteração', 'alterações')} {nao}: {motivo}.")
+        saida.append(f"{rotulo}: {_n(n, 'ação não aceita', 'ações não aceitas')}. Motivo: {motivo}.")
     if f.perdidas:
-        saida.append(
-            f"{rotulo}: {_n(f.perdidas, 'alteração', 'alterações')} "
-            f"{'mudou' if f.perdidas == 1 else 'mudaram'} também no banco depois, e ficou a versão mais nova, a do "
-            "banco."
-        )
+        sua = "ação sua foi substituída" if f.perdidas == 1 else "ações suas foram substituídas"
+        saida.append(f"{rotulo}: {f.perdidas} {sua} por uma mais nova, feita depois na base.")
     return saida
 
 
 def frases_base(camadas: Iterable[ResumoBase], folhas: Optional[List[str]] = None) -> List[str]:
-    """O que a base devolveu, numa frase por camada que mudou, e o que ficou como estava no banco."""
+    """O que foi enviado das feições, numa frase por camada que mudou, e o que ficou com a versão da base."""
     saida = []
     for c in camadas:
         partes = []
@@ -132,20 +128,17 @@ def frases_base(camadas: Iterable[ResumoBase], folhas: Optional[List[str]] = Non
         if partes:
             saida.append(f"{c.camada}: {_lista(partes)}.")
         if c.ja_no_banco == 1:
-            saida.append(f"{c.camada}: 1 feição nova já estava no banco, igual, e não foi de novo.")
+            saida.append(f"{c.camada}: 1 feição nova já tinha sido enviada antes.")
         elif c.ja_no_banco:
-            saida.append(f"{c.camada}: {c.ja_no_banco} feições novas já estavam no banco, iguais, e não foram de "
-                         "novo.")  # fmt: skip
+            saida.append(f"{c.camada}: {c.ja_no_banco} feições novas já tinham sido enviadas antes.")
         if c.do_banco == 1:
-            saida.append(f"{c.camada}: 1 feição ficou como estava no banco (você escolheu a versão do banco).")
+            saida.append(f"{c.camada}: 1 feição ficou com a versão da base (sua escolha).")
         elif c.do_banco:
-            saida.append(f"{c.camada}: {c.do_banco} feições ficaram como estavam no banco (você escolheu a versão "
-                         "do banco).")  # fmt: skip
+            saida.append(f"{c.camada}: {c.do_banco} feições ficaram com a versão da base (sua escolha).")
         if c.desfeitas:
-            saida.append(f"{c.camada}: {_n(c.desfeitas, 'alteração desfeita', 'alterações desfeitas')} porque o "
-                         "banco não aceitava.")  # fmt: skip
+            saida.append(f"{c.camada}: {_n(c.desfeitas, 'edição descartada', 'edições descartadas')} (não aceitas).")
     if not saida:
-        saida.append("Nenhuma alteração na base.")
+        saida.append("Nenhuma feição editada.")
     return saida
 
 
@@ -175,22 +168,22 @@ def montar(base: Iterable[ResumoBase], linhas: Iterable[Dict[str, Any]], pendent
     fs = por_folha(linhas)
     frases = [x for f in fs for x in frase_folha(f)]
     if not frases:
-        frases = ["Nenhuma alteração nas cargas."]
+        frases = ["Nenhuma ação nas cargas."]
     falta = []
     if pendentes:
         falta.append(
-            f"{_n(pendentes, 'alteração das cargas ainda não foi', 'alterações das cargas ainda não foram')} ao "
-            "banco. O Feixe tenta de novo sozinho enquanto este projeto estiver aberto."
+            f"Faltam enviar {_n(pendentes, 'ação', 'ações')} nas cargas. Deixe este projeto aberto na rede do IBGE: o "
+            "Feixe envia sozinho."
         )
-    titulo = "O trabalho offline voltou ao banco." if not pendentes else "A base voltou ao banco; faltam cargas."
+    titulo = "Tudo enviado." if not pendentes else "Feições enviadas. Faltam algumas cargas."
     rotulo_base = list(frases_base(base))
     if folhas_base:
-        rotulo_base.insert(0, f"Folhas levadas: {_lista(list(folhas_base))}.")
+        rotulo_base.insert(0, f"Folhas: {_lista(list(folhas_base))}.")
     return Resumo(titulo, rotulo_base, frases, falta)
 
 
 def texto(r: Resumo) -> str:
     """O resumo em texto corrido (barra de mensagens, log)."""
-    partes = [r.titulo, "Base:"] + [f"- {x}" for x in r.base] + ["Cargas:"] + [f"- {x}" for x in r.folhas]
+    partes = [r.titulo, "Feições:"] + [f"- {x}" for x in r.base] + ["Cargas:"] + [f"- {x}" for x in r.folhas]
     partes += r.pendentes
     return "\n".join(partes)

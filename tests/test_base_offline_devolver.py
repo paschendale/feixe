@@ -343,24 +343,24 @@ def test_resumo_por_folha_em_portugues_simples():
     ]
     base = [ResumoBase("Localidades", novas=12, alteradas=3, apagadas=1, ja_no_banco=2, do_banco=1)]
     r = resumo.montar(base, linhas, pendentes=0, folhas_base=["2534-3", "2534-1"])
-    assert r.titulo == "O trabalho offline voltou ao banco."
-    assert r.base[0] == "Folhas levadas: 2534-3 e 2534-1."
+    assert r.titulo == "Tudo enviado."
+    assert r.base[0] == "Folhas: 2534-3 e 2534-1."
     assert "Localidades: 12 novas, 3 alteradas e 1 apagada." in r.base
-    assert "Localidades: 2 feições novas já estavam no banco, iguais, e não foram de novo." in r.base
-    assert "Localidades: 1 feição ficou como estava no banco (você escolheu a versão do banco)." in r.base
+    assert "Localidades: 2 feições novas já tinham sido enviadas antes." in r.base
+    assert "Localidades: 1 feição ficou com a versão da base (sua escolha)." in r.base
     assert r.folhas == [
         "Folha 2534-3: 3 cargas concluídas.",
-        "Folha 2534-3: 1 alteração mudou também no banco depois, e ficou a versão mais nova, a do banco.",
+        "Folha 2534-3: 1 ação sua foi substituída por uma mais nova, feita depois na base.",
         "Folha 2534-1: 1 amostra avaliada e 1 ocorrência anotada.",
-        "Folha 2534-1: 2 alterações não ficaram: esta carga não está mais atribuída a você.",
+        "Folha 2534-1: 2 ações não aceitas. Motivo: esta carga não está mais atribuída a você.",
     ]
     texto = resumo.texto(r)
-    for proibido in ("uuid", "outbox", "sync_log", "outra pessoa"):
+    for proibido in ("uuid", "outbox", "sync_log", "outra pessoa", "banco", "offline"):
         assert proibido not in texto.lower()
     falta = resumo.montar([], [], pendentes=2)
-    assert falta.titulo == "A base voltou ao banco; faltam cargas."
-    assert falta.pendentes[0].startswith("2 alterações das cargas ainda não foram ao banco.")
-    assert falta.base == ["Nenhuma alteração na base."] and falta.folhas == ["Nenhuma alteração nas cargas."]
+    assert falta.titulo == "Feições enviadas. Faltam algumas cargas."
+    assert falta.pendentes[0].startswith("Faltam enviar 2 ações nas cargas. Deixe este projeto aberto")
+    assert falta.base == ["Nenhuma feição editada."] and falta.folhas == ["Nenhuma ação nas cargas."]
     volta = resumo.base_de_json(resumo.base_para_json(base))
     assert volta == base
 

@@ -173,8 +173,8 @@ def test_devolver_em_outra_maquina_com_a_conta_do_pacote(app, tmp_path, monkeypa
         assert prj.ler_propriedade() is None and base_b.gpkg_ativo() is None  # as camadas voltaram ao banco
         assert pr.fileName() == os.path.join(pasta, "Meu Projeto.qgz")  # o projeto continua sendo a cópia
         r = resumos[-1]
-        assert r["titulo"] == "O trabalho offline voltou ao banco."
-        assert "Folha 2534-3: 1 alteração não ficou: esta carga não está mais atribuída a você." in r["folhas"]
+        assert r["titulo"] == "Tudo enviado."
+        assert "Folha 2534-3: 1 ação não aceita. Motivo: esta carga não está mais atribuída a você." in r["folhas"]
         assert r["abrir"] is not None  # o original existe neste disco
         # a recusa também no workspace da conta em B, para ver depois que a pasta fechar
         con = sqlite3.connect(os.path.join(raiz_b, "dev", CONTA, "workspace.gpkg"))
@@ -193,8 +193,8 @@ def test_devolver_em_outra_maquina_com_a_conta_do_pacote(app, tmp_path, monkeypa
         dv = portatil.ler(velha)
         assert dv["estado"] == portatil.DEVOLVIDO and dv["copia_antiga"] is True
         assert pb.sinc.rodadas == 1
-        assert any("Esta cópia da pasta é antiga e não é devolvida de novo" in m for m in pb.iface.barra.mensagens)
-        assert any("no computador" in m for m in pb.iface.barra.mensagens)
+        assert any("Esta é uma cópia velha da pasta: o trabalho já foi enviado" in m for m in pb.iface.barra.mensagens)
+        assert any("Abra a pasta mais nova; se não tiver, avise o supervisor." in m for m in pb.iface.barra.mensagens)
         assert prj.ler_propriedade() is None
         pr.clear()
     finally:
