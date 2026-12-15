@@ -1,5 +1,5 @@
-"""Barra do Feixe e a permissão de levar trabalho: Levar trabalho só aparece para quem o supervisor liberou; com
-trabalho levado, a etiqueta e Enviar edições aparecem com ou sem a permissão; ao levar, a recusa do banco para antes
+"""Barra do Feixe e a permissão do Modo Offline: o botão Modo Offline só aparece para quem o supervisor liberou; com
+a pasta convertida, a etiqueta e Enviar edições aparecem com ou sem a permissão; ao levar, a recusa do banco para antes
 de qualquer coisa, com a frase curta.
 
 Só roda com o Python do QGIS (pula sem ele). Os widgets precisam de um QApplication com interface, e o dos outros
@@ -102,7 +102,7 @@ def test_levar_so_com_permissao_e_enviar_sempre():
         p.pode = True
         base.mostrar()
         assert b.acao_offline.isVisible() and b.acao_bt_offline.isVisible()
-        # Com trabalho levado, a permissão tirada não esconde a etiqueta nem Enviar edições.
+        # No Modo Offline, a permissão tirada não esconde a etiqueta nem Enviar edições.
         p.pode = False
         base._estado.update(gpkg="levado.gpkg", folhas=1, alteracoes=3, pronto=True)
         base.mostrar()
@@ -131,4 +131,23 @@ def test_levar_sem_permissao_no_banco_para_com_a_frase_curta():
             print(e)
         """
     )
-    assert saida.splitlines() == ["Seu supervisor ainda não liberou levar trabalho.", "passou da permissão"]
+    assert saida.splitlines() == ["Seu supervisor ainda não liberou o Modo Offline para você.", "passou da permissão"]
+
+
+def test_etiqueta_conta_as_cargas_concluidas_e_se_atualiza_ao_concluir():
+    saida = _rodar(
+        """
+        feitas = [0]
+        base._concluidas = lambda gpkg: feitas[0]
+        base._estado.update(gpkg="levado.gpkg", folhas=1, alteracoes=23, pronto=False)
+        base.mostrar()
+        print(b.etiqueta_base.text())
+        feitas[0] = 2  # concluiu duas cargas: a barra avisa o Modo Offline
+        base.cargas_mudaram()
+        print(b.etiqueta_base.text())
+        """
+    )
+    assert saida.splitlines() == [
+        "Modo Offline · 1 folha · 23 edições · 0 cargas concluídas",
+        "Modo Offline · 1 folha · 23 edições · 2 cargas concluídas",
+    ]

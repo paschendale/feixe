@@ -215,7 +215,7 @@ def equipe(ex: Executor, uf: str, cod_projeto: Optional[int] = None, com_fora: b
 
     Quem o supervisor tirou da equipe (`usuario_feixe.fora_da_equipe`, D-194) não entra, para não aparecer nas escolhas
     de quem recebe cargas; com `com_fora` entra, marcado, para a tela Equipe e para o push (a pessoa continua podendo
-    concluir as cargas que já tem). `pode_offline`: se o supervisor liberou levar trabalho (migração 016; falso se a
+    concluir as cargas que já tem). `pode_offline`: se o supervisor liberou o Modo Offline (migração 016; falso se a
     coluna ainda não existe no banco)."""
     sql = (
         "SELECT u.nom_contausuario AS conta, u.nom_usuario::text AS nome, "
@@ -287,12 +287,12 @@ def marcar_fora(ex: Executor, uf: str, conta: str, fora: bool) -> Dict:
 
 
 def marcar_pode_offline(ex: Executor, uf: str, conta: str, pode: bool) -> Dict:
-    """Equipe › Pode levar trabalho: o supervisor libera ou tira, pessoa por pessoa, quem leva trabalho (base offline).
-    Tirar não mexe em trabalho já levado: Enviar edições nunca depende da permissão."""
+    """Equipe › Modo Offline: o supervisor libera ou tira, pessoa por pessoa, quem usa o Modo Offline (base offline).
+    Tirar não mexe em pasta já convertida: Enviar edições nunca depende da permissão."""
     if not any(p["conta"] == conta for p in equipe(ex, uf, com_fora=True)):
         raise ErroDados(f"{conta} não é da equipe da sua unidade (conta ativa, lotação {uf} e perfil O, V ou S)", 404)
     if not permissao_offline.tem_coluna(ex):
-        raise ErroDados("O banco do Feixe ainda não tem a permissão de levar trabalho. Fale com quem mantém o Feixe.",
+        raise ErroDados("O banco do Feixe ainda não tem a permissão do Modo Offline. Fale com quem mantém o Feixe.",
                         409)  # fmt: skip
     ex.executar(
         "INSERT INTO mapcartacomp.usuario_feixe (usuario, pode_offline) VALUES (%s, %s) "

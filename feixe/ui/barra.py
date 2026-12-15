@@ -5,9 +5,10 @@ camadas (o clique carrega; a seta troca o modo de trabalho: Executar, Avaliar ou
 navegador (o ícone tem a seta de link externo), 4. a atividade ativa (o único botão com texto: o nome da atividade, o
 lote e o andamento; o clique abre a lista para trocar, D-195), 5. próxima carga, 6. pular carga, 7. concluir carga,
 8. desfazer conclusão.
-Levar trabalho (`mostrar_base`, botão com texto) fica no fim; com trabalho levado, a etiqueta laranja (folhas e
-edições) e, com a rede do IBGE, Enviar edições (botão verde) vão juntos para o começo da barra, antes de Conectar: a
-QToolBar corta pelo fim e sempre mostra o primeiro item, então os dois nunca caem no menu `»` da janela estreita.
+Modo Offline (`mostrar_base`, botão com texto) fica no fim; no Modo Offline, a etiqueta laranja (folhas, edições e
+cargas concluídas) e, com a rede do IBGE, Enviar edições (botão verde) vão juntos para o começo da barra, antes de
+Conectar: a QToolBar corta pelo fim e sempre mostra o primeiro item, então os dois nunca caem no menu `»` da janela
+estreita.
 Depois, só para quem tem amostras de CQ (D3c): próxima amostra, conforme, não conforme e registrar ocorrência; só
 com ocorrência esperando a ciência, Ciente; e, só para quem está com uma folha na correção de inspeção (D5), próxima
 ocorrência e tratada. Tudo o mais vive no painel web; a barra é Qt puro e deve continuar pequena.
@@ -346,20 +347,21 @@ class BarraFeixe(QToolBar):
         self.mostrar_estado("sem_conta")
 
     def _montar_base(self) -> None:
-        """Levar trabalho no fim da barra; a etiqueta laranja e Enviar edições num bloco só, no começo. Escondidos até o
-        plugin chamar `mostrar_base` (a chave `recursos.BASE_OFFLINE` desligada: nunca aparecem).
+        """Modo Offline no fim da barra; a etiqueta laranja e Enviar edições num bloco só, no começo. Escondidos até o
+        plugin chamar `mostrar_base` (a chave `recursos.BASE_OFFLINE` desligada: nunca aparecem; ligada, o Modo Offline
+        só para quem o supervisor liberou).
 
         O bloco é um widget só, inserido antes de Conectar: quando a janela estreita, a QToolBar manda para o menu `»`
-        os itens do fim e nunca o primeiro, então quem tem trabalho levado sempre vê o estado e o botão de enviar."""
+        os itens do fim e nunca o primeiro, então quem está no Modo Offline sempre vê o estado e o botão de enviar."""
         self.acao_offline = self._acao(
-            "trabalhar_offline", "offline", "Levar trabalho",
-            "Leva as folhas da sua fila para uma pasta (pode ser um pendrive), para editar sem a rede do IBGE.",
+            "trabalhar_offline", "offline", "Modo Offline",
+            "Salva as folhas da sua fila numa pasta (pode ser um pendrive), para editar sem a rede do IBGE.",
             self.trabalhar_offline,
         )  # fmt: skip
         self.acao_devolver = self._acao(
             "devolver", "devolver", "Enviar edições",
-            "Envia para a base o que você editou na pasta do trabalho. Antes, mostra o que vai e pergunta se algo "
-            "precisar de decisão.", self.devolver,
+            "Envia para a base o que você editou no Modo Offline. Antes, mostra o que vai e pergunta se algo precisar "
+            "de decisão.", self.devolver,
         )  # fmt: skip
         self.separador_base = self.addSeparator()
         self.bt_offline = QToolButton(self)
@@ -408,7 +410,7 @@ class BarraFeixe(QToolBar):
         self._layout_levado.setDirection(QBoxLayout.TopToBottom if vertical else QBoxLayout.LeftToRight)
 
     def mostrar_base(self, estado: Optional[str], texto: str = "") -> None:
-        """`online`: só Levar trabalho, no fim. `offline`: a etiqueta laranja (`texto`), sem Enviar edições. `pronto`: a
+        """`online`: só o Modo Offline, no fim. `offline`: a etiqueta laranja (`texto`), sem Enviar edições. `pronto`: a
         etiqueta e Enviar edições. Os dois últimos no começo da barra. None: nada (recurso desligado)."""
         levado = estado in ("offline", "pronto")
         self.acao_offline.setVisible(estado == "online")
@@ -422,7 +424,7 @@ class BarraFeixe(QToolBar):
         self.separador_levado.setVisible(levado)
         if estado == "offline":
             self.etiqueta_base.setToolTip(
-                "Você está editando a cópia levada. O botão “Enviar edições” aparece quando houver rede do IBGE."
+                "Você está no Modo Offline. O botão “Enviar edições” aparece quando houver rede do IBGE."
             )
         elif estado == "pronto":
             self.etiqueta_base.setToolTip("Rede do IBGE disponível: clique em “Enviar edições” quando terminar.")
@@ -696,7 +698,7 @@ class DialogoCredenciais(QDialog):
     Em dev (`listar_contas` dado), um seletor "Entrar como" com as contas do banco de dev, nome e papel: escolher uma
     preenche o usuário; a senha salva vem preenchida, porque as contas de teste têm todas a mesma.
 
-    Com `conta_fixa` (pasta do trabalho levado aberta), a conta vem preenchida e não se troca: só a senha dela, testada
+    Com `conta_fixa` (pasta do Modo Offline aberta), a conta vem preenchida e não se troca: só a senha dela, testada
     e guardada pelo plugin só na memória.
 
     `aviso` ("Senha incorreta.") aparece em vermelho no alto, para quem volta ao diálogo depois de um erro."""
@@ -759,7 +761,7 @@ class DialogoCredenciais(QDialog):
             self.ed_senha.setToolTip("Não fica salva neste computador.")
             self.ed_senha.setFocus()
             self.msg.setText(
-                f"Este trabalho foi levado por {usuario_atual}. Digite a senha de {usuario_atual} para enviar."
+                f"Esta pasta do Modo Offline é de {usuario_atual}. Digite a senha de {usuario_atual} para enviar."
             )
         botoes = QDialogButtonBox()
         self.bt_ok = botoes.addButton("Entrar" if conta_fixa else "Testar e salvar", QDialogButtonBox.AcceptRole)

@@ -1,4 +1,4 @@
-"""Barra do Feixe com trabalho levado: a etiqueta e Enviar edições ficam no começo da barra e não caem no menu `»` da
+"""Barra do Feixe no Modo Offline: a etiqueta e Enviar edições ficam no começo da barra e não caem no menu `»` da
 janela estreita; o diálogo de senha da conta fixa fala português e mostra o aviso em vermelho.
 
 Só roda com o Python do QGIS (pula sem ele). Os widgets precisam de um QApplication com interface, e o dos outros
@@ -49,7 +49,7 @@ def test_etiqueta_e_enviar_no_comeco_e_sempre_visiveis_na_janela_estreita():
         w.addToolBar(b)
         b.mostrar_atividade("Hidro", "Hidrografia · 2534-3 · 12/40")
         b.mostrar_cq({"amostras": 3, "ciencia": 1}, "execucao")
-        b.mostrar_base("pronto", "Trabalho levado · 2 folhas · 37 edições")
+        b.mostrar_base("pronto", "Modo Offline · 2 folhas · 37 edições · 2 cargas concluídas")
         assert b.actions()[0] is b.acao_etiqueta_base  # antes de Conectar
         for largura in (1600, 700, 300):
             w.resize(largura, 300)
@@ -59,7 +59,7 @@ def test_etiqueta_e_enviar_no_comeco_e_sempre_visiveis_na_janela_estreita():
         # A janela estreita corta pelo fim: Próxima carga foi para o menu, o bloco não.
         assert not b.widgetForAction(b.acao_proxima).isVisible()
         print(b.bt_devolver.text(), b.etiqueta_base.text(), sep="|")
-        b.mostrar_base("offline", "Trabalho levado · 1 folha · 3 edições")
+        b.mostrar_base("offline", "Modo Offline · 1 folha · 3 edições · 0 cargas concluídas")
         app.processEvents()
         assert b.etiqueta_base.isVisible() and not b.bt_devolver.isVisible()
         assert "Enviar edições" in b.etiqueta_base.toolTip()
@@ -71,7 +71,10 @@ def test_etiqueta_e_enviar_no_comeco_e_sempre_visiveis_na_janela_estreita():
         assert not b.acao_etiqueta_base.isVisible() and not b.acao_offline.isVisible()
         """
     )
-    assert saida.splitlines() == ["Enviar edições|Trabalho levado · 2 folhas · 37 edições", "Levar trabalho"]
+    assert saida.splitlines() == [
+        "Enviar edições|Modo Offline · 2 folhas · 37 edições · 2 cargas concluídas",
+        "Modo Offline",
+    ]
 
 
 def test_dialogo_da_senha_com_conta_fixa_aviso_e_botoes_em_portugues():

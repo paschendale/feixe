@@ -213,7 +213,7 @@ def registrar(r, ctx) -> None:
 
     @r.rota("POST", "/api/equipe/pode_offline", exige=("supervisor",))
     def _pode_offline(req):
-        # Pode levar trabalho (base offline): o supervisor libera ou tira, pessoa por pessoa; vale também para ele.
+        # Modo Offline (base offline): o supervisor libera ou tira, pessoa por pessoa; vale também para ele.
         conta = campo(req, "conta", str)
         pode = campo(req, "pode", _booleano)
         with ctx.tx() as ex:

@@ -1,4 +1,4 @@
-"""Diálogos Qt do trabalho levado: Levar trabalho, Enviar edições, Escolher versão, Edições não aceitas e o resumo
+"""Diálogos Qt do Modo Offline: a entrada (Converter), Enviar edições, Escolher versão, Edições não aceitas e o resumo
 do fim do envio.
 
 Pouco texto de propósito: uma frase visível e o resto em "Detalhes". A escolha é uma pergunta, duas imagens grandes
@@ -19,6 +19,7 @@ from qgis.PyQt.QtWidgets import (
     QFileDialog,
     QGridLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
@@ -136,33 +137,35 @@ def _obs_camada(obs: str) -> Tuple[str, str]:
     return textos.SO_PARA_VER, obs
 
 
-# --- Levar trabalho -------------------------------------------------------------------------------------------------
+# --- Modo Offline ---------------------------------------------------------------------------------------------------
 class DialogoLevar(QDialog):
-    """Visível: as folhas, onde salvar a pasta (e onde ela vai ficar de fato) e o Levar. Em "Detalhes": as camadas
-    achadas no projeto (com as feições na área), os arquivos do projeto que vão junto, o que fica de fora e o total de
-    feições. `final(escolhida)` diz onde o trabalho vai ficar (a própria pasta, se vazia, ou uma pasta nova dentro
-    dela). `verificar(escolhida)` diz por que a pasta não serve (texto) ou None; o Levar só fecha o diálogo com uma
-    pasta que serve. O campo aceita digitar ou colar um caminho; `destino` vem preenchido com a sugestão (a pasta do
-    projeto, ou um pendrive que quem chama tenha achado)."""
+    """A entrada no Modo Offline. Visível: as atividades e folhas que vão, para que serve a pasta, o local onde salvar
+    (e a pasta que vai ser criada nele) e o Converter. Em "Detalhes": a área, as camadas achadas no projeto (com as
+    feições na área), os arquivos do projeto que vão junto, o que fica de fora e o total de feições. `folhas`: os
+    rótulos das folhas (o nome, no lote livre), ou pares (atividade, folha) quando há mais de uma atividade.
+    `final(escolhida)` diz onde o trabalho vai ficar (a pasta nova dentro do local). `verificar(escolhida)` diz por que
+    o local não serve (texto) ou None; o Converter só fecha o diálogo com um local que serve. O campo aceita digitar ou
+    colar um caminho; `destino` vem preenchido com a sugestão (a pasta do projeto, ou um pendrive que quem chama tenha
+    achado)."""
 
-    def __init__(self, parent, atividade: str, folhas: List[str], grupos: List[Tuple[str, List[Tuple[str, str, int]]]],
+    def __init__(self, parent, atividade: str, folhas: List, grupos: List[Tuple[str, List[Tuple[str, str, int]]]],
                  fora: List[str], rodape: str, destino: str = "", insumos: str = "",
                  verificar: Optional[Callable[[str], Optional[str]]] = None,
                  final: Optional[Callable[[str], str]] = None):  # fmt: skip
         super().__init__(parent)
-        self.setWindowTitle(f"Feixe — {textos.LEVAR}")
+        self.setWindowTitle(textos.TITULO_LEVAR)
         self.setMinimumWidth(560)
         self.destino = destino
         self._verificar = verificar
         self._final = final or os.path.abspath
+        pares = [f if isinstance(f, tuple) else (atividade, f) for f in folhas]
         lay = QVBoxLayout(self)
-        lay.addWidget(_rotulo("Folhas", negrito=True))
-        lista = _rotulo(", ".join(folhas))
-        lista.setStyleSheet("font-size: 13pt; font-weight: bold")
-        lay.addWidget(lista)
-        lay.addWidget(_rotulo(f"Sua fila em {atividade}, com 4 km em volta.", cor="#6A737D"))
-        lay.addSpacing(6)
-        lay.addWidget(_rotulo("Onde salvar a pasta", negrito=True))
+        self.intro = _rotulo(textos.converter(pares))
+        lay.addWidget(self.intro)
+        lay.addSpacing(4)
+        lay.addWidget(_rotulo(textos.PARA_QUE))
+        lay.addSpacing(4)
+        lay.addWidget(_rotulo(textos.ONDE_SALVAR, negrito=True))
         linha = QHBoxLayout()
         self._campo = QLineEdit(destino)
         self._campo.textEdited.connect(self._digitado)
@@ -171,21 +174,9 @@ class DialogoLevar(QDialog):
         linha.addWidget(self._campo, 1)
         linha.addWidget(escolher)
         lay.addLayout(linha)
-        # Onde o trabalho vai ficar de fato (a pasta escolhida ou uma pasta nova dentro dela), antes de confirmar.
-        # O caminho num campo só de leitura, sem moldura: caminho longo não quebra no meio e dá para copiar.
-        self._linha_onde = QWidget()
-        lo = QHBoxLayout(self._linha_onde)
-        lo.setContentsMargins(0, 0, 0, 0)
-        lo.addWidget(_rotulo("A pasta vai ficar em:", negrito=True, quebra=False))
-        self._onde = QLineEdit()
-        self._onde.setReadOnly(True)
-        self._onde.setFrame(False)
-        self._onde.setStyleSheet("QLineEdit { background: transparent; font-weight: bold; }")
-        lo.addWidget(self._onde, 1)
-        self._porque = _rotulo("", cor="#6A737D")
-        lay.addWidget(self._linha_onde)
-        lay.addWidget(self._porque)
-        lay.addWidget(_rotulo("Pode ser um pendrive.", cor="#6A737D"))
+        # A pasta que vai ser criada no local, antes de confirmar; o caminho inteiro na dica.
+        self._onde = _rotulo("", cor="#6A737D")
+        lay.addWidget(self._onde)
         self._erro = _rotulo("", cor="#B00020")
         self._erro.setVisible(False)
         lay.addWidget(self._erro)
@@ -193,6 +184,9 @@ class DialogoLevar(QDialog):
             lay.addWidget(_rotulo("Algumas camadas do projeto não vão junto (veja em Detalhes).", cor="#6A737D"))
 
         self.detalhes = _Detalhes(self)
+        nomes = sorted({a for a, _f in pares if a})
+        self.detalhes.adicionar(_rotulo(f"Sua fila em {', '.join(nomes) or atividade}, com 4 km em volta.",
+                                        cor="#444C56"))  # fmt: skip
         if grupos:
             self.detalhes.adicionar(_rotulo("Camadas", negrito=True))
         varios = len(grupos) > 1
@@ -224,12 +218,12 @@ class DialogoLevar(QDialog):
         botoes = QHBoxLayout()
         botoes.addStretch(1)
         cancelar = QPushButton("Cancelar")
-        levar = _botao("Levar", AZUL)
-        levar.setDefault(True)
+        self.converter = _botao(textos.CONVERTER, AZUL)
+        self.converter.setDefault(True)
         cancelar.clicked.connect(self.reject)
-        levar.clicked.connect(self._levar)
+        self.converter.clicked.connect(self._levar)
         botoes.addWidget(cancelar)
-        botoes.addWidget(levar)
+        botoes.addWidget(self.converter)
         lay.addLayout(botoes)
         self._atualizar()
 
@@ -239,19 +233,16 @@ class DialogoLevar(QDialog):
         return os.path.expanduser(texto.strip().strip('"').strip())
 
     def pasta(self) -> str:
-        """Onde o trabalho vai ficar: a pasta escolhida, se vazia, ou a pasta nova dentro dela."""
+        """Onde o trabalho vai ficar: a pasta nova dentro do local escolhido."""
         return self._final(self.destino) if self.destino else ""
 
     def _atualizar(self) -> None:
         ok = bool(self.destino) and os.path.isabs(self.destino) and not os.path.isfile(self.destino)
-        self._linha_onde.setVisible(ok)
-        self._porque.setVisible(ok)
+        self._onde.setVisible(ok)
         if ok:
             final = self.pasta()
-            self._onde.setText(final)
-            self._onde.setCursorPosition(len(final))  # o fim do caminho, com a pasta nova, à vista
+            self._onde.setText(textos.onde_fica(final))
             self._onde.setToolTip(final)
-            self._porque.setText(textos.onde_fica(self.destino, final))
         lay = self.layout()
         if self.isVisible() and lay is not None:  # a frase muda de tamanho entre vazia e não vazia
             lay.activate()
@@ -266,7 +257,7 @@ class DialogoLevar(QDialog):
         inicio = self.destino or ""
         while inicio and not os.path.isdir(inicio) and os.path.dirname(inicio) != inicio:
             inicio = os.path.dirname(inicio)  # digitada e ainda não existe: abre na mais próxima que existe
-        pasta = QFileDialog.getExistingDirectory(self, "Onde salvar a pasta do trabalho", inicio)
+        pasta = QFileDialog.getExistingDirectory(self, "Onde salvar o projeto offline", inicio)
         if pasta:
             self.destino = os.path.abspath(pasta)
             self._campo.setText(self.destino)
@@ -291,34 +282,44 @@ class DialogoLevar(QDialog):
         self.accept()
 
 
+def _altura_das_linhas(t: QTableWidget, limite: int = 240) -> None:
+    """A tabela da altura das linhas (sem sobra embaixo), até `limite`; passou dele, rola."""
+    t.resizeRowsToContents()
+    altura = t.horizontalHeader().sizeHint().height() + sum(t.rowHeight(i) for i in range(t.rowCount()))
+    t.setFixedHeight(min(limite, altura + 2 * t.frameWidth() + 2))
+
+
 # --- Enviar edições -------------------------------------------------------------------------------------------------
 class DialogoDevolver(QDialog):
-    """O envio: o que vai (uma frase, ou a tabela por camada quando ela ajuda), as feições para decidir e as edições
-    não aceitas. O botão verde leva sempre ao próximo passo: escolher as versões, resolver as não aceitas e, por fim,
-    enviar. A ação escolhida fica em `acao`."""
+    """O envio: o que acontece ao enviar (a CCAR, o projeto original, a pasta excluída), as edições por camada, as
+    feições para decidir, as edições não aceitas, as cargas concluídas na sessão e a pergunta. O botão verde leva
+    sempre ao próximo passo: escolher as versões, resolver as não aceitas e, por fim, enviar. A ação escolhida fica em
+    `acao`. `original`: o projeto original, se está neste computador ("" se não está; None se não há o que abrir);
+    `concluidas`: as cargas concluídas desde a entrada no Modo Offline (None: não diz)."""
 
     DEVOLVER, ESCOLHER, RECUSAS, MAPA = "devolver", "escolher", "recusas", "mapa"
 
     def __init__(self, parent, titulo: str, subtitulo: str, linhas: List[Tuple[str, str, str, str, str]],
                  total: Tuple[int, int, int, int], conflitos: int, pendentes: int, recusas: int,
-                 recusas_abertas: int, texto_botao: str):  # fmt: skip
+                 recusas_abertas: int, texto_botao: str, original: Optional[str] = None,
+                 concluidas: Optional[int] = None):  # fmt: skip
         super().__init__(parent)
         self.acao: Optional[str] = None
         self.setWindowTitle(f"Feixe — {titulo}")
         self.setMinimumWidth(560)
         lay = QVBoxLayout(self)
-        sub = " · ".join(p.strip() for p in subtitulo.split("·") if p.strip())
-        if sub:
-            lay.addWidget(_rotulo(sub, cor="#444C56"))
+        lay.addWidget(_rotulo(textos.inicio_envio(original)))
 
-        self.frase = textos.frase_envio(linhas)
+        self.resumo = self._resumo(linhas)
         self.tabela = self._tabela(linhas, total)
         self.detalhes = _Detalhes(self)
-        if self.frase:
-            lay.addWidget(_rotulo(self.frase, negrito=True))
-            self.detalhes.adicionar(self.tabela)
+        self.com_edicoes = self.resumo.rowCount() > 0
+        if self.com_edicoes:
+            lay.addSpacing(4)
+            lay.addWidget(_rotulo(textos.MODIFICACOES))
+            lay.addWidget(self.resumo)
         else:
-            lay.addWidget(self.tabela)
+            self.resumo.setVisible(False)
 
         if conflitos:
             linha = QHBoxLayout()
@@ -338,17 +339,10 @@ class DialogoDevolver(QDialog):
             b.clicked.connect(lambda: self._sair(self.RECUSAS))
             linha.addWidget(b)
             lay.addLayout(linha)
-        lay.addWidget(_rotulo(textos.RODAPE_ENVIO, cor="#6A737D"))
-        self.detalhes.adicionar(_rotulo(textos.DETALHE_ENVIO, cor="#6A737D"))
-        lay.addWidget(self.detalhes)
+        if concluidas is not None:
+            lay.addSpacing(4)
+            lay.addWidget(_rotulo(textos.concluidas_na_sessao(concluidas)))
 
-        botoes = QHBoxLayout()
-        mapa = QPushButton("Ver no mapa")
-        mapa.clicked.connect(lambda: self._sair(self.MAPA))
-        botoes.addWidget(mapa)
-        botoes.addStretch(1)
-        agora_nao = QPushButton("Agora não")
-        agora_nao.clicked.connect(self.reject)
         # Um botão principal só, que leva ao próximo passo: quem tem pouca prática só clica nele até acabar.
         if pendentes:
             texto, self.acao_principal = textos.botao_escolher(pendentes), self.ESCOLHER
@@ -356,14 +350,68 @@ class DialogoDevolver(QDialog):
             texto, self.acao_principal = textos.botao_resolver(recusas_abertas), self.RECUSAS
         else:
             texto, self.acao_principal = texto_botao, self.DEVOLVER
+        if self.acao_principal == self.DEVOLVER:
+            lay.addSpacing(4)
+            lay.addWidget(_rotulo(textos.CERTEZA, negrito=True))
+
+        sub = " · ".join(p.strip() for p in subtitulo.split("·") if p.strip())
+        if sub:
+            self.detalhes.adicionar(_rotulo(sub, cor="#444C56"))
+        if self.com_edicoes:
+            self.detalhes.adicionar(self.tabela)
+        else:
+            self.tabela.setVisible(False)
+        self.detalhes.adicionar(_rotulo(textos.RODAPE_ENVIO, cor="#6A737D"))
+        self.detalhes.adicionar(_rotulo(textos.DETALHE_ENVIO, cor="#6A737D"))
+        lay.addWidget(self.detalhes)
+
+        botoes = QHBoxLayout()
+        if self.com_edicoes:
+            mapa = QPushButton("Ver no mapa")
+            mapa.clicked.connect(lambda: self._sair(self.MAPA))
+            botoes.addWidget(mapa)
+        botoes.addStretch(1)
+        ainda_nao = QPushButton(textos.AINDA_NAO)
+        ainda_nao.clicked.connect(self.reject)
         self.principal = _botao(texto, VERDE)
         if self.acao_principal == self.DEVOLVER and texto_botao == textos.ENCERRAR:
             self.principal.setToolTip(textos.DICA_ENCERRAR)
         self.principal.setDefault(True)
         self.principal.clicked.connect(lambda: self._sair(self.acao_principal))
-        botoes.addWidget(agora_nao)
+        botoes.addWidget(ainda_nao)
         botoes.addWidget(self.principal)
         lay.addLayout(botoes)
+
+    @staticmethod
+    def _resumo(linhas: List[Tuple[str, str, str, str, str]]) -> QTableWidget:
+        """A tabela visível: camada e edições, só das camadas com edição; a coluna "Mudaram na base" só quando diz
+        alguma coisa."""
+        editadas = []
+        for ln in linhas:
+            if not textos.editavel(ln):
+                continue
+            n = sum(int(v) for v in ln[1:4])
+            if n or (ln[4] or "").strip():
+                editadas.append((ln[0], n, (ln[4] or "").strip()))
+        com_base = any(b for _n, _e, b in editadas)
+        cols = 3 if com_base else 2
+        t = QTableWidget(len(editadas), cols)
+        t.setHorizontalHeaderLabels(["Camada", "Edições", "Mudaram na base"][:cols])
+        t.verticalHeader().setVisible(False)
+        t.setEditTriggers(QTableWidget.NoEditTriggers)
+        for i, (nome, n, base) in enumerate(editadas):
+            t.setItem(i, 0, QTableWidgetItem(nome))
+            it = QTableWidgetItem(str(n))
+            it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            t.setItem(i, 1, it)
+            if com_base:
+                t.setItem(i, 2, QTableWidgetItem(base))
+        cab = t.horizontalHeader()
+        cab.setSectionResizeMode(0, QHeaderView.Stretch)
+        for j in range(1, cols):
+            cab.setSectionResizeMode(j, QHeaderView.ResizeToContents)
+        _altura_das_linhas(t)
+        return t
 
     @staticmethod
     def _tabela(linhas: List[Tuple[str, str, str, str, str]], total: Tuple[int, int, int, int]) -> QTableWidget:
@@ -394,7 +442,7 @@ class DialogoDevolver(QDialog):
                 t.setItem(i, j, it)
         t.resizeColumnsToContents()
         t.horizontalHeader().setStretchLastSection(True)
-        t.setMinimumHeight(min(320, 32 * (len(linhas) + 2)))
+        _altura_das_linhas(t, 320)
         return t
 
     def _sair(self, acao: str) -> None:
