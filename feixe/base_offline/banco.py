@@ -26,6 +26,7 @@ psycopg2 importado na hora do uso (o CI roda sem ele).
 from __future__ import annotations
 
 import contextlib
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
@@ -86,13 +87,50 @@ def tipos(cur, camada: CamadaPacote) -> Tipos:
     cols = dict(cur.fetchall())
     srid = 0
     if camada.coluna_geom:
-        cur.execute("SELECT Find_SRID(%s, %s, %s)", (camada.esquema, camada.tabela_banco, camada.coluna_geom))
-        srid = int(cur.fetchone()[0] or 0)
+        # O SRID vem do tipo da coluna (`geometry(MultiLineString,4674)`), sem consultar o `geometry_columns`, que é
+        # lento num banco com muitas tabelas. Coluna sem SRID no tipo (restrição antiga): o `Find_SRID` de sempre.
+        srid = srid_do_tipo(cols.get(camada.coluna_geom))
+        if not srid:
+            cur.execute("SELECT Find_SRID(%s, %s, %s)", (camada.esquema, camada.tabela_banco, camada.coluna_geom))
+            srid = int(cur.fetchone()[0] or 0)
     return Tipos(cols, srid)
 
 
-def ler(cur, camada: CamadaPacote, chaves: Iterable[str], travar: bool = False) -> Dict[str, Linha]:
-    """chave -> linha atual no banco, das chaves dadas que ainda existem."""
+_SRID_DO_TIPO = re.compile(r"^(?:geometry|geography)\([^,()]+,\s*(\d+)\)$", re.IGNORECASE)
+
+
+def srid_do_tipo(tipo: Optional[str]) -> int:
+    """O SRID escrito no tipo da coluna (`format_type`), ou 0."""
+    m = _SRID_DO_TIPO.match((tipo or "").strip())
+    return int(m.group(1)) if m else 0
+
+
+def tipo_chave(cur, camada: CamadaPacote) -> Optional[str]:
+    """O tipo da coluna da chave no banco (`format_type`), ou None se ela não está lá."""
+    cur.execute(
+        "SELECT format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
+        "WHERE a.attrelid = (quote_ident(%s) || '.' || quote_ident(%s))::regclass AND a.attname = %s "
+        "AND a.attnum > 0 AND NOT a.attisdropped",
+        (camada.esquema, camada.tabela_banco, camada.chave),
+    )
+    r = cur.fetchone()
+    return r[0] if r else None
+
+
+def _onde_chave(camada: CamadaPacote, tipo: Optional[str], varias: bool) -> str:
+    """O filtro pela chave (com `%s` para uma chave ou, `varias`, para a lista delas, em texto). Com o tipo da coluna,
+    a chave do retrato é convertida para ele e o índice da chave primária é usado; comparar a coluna convertida para
+    texto lia a tabela inteira a cada consulta (e, com a lista, comparava cada linha com cada chave)."""
+    col = _ident(camada.chave)
+    if tipo:
+        return f"{col} = ANY(%s::{tipo}[])" if varias else f"{col} = %s::{tipo}"
+    return f"{col}::text = ANY(%s)" if varias else f"{col}::text = %s"
+
+
+def ler(cur, camada: CamadaPacote, chaves: Iterable[str], travar: bool = False,
+        tipo: Optional[str] = None) -> Dict[str, Linha]:  # fmt: skip
+    """chave -> linha atual no banco, das chaves dadas que ainda existem. `tipo`: o da coluna da chave
+    (`tipo_chave`), se já se sabe."""
     lista = sorted({c for c in chaves if c is not None})
     if not lista:
         return {}
@@ -100,12 +138,12 @@ def ler(cur, camada: CamadaPacote, chaves: Iterable[str], travar: bool = False) 
     sel = ", ".join([f"{_ident(camada.chave)}::text"] + [_ident(c) for c in cols])
     if camada.coluna_geom:
         sel += f", ST_AsBinary({_ident(camada.coluna_geom)})"
+    onde = _onde_chave(camada, tipo or tipo_chave(cur, camada), varias=True)
     saida: Dict[str, Linha] = {}
     for i in range(0, len(lista), 2000):
         lote = lista[i : i + 2000]
         cur.execute(
-            f"SELECT {sel} FROM {_tabela(camada)} WHERE {_ident(camada.chave)}::text = ANY(%s)"
-            + (" FOR UPDATE" if travar else ""),
+            f"SELECT {sel} FROM {_tabela(camada)} WHERE {onde}" + (" FOR UPDATE" if travar else ""),
             (lote,),
         )
         for r in cur.fetchall():
@@ -226,7 +264,8 @@ def _atualizar(cur, camada: CamadaPacote, t: Tipos, chave: str, linha: Linha, at
     if not sets:
         return False
     params.append(chave)
-    cur.execute(f"UPDATE {_tabela(camada)} SET {', '.join(sets)} WHERE {_ident(camada.chave)}::text = %s", params)
+    onde = _onde_chave(camada, t.colunas.get(camada.chave), varias=False)
+    cur.execute(f"UPDATE {_tabela(camada)} SET {', '.join(sets)} WHERE {onde}", params)
     return True
 
 
@@ -250,8 +289,9 @@ def igual_no_banco(cur, camada: CamadaPacote, t: Tipos, linha: Linha) -> Optiona
     return None
 
 
-def _apagar(cur, camada: CamadaPacote, chave: str) -> None:
-    cur.execute(f"DELETE FROM {_tabela(camada)} WHERE {_ident(camada.chave)}::text = %s", (chave,))
+def _apagar(cur, camada: CamadaPacote, chave: str, t: Optional[Tipos] = None) -> None:
+    onde = _onde_chave(camada, t.colunas.get(camada.chave) if t is not None else None, varias=False)
+    cur.execute(f"DELETE FROM {_tabela(camada)} WHERE {onde}", (chave,))
 
 
 def devolver(conn, planos: List[Plano], gravar: bool,
@@ -265,11 +305,13 @@ def devolver(conn, planos: List[Plano], gravar: bool,
         cur.execute("SET LOCAL lock_timeout = '15s'")
         for plano in planos:
             camada = plano.camada
+            contagem = res.aplicadas.setdefault(camada.tabela, {})
+            if not plano.operacoes:
+                continue  # camada sem nada a enviar: nem tipos nem leitura no banco
             t = tipos(cur, camada)
             conflitos = set(plano.conflitos)
             chaves = [op.chave for op in plano.operacoes if op.chave is not None]
-            atuais = ler(cur, camada, chaves, travar=gravar)
-            contagem = res.aplicadas.setdefault(camada.tabela, {})
+            atuais = ler(cur, camada, chaves, travar=gravar, tipo=t.colunas.get(camada.chave))
             for op in plano.operacoes:
                 if gravar and op.chave is not None and op.fid not in conflitos and op.tipo != REINSERIR:
                     r = plano.retrato.get(op.fid)
@@ -282,7 +324,7 @@ def devolver(conn, planos: List[Plano], gravar: bool,
                 try:
                     feito = True
                     if op.tipo == APAGAR:
-                        _apagar(cur, camada, op.chave)
+                        _apagar(cur, camada, op.chave, t)
                     elif op.tipo == ATUALIZAR:
                         atual = atuais.get(op.chave)
                         if atual is None:  # sumiu do banco (só num conflito escolhido): volta com a mesma chave
