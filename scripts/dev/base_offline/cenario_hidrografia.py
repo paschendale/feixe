@@ -9,7 +9,7 @@
    da outra pessoa, outro com a dela, que volta com a mesma chave). Confere id_usuario, sync_log e estilo.
 2. Controle de qualidade (etapa 112, atividades 7, 6 e 4 juntas): as amostras saem do padrão da etapa
    (`cq.gerar_padrao` por `cargas.preparar`); a Pessoa 3 (perfil V) recebe amostras das três atividades, e a Pessoa 4
-   (perfil S, que inclui o V) uma de cada. No modo Avaliar, com cada atividade ativa, a área do Levar trabalho tem de
+   (perfil S, que inclui o V) uma de cada. No modo Avaliar, com cada atividade ativa, a área do Modo Offline tem de
    ser a união das amostras da pessoa nas três. A Pessoa 3 registra ocorrências, como no QGIS, e sincroniza.
 3. Correção de inspeção (atividade 14, etapa 113): com as ocorrências não tratadas, o Feixe gera a carga da folha
    inteira; a Pessoa 1 trabalha offline (área = a folha) e devolve com duas recusas do SGBC: uma transição de situação
@@ -18,7 +18,7 @@
 4. Correção topológica (13, etapa 114) e revisão pontual do corte de massa d'água (10, etapa 117): cargas manuais da
    folha inteira, inseridas como o supervisor faz hoje. Área = a folha.
 5. Revisão pontual de nomes de insumo (11, etapa 116): pela grade; área = as células.
-6. Envio à GCQ (12, etapa 115): nada é levado; a mensagem diz que não há folhas na fila.
+6. Envio à GCQ (12, etapa 115): nada é convertido; a mensagem diz que não há folhas na fila.
 
 Uso: /Applications/QGIS-LTR.app/Contents/MacOS/bin/python3 scripts/dev/base_offline/cenario_hidrografia.py
 """
@@ -240,7 +240,7 @@ def _pessoa1_grade(bat, sup, p1, p2, st):
     if r["ok"] is not True:
         return
 
-    with res.passo(A, M, "Levar trabalho: área = as 3 células dela, sem a concluída nem as da Pessoa 2") as r:
+    with res.passo(A, M, "Modo Offline: área = as 3 células dela, sem a concluída nem as da Pessoa 2") as r:
         s = p1.trabalhar_offline("01-pessoa1-levar")
         assert s.gpkg, (s.mensagens, s.erro)
         cargas = sup.cargas(st["le"])
@@ -257,7 +257,7 @@ def _pessoa1_grade(bat, sup, p1, p2, st):
         assert QUEDA_P1 in c.chaves_na_camada(p1.camada(QUEDA))
         assert sorted(x.nome for x in s.camadas) == sorted(TABELAS) and all(x.editavel for x in s.camadas), s.camadas
         assert all(p1.camada(t).providerType() == "ogr" for t in TABELAS)
-        mapa = _mapa(bat, "02-pessoa1-area-grade.png", "Hidrografia · aquisição pela grade (15) · Levar trabalho",
+        mapa = _mapa(bat, "02-pessoa1-area-grade.png", "Hidrografia · aquisição pela grade (15) · Modo Offline",
                      [f"Pessoa 1: área = as 3 células pendentes dela + 4 km ({txt}); folhas {s.folhas}",
                       f"{len(chaves)} trechos no pacote; fora: a célula concluída (verde) e as da Pessoa 2 (cinza)."],
                      s.area, [("Cargas da Pessoa 1", minhas, AZUL),
@@ -523,9 +523,9 @@ def _correcao(bat, sup, p1):
 
 
 def _folha_inteira(bat, sup, p, le, A, M, n, rotulo):
-    """Levar trabalho numa carga da folha inteira: a área cobre a folha e é a folha + 4 km."""
+    """Modo Offline numa carga da folha inteira: a área cobre a folha e é a folha + 4 km."""
     res = bat.res
-    with res.passo(A, M, f"{p.rotulo}: Levar trabalho: área = a folha inteira") as r:
+    with res.passo(A, M, f"{p.rotulo}: Modo Offline: área = a folha inteira") as r:
         _abrir(p, A)
         s = p.trabalhar_offline(f"{n}-{p.slug}-levar-{A}")
         assert s.gpkg, (s.mensagens, s.erro)
@@ -537,7 +537,7 @@ def _folha_inteira(bat, sup, p, le, A, M, n, rotulo):
         chaves = c.chaves_na_camada(p.camada(TRECHO))
         no_banco = [x["id"] for x in c.linhas_base(ESQUEMA, TRECHO)]
         assert chaves == sorted(no_banco), (len(chaves), len(no_banco))
-        mapa = _mapa(bat, f"{n}-{p.slug}-area-folha-{A}.png", f"Hidrografia · {rotulo} · Levar trabalho",
+        mapa = _mapa(bat, f"{n}-{p.slug}-area-folha-{A}.png", f"Hidrografia · {rotulo} · Modo Offline",
                      [f"{p.rotulo}: área = a folha 2530 inteira + 4 km ({txt}); {len(chaves)} trechos no pacote",
                       f"folhas {s.folhas}"],
                      s.area, [(f"Carga da folha ({p.rotulo})", [x["wkb"] for x in cargas], AZUL)],
@@ -610,7 +610,7 @@ def _grade_nomes(bat, sup, p1):
         r["detalhe"] = f"{len(cargas)} cargas ({prep['geradas'][0]['gravadas'] if prep['geradas'] else prep}); {d}"
     if r["ok"] is not True:
         return
-    with res.passo(A, M, "Pessoa 1: Levar trabalho: área = as 2 células dela") as r:
+    with res.passo(A, M, "Pessoa 1: Modo Offline: área = as 2 células dela") as r:
         _abrir(p1, A)
         s = p1.trabalhar_offline("35-pessoa1-levar-11")
         assert s.gpkg, (s.mensagens, s.erro)
@@ -641,7 +641,7 @@ def _envio_gcq(bat, sup, p1):
         assert not sup.pendentes(p1.conta), sup.pendentes(p1.conta)
         r["detalhe"] = f"preparar: iniciadas {prep.get('iniciadas')}, avisos {prep.get('avisos')}"
     s = None
-    with res.passo(A, M, "Pessoa 1 (sem cargas): Levar trabalho: nada é levado") as r:
+    with res.passo(A, M, "Pessoa 1 (sem cargas): Modo Offline: nada é convertido") as r:
         _abrir(p1, None)
         s = p1.trabalhar_offline("50-pessoa1-envio-gcq")
         assert not s.gpkg and not s.vistos, (s.gpkg, s.vistos)
