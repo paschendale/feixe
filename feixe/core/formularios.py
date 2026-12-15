@@ -308,9 +308,9 @@ def folhas_cq(camada: QgsVectorLayer) -> None:
 
 # --- CQ: ocorrências (D3c) --------------------------------------------------------------------------------------------
 # A camada é a `cq_inspecao` do workspace, com a view `vw_ocorrencias_info` juntada pelo `uuid` (a registrada offline
-# ainda não tem id da CCAR). Do avaliador (`ocorrencias`): só a anotação edita, e a gravação sai do buffer do QGIS e
-# vai pela outbox (`core/edicao.py`). Para ciência (o operador autor) e correção (a revisão com "incluir correções"):
-# tudo só leitura; o Ciente é ação.
+# ainda não tem id da CCAR). Do avaliador (`ocorrencias`): só a anotação edita (e a ocorrência pode ser apagada), e a
+# gravação sai do buffer do QGIS e vai pela outbox (`core/edicao.py`). Para ciência (o operador autor) e correção (a
+# revisão com "incluir correções"): tudo só leitura; o Ciente é ação.
 def ocorrencias(camada: QgsVectorLayer, papel: str) -> None:
     _campo_expressao(camada, "folha_txt", "Lote", "\"folha_revisao\" || coalesce(' · ' || \"tema\", '')")
     _campo_expressao(

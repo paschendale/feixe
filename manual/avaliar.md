@@ -16,6 +16,7 @@ Quem tem amostras de controle de qualidade ganha o modo **Avaliar** nas camadas 
    - **Conforme** (Alt+Shift+K) grava e vai para a próxima;
    - **Não conforme** (Alt+Shift+X) pede uma observação curta, opcional, e vai para a próxima.
 5. Para marcar onde está o problema, **Registrar ocorrência** (Alt+Shift+O) liga uma ferramenta de ponto: clique dentro da amostra e escreva a anotação. Quando o lote tem plano de CQ para mais de um elemento, o diálogo também pede o **Elemento**, já com o da amostra marcado. A ferramenta fica ligada para a próxima ocorrência; Esc desliga.
+6. Para apagar uma ocorrência registrada por engano, ligue a edição da camada **Ocorrências**, selecione o ponto, apague a feição (Delete) e salve a edição. Na mesma edição dá para mudar a anotação pela tabela de atributos ou pelo formulário. Vale só para as ocorrências que você registrou e enquanto a etapa de CQ do lote estiver aberta; as outras mudanças (mover o ponto, criar ponto pela edição) são desfeitas com um aviso.
 
 Se durante a avaliação você vir um erro de outro elemento (por exemplo, um erro de comissão enquanto avalia a acurácia temporal), escolha esse elemento no diálogo. A ocorrência fica só no ponto: não conta em nenhuma amostra, não muda a conformidade e vai para a correção de inspeção e para a ciência de quem fez a carga, como as outras. Ela aparece na hora na camada **Ocorrências** do elemento que você está avaliando.
 

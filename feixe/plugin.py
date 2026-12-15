@@ -1615,28 +1615,48 @@ class FeixePlugin:
         ctx.publicar("cq", {"ocorrencia": uuid})
         return r
 
+    @staticmethod
+    def _apagar_ocorrencia(ctx, uuid):
+        """Como o DELETE da rota (`lq.apagar`: só a própria, com a passagem de CQ aberta), sem tocar no QGIS."""
+        ctx.exigir_pronto()
+        with ctx.local() as ex:
+            r = lq.apagar(ex, uuid)
+        ctx.publicar("cq", {"ocorrencia": uuid, "apagada": True})
+        return r
+
     def _antes_de_gravar_ocorrencias(self, camada):
-        """Ocorrências do avaliador (D3c): só a anotação muda pelo QGIS, e vai por `lq.editar` (só a própria, com a
-        passagem de CQ aberta); o resto sai do buffer com aviso."""
-        desejadas, outras = edicao.ler(camada, "anotacao", "uuid", edicao.texto)
+        """Ocorrências do avaliador (D3c): pelo QGIS mudam a anotação (`lq.editar`) e a ocorrência apagada
+        (`lq.apagar`), só na própria e com a passagem de CQ aberta; o resto sai do buffer com aviso. A recusa de uma
+        (de outra pessoa, etapa encerrada) vira aviso e a ocorrência volta à camada na recarga."""
+        desejadas, outras = edicao.ler(camada, "anotacao", "uuid", edicao.texto, apagar=True)
+        apagar = edicao.apagadas(camada, "uuid")
+        for uuid in apagar:
+            desejadas.pop(uuid, None)  # anotação de uma que vai ser apagada não importa
         if not edicao.esvaziar(camada):
             log.erro("edição de ocorrências: o buffer não esvaziou; o workspace vai recusar a gravação do OGR")
         if outras:
             self.iface.messageBar().pushMessage(
                 "Feixe",
-                "Nas ocorrências só a anotação muda pelo QGIS; as outras mudanças foram desfeitas. Para um ponto novo, "
-                "use Registrar ocorrência na barra do Feixe.",
+                "Nas ocorrências só a anotação muda pelo QGIS, e a ocorrência pode ser apagada; as outras mudanças "
+                "foram desfeitas. Para um ponto novo, use Registrar ocorrência na barra do Feixe.",
                 Qgis.Info,
                 8,
             )
-        feitas = 0
-        if desejadas and self._pronto():
+        feitas = apagadas = 0
+        if (desejadas or apagar) and self._pronto():
+            for uuid in apagar:
+                if self._executar(self._apagar_ocorrencia, uuid) is not None:
+                    apagadas += 1
             for uuid, anotacao in desejadas.items():
                 if self._executar(self._editar_ocorrencia, uuid, anotacao) is not None:
                     feitas += 1
+        textos = []
+        if apagadas:
+            textos.append("Ocorrência apagada." if apagadas == 1 else f"{apagadas} ocorrências apagadas.")
         if feitas:
-            texto = "Anotação gravada." if feitas == 1 else f"{feitas} anotações gravadas."
-            self.iface.messageBar().pushMessage("Feixe", texto, Qgis.Success, 4)
+            textos.append("Anotação gravada." if feitas == 1 else f"{feitas} anotações gravadas.")
+        if textos:
+            self.iface.messageBar().pushMessage("Feixe", " ".join(textos), Qgis.Success, 4)
         QTimer.singleShot(0, lambda: self._depois_de_gravar(camada, None))
 
     def _depois_de_gravar(self, camada, r):

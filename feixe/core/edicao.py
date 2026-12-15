@@ -16,8 +16,9 @@ campos e as ferramentas de edição de geometria deixariam; tudo isso também sa
 escapasse, os gatilhos de guarda do workspace (`sync/esquema.py`) recusariam a escrita do OGR no próprio arquivo: a
 garantia de que nada muda o workspace sem passar pela outbox não depende deste módulo.
 
-O mesmo vale para as camadas de ocorrências do avaliador (D3c): a única coisa que muda pelo QGIS é a anotação, que
-vai por `core/dados/local/cq.editar` (só a própria, com a passagem de CQ aberta). Ponto novo vem da ferramenta
+O mesmo vale para as camadas de ocorrências do avaliador (D3c): pelo QGIS mudam a anotação, que vai por
+`core/dados/local/cq.editar`, e a ocorrência apagada (ligar a edição, selecionar, apagar e salvar), que vai por
+`core/dados/local/cq.apagar`; as duas só na própria, com a passagem de CQ aberta. Ponto novo vem da ferramenta
 "Registrar ocorrência" da barra, não da edição da camada.
 
 Roda na thread principal (é chamado pelo sinal da camada).
@@ -25,9 +26,9 @@ Roda na thread principal (é chamado pelo sinal da camada).
 
 from __future__ import annotations
 
-from typing import Dict, Tuple
+from typing import Dict, List, Tuple
 
-from qgis.core import QgsVectorLayer
+from qgis.core import QgsFeatureRequest, QgsVectorLayer
 from qgis.PyQt.QtCore import QVariant
 
 CAMPO = "concluido"
@@ -39,10 +40,12 @@ def _valor(v):
     return v
 
 
-def ler(camada: QgsVectorLayer, campo: str = CAMPO, chave: str = "id", converter=bool) -> Tuple[Dict, bool]:
+def ler(
+    camada: QgsVectorLayer, campo: str = CAMPO, chave: str = "id", converter=bool, apagar: bool = False
+) -> Tuple[Dict, bool]:
     """O que o buffer de edição muda em `campo`, por feição ({`chave`: valor convertido}: em Minhas cargas, {id da
     carga: concluído}; nas ocorrências, {uuid: anotação}) e se há mais alguma mudança (outro campo, geometria, feição
-    nova ou apagada)."""
+    nova ou apagada). Com `apagar`, a feição apagada não conta como outra mudança: quem chama a lê por `apagadas`."""
     eb = camada.editBuffer()
     if eb is None:
         return {}, False
@@ -59,10 +62,27 @@ def ler(camada: QgsVectorLayer, campo: str = CAMPO, chave: str = "id", converter
             if id_feicao is not None:
                 desejadas[int(id_feicao) if chave == "id" else str(id_feicao)] = converter(_valor(v))
     outras = outras or bool(
-        eb.changedGeometries() or eb.addedFeatures() or eb.deletedFeatureIds() or eb.addedAttributes()
+        eb.changedGeometries() or eb.addedFeatures() or (eb.deletedFeatureIds() and not apagar) or eb.addedAttributes()
         or eb.deletedAttributeIds()
     )  # fmt: skip
     return desejadas, outras
+
+
+def apagadas(camada: QgsVectorLayer, chave: str = "uuid") -> List[str]:
+    """As feições que o buffer de edição apaga, pela `chave` (o uuid da ocorrência). A apagada já não sai da camada
+    (o buffer a esconde): lê do provedor, que ainda a tem. A feição nova apagada no mesmo buffer nunca chegou ao
+    provedor e fica de fora."""
+    eb = camada.editBuffer()
+    if eb is None:
+        return []
+    ids = [fid for fid in eb.deletedFeatureIds() if fid >= 0]
+    if not ids:
+        return []
+    req = QgsFeatureRequest().setFilterFids(ids)
+    req.setFlags(QgsFeatureRequest.NoGeometry)
+    req.setSubsetOfAttributes([chave], camada.fields())
+    vistas = (_valor(f[chave]) for f in camada.dataProvider().getFeatures(req))
+    return sorted(str(v) for v in vistas if v is not None)
 
 
 def esvaziar(camada: QgsVectorLayer) -> bool:
