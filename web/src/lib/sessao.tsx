@@ -60,3 +60,8 @@ export function useSessao(): Sessao {
 export function useCienciaLigada(): boolean {
   return useSessao().status?.recursos?.ciencia ?? false
 }
+
+// Base offline (Levar trabalho) ligada no Feixe? Desligada no build até o piloto; liga numa máquina pela chave local.
+export function useBaseOfflineLigada(): boolean {
+  return useSessao().status?.recursos?.base_offline ?? false
+}
