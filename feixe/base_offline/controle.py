@@ -33,7 +33,7 @@ import uuid as uuidmod
 from typing import Dict, List, Optional, Tuple
 
 from qgis.core import Qgis, QgsCoordinateTransform, QgsGeometry, QgsProject, QgsRectangle
-from qgis.PyQt.QtCore import QObject, Qt, pyqtSignal
+from qgis.PyQt.QtCore import QObject, Qt, QTimer, pyqtSignal
 from qgis.PyQt.QtWidgets import QApplication, QFileDialog, QMessageBox, QProgressDialog, QPushButton
 
 from ..core import camadas as feixe_camadas
@@ -116,6 +116,14 @@ def _travado(ws):
     """A trava do workspace (a mesma das transações do plugin), para a cópia não pegar o meio de uma escrita."""
     trava = getattr(ws, "_trava", None)
     return trava if trava is not None else contextlib.nullcontext()
+
+
+def _fechar_edicao(camada) -> bool:
+    """Fecha a edição de uma camada sem alteração pendente (antes de trocar a fonte ou travar a camada). False se ela
+    continua em edição (com alteração não salva)."""
+    if camada.isEditable() and not camada.isModified():
+        camada.rollBack()
+    return not camada.isEditable()
 
 
 def _mesmo_arquivo(a: Optional[str], b: Optional[str]) -> bool:
@@ -1078,28 +1086,52 @@ class BaseOffline:
         return prj.fonte_nesta_maquina(c.fonte, conta, authcfg)
 
     def _voltar_camadas(self, gpkg: Optional[str]) -> None:
-        """As camadas do pacote voltam a ler o banco (a cópia do projeto continua sendo o projeto aberto) e a marca de
-        offline sai do projeto. Idempotente: no Devolver retomado, o que já voltou fica como está."""
+        """As camadas do pacote voltam a ler o banco (o projeto aberto continua o mesmo) e a marca de offline sai do
+        projeto, que é gravado depois (`_salvar_depois`). Idempotente: no Devolver retomado, o que já voltou fica como
+        está."""
         cred = self.p.credenciais_efetivas() if self.p.pacote_ativo() is not None else None
+        trocadas = []
         if gpkg and os.path.isfile(gpkg):
             for c in pac.camadas(gpkg):
                 camada = self._camada(c)
                 if camada is None or not prj.no_pacote(camada, gpkg):
                     continue
+                if not _fechar_edicao(camada):
+                    log.erro(f"base offline: {camada.name()} continua em edição: fica no pacote")
+                    continue
                 fonte = self._fonte_da_volta(c)
                 if cred is not None:
                     prj.lembrar_senha(fonte, cred[1])
                 prj.para_o_banco(camada, c, fonte)
+                trocadas.append(camada.id())
             try:
                 pac.marcar_info(gpkg, "devolvido_em", portatil.agora_iso())
             except Exception as e:  # noqa: BLE001
                 log.erro(f"base offline: marcar devolvido: {e}")
         if prj.ler_propriedade() is not None:
             prj.apagar_propriedade()
-            self._salvar_projeto()
+            self._salvar_depois(trocadas)
         self.indicadores.limpar()
         self._fundo = {}
         self.atualizar()
+
+    def _salvar_depois(self, trocadas: List[str], ms: int = 200) -> None:
+        """Grava o projeto depois que o QGIS processou a troca das fontes (`trocadas`: os ids das camadas), nunca na
+        mesma pilha do `setDataSource` (no Windows, `QgsProject.write()` logo depois dele derrubou o QGIS). Outro
+        projeto aberto nesse meio tempo, ou uma dessas camadas de novo em edição: não grava."""
+        arquivo = QgsProject.instance().fileName()
+
+        def salvar() -> None:
+            proj = QgsProject.instance()
+            if not arquivo or proj.fileName() != arquivo:
+                return
+            camadas = [proj.mapLayer(i) for i in trocadas]
+            if any(c is not None and c.isEditable() for c in camadas):
+                log.erro("base offline: projeto não gravado depois da volta das camadas: camada em edição")
+                return
+            self._salvar_projeto()
+
+        QTimer.singleShot(ms, salvar)
 
     def _fechar(self, gpkg: str) -> None:
         """Pacote antigo (em ~/.feixe) devolvido: as camadas voltam e ele sai do registro."""
