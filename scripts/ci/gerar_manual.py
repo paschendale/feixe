@@ -34,7 +34,7 @@ GRUPOS: List[Tuple[str, List[str]]] = [
     ("Execução", ["atividade", "proxima", "concluir", "desfazer", "pular"]),
     ("Controle de qualidade", ["proxima_amostra", "conforme", "nao_conforme", "ocorrencia"]),
     ("Ciência e correção", ["ciente", "proxima_ocorrencia", "tratada"]),
-    ("Base offline", ["trabalhar_offline", "devolver"]),
+    ("Modo Offline", ["trabalhar_offline", "devolver"]),
     ("Suporte", ["diagnostico"]),
 ]
 
@@ -55,7 +55,7 @@ def _ciencia_ligada() -> bool:
 
 
 def grupos_da_tabela() -> List[Tuple[str, List[str]]]:
-    grupos = GRUPOS if _chave("BASE_OFFLINE") else [(g, cs) for g, cs in GRUPOS if g != "Base offline"]
+    grupos = GRUPOS if _chave("BASE_OFFLINE") else [(g, cs) for g, cs in GRUPOS if g != "Modo Offline"]
     if _ciencia_ligada():
         return grupos
     return [("Correção" if g == "Ciência e correção" else g, [c for c in cs if c != "ciente"]) for g, cs in grupos]

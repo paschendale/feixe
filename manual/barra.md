@@ -1,6 +1,6 @@
 ---
 titulo: A barra e os atalhos
-ordem: 8
+ordem: 9
 ---
 
 # A barra e os atalhos

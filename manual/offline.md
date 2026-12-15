@@ -7,6 +7,8 @@ ordem: 7
 
 O Feixe guarda no computador de cada pessoa uma cópia do trabalho dela: as cargas, a fila, as amostras e as ocorrências. Tudo o que quem executa ou avalia faz é gravado primeiro nessa cópia, e o Feixe envia ao banco em segundo plano. Por isso a barra responde na hora, com ou sem rede.
 
+Isso é automático: não é preciso clicar em nada. Mas vale só para as cargas, as amostras e as ocorrências, não para as camadas do mapa que você edita. Para editar essas camadas fora da rede do IBGE, no mesmo computador ou em outro, com a pasta num pendrive, use o [Modo Offline](modo-offline.html), se o supervisor o liberou para você.
+
 ## Sem rede
 
 - O ponto do botão **Conectar** fica laranja e o QGIS avisa que o Feixe está offline.
