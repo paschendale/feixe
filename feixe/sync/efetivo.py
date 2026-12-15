@@ -58,6 +58,10 @@ class WorkspaceEfetivo:
         conta = self.conta.conta(self.amb)
         return wsmod.caminho(self.amb.nome, conta, self._raiz) if conta else None
 
+    def caminho_da_maquina(self, conta: str) -> str:
+        """O arquivo do workspace de uma conta em `~/.feixe` desta máquina (exista ou não), com ou sem pacote aberto."""
+        return wsmod.caminho(self.amb.nome, conta, self._raiz)
+
     def _vale(self, conta: str, caminho: str) -> bool:
         ws = self._ws
         return ws is not None and ws.usuario == conta and _mesmo_arquivo(ws.caminho, caminho)

@@ -20,6 +20,7 @@ from qgis.PyQt.QtCore import QObject, QTimer, QUrl, pyqtSignal
 from qgis.PyQt.QtGui import QDesktopServices
 from qgis.PyQt.QtWidgets import QFileDialog, QLabel, QMessageBox, QPushButton
 
+from .base_offline.devolucao import envio_liberado
 from .core import ambiente as ambmod
 from .core import atualizacao as at
 from .core import camadas, config, contas_dev, db, diagnostico, dispatch, edicao, log, recursos, troca
@@ -131,6 +132,8 @@ class FeixePlugin:
             alcancavel=lambda: db.alcancavel(self.amb),
             ao_terminar=self._sincronizacao_terminou,
             ao_comecar=lambda est: self.broker.publicar("sincronizacao", est),
+            # A outbox de uma pasta portátil só vai depois que a base dela voltou ao banco (Devolver: base primeiro).
+            pode_enviar=lambda ws: not getattr(ws, "portatil", False) or envio_liberado(ws.caminho),
         )
         self.trabalhador = Trabalhador(self._sincronizar_fundo)
         self.sincronizacao = {}
@@ -349,9 +352,12 @@ class FeixePlugin:
         # O grupo guarda a versão que o montou (D-218). Montando só um modo num grupo de outra versão, não marca: os
         # outros modos continuam velhos, e a recarga (`_recarregar_se_atualizou`) ainda tem de passar.
         marcar = not modos or not camadas.montado_por_outra_versao(versao_plugin())
+        authcfg = self.authcfg_efetivo()
+        if not authcfg and self.conta.pacote is not None:
+            supervisao = None  # pacote de outra conta: sem a Supervisão, como sem a CCAR (ver `authcfg_efetivo`)
         r = camadas.montar(
             self.amb,
-            config.authcfg_id(self.amb),
+            authcfg,
             eu,
             responsaveis,
             supervisao,
@@ -534,6 +540,22 @@ class FeixePlugin:
             cred = self.conta.credenciais(self.amb)
         return cred
 
+    def authcfg_efetivo(self) -> str:
+        """O authcfg para as camadas PostGIS que o Feixe monta (Supervisão, camadas base do Feedback do CQ): o do Feixe
+        desta máquina, só quando a conta efetiva é a conta configurada nela. Com um pacote portátil de outra conta,
+        vazio: essas camadas ficam de fora (a Supervisão como sem a CCAR, o Feedback só com as ocorrências), porque a
+        fonte delas iria com a conta da máquina, e a conta do pacote não tem authcfg (a senha fica só na memória, e
+        gravá-la na fonte a poria no arquivo do projeto)."""
+        cid = config.authcfg_id(self.amb)
+        if not cid or self.conta.pacote is None:
+            return cid
+        maquina = self.conta.maquina(self.amb)
+        return cid if maquina and maquina[0] == self.conta.pacote.conta else ""
+
+    def workspace_da_maquina(self, conta: str) -> str:
+        """O caminho do workspace de uma conta em ~/.feixe desta máquina (exista ele ou não)."""
+        return self._wse.caminho_da_maquina(conta)
+
     def pedir_senha_do_pacote(self) -> bool:
         """A senha da conta do pacote aberto, pelo diálogo do Feixe com a conta preenchida e fixa; testada no banco e
         guardada só na memória (nem arquivo, nem Authentication Manager) até o QGIS fechar. Na thread principal.
@@ -682,6 +704,11 @@ class FeixePlugin:
             self._trabalho_chegou()
         for aviso in est.get("avisos") or []:
             self.iface.messageBar().pushMessage("Feixe", aviso, Qgis.Warning, 10)
+        if self.base is not None and not est.get("em_andamento"):
+            try:  # pasta portátil com a base já devolvida: outbox vazia agora fecha o Devolver
+                self.base.sincronizou(est)
+            except Exception as e:  # noqa: BLE001
+                log.erro(f"base offline: depois da sincronização: {e}")
 
     def _avisar_rede(self, online):
         """Na troca de online para offline e de volta, um aviso só, na barra de mensagens e no painel (sem repetir a
@@ -1310,7 +1337,7 @@ class FeixePlugin:
             except Exception as e:  # noqa: BLE001 - a base é extra: as ocorrências vêm mesmo assim
                 log.erro(f"camadas base do feedback: {e}")
         try:
-            r = camadas.montar_feedback(self._ws.caminho, self.amb, config.authcfg_id(self.amb), base)
+            r = camadas.montar_feedback(self._ws.caminho, self.amb, self.authcfg_efetivo(), base)
         except Exception as e:  # noqa: BLE001
             log.erro(f"feedback do CQ: {e}")
             return None
@@ -1346,7 +1373,7 @@ class FeixePlugin:
         """Ligou outro subgrupo da Supervisão na árvore: ele fica o único ligado e, se estava vazio, ganha as camadas
         da CCAR agora (D-197). Sem a CCAR, fica vazio, com o aviso."""
         try:
-            rotulo = camadas.acompanhar_supervisao(self.amb, config.authcfg_id(self.amb))
+            rotulo = camadas.acompanhar_supervisao(self.amb, self.authcfg_efetivo())
         except Exception as e:  # noqa: BLE001 - CCAR fora ou credencial: o subgrupo fica vazio, com o aviso
             log.erro(f"supervisão: {e}")
             self.iface.messageBar().pushMessage(

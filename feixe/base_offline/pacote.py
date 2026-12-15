@@ -210,3 +210,15 @@ def escolher(gpkg: str, tabela: str, fid: int, escolha: Optional[str]) -> None:
             conn.execute(
                 "INSERT OR REPLACE INTO feixe_escolha (tabela, fid, escolha) VALUES (?, ?, ?)", (tabela, fid, escolha)
             )
+
+
+def limpar_escolhas(gpkg: str, tabela: str) -> None:
+    """Depois de gravar: as escolhas já foram usadas (o retrato novo não tem mais conflito)."""
+    with abrir(gpkg, escrita=True) as conn:
+        conn.execute("DELETE FROM feixe_escolha WHERE tabela = ?", (tabela,))
+
+
+def marcar_info(gpkg: str, chave: str, valor: Any) -> None:
+    with abrir(gpkg, escrita=True) as conn:
+        conn.execute("INSERT OR REPLACE INTO feixe_pacote (chave, valor) VALUES (?, ?)",
+                     (chave, json.dumps(valor, ensure_ascii=False)))  # fmt: skip

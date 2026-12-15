@@ -75,8 +75,8 @@ def linha_conflitos(conflitos: int, pendentes: int) -> str:
     if not pendentes:
         return "O conflito já tem escolha." if conflitos == 1 else f"Os {conflitos} conflitos já têm escolha."
     if conflitos == 1:
-        return "Outra pessoa também mudou uma feição sua: escolha qual versão fica."
-    return f"{pendentes} de {conflitos} feições mudadas também por outra pessoa esperam a sua escolha."
+        return "Uma feição sua também mudou no banco: escolha qual versão fica."
+    return f"{pendentes} de {conflitos} feições que também mudaram no banco esperam a sua escolha."
 
 
 def linha_recusas(recusas: int, abertas: int) -> str:
@@ -95,12 +95,17 @@ def no_banco(mudaram: int, conflitos: int) -> str:
     return "nada mudou"
 
 
+# Quem mudou no banco pode ser outra pessoa ou a própria pessoa, em outro computador (o projeto original continua no
+# banco enquanto a pasta está fora): o texto não diz quem.
+_QUEM = "depois que você levou o trabalho offline (por outra pessoa ou por você, em outro computador)"
+
+
 def pergunta_conflito(c: Conflito, camada: str) -> str:
     if c.minha == APAGADA:
-        return f"Você apagou esta feição de {camada}, e outra pessoa a mudou. Qual fica?"
+        return f"Você apagou esta feição de {camada}, e ela mudou no banco {_QUEM}. Qual fica?"
     if c.outra == APAGADA:
-        return f"Outra pessoa apagou esta feição de {camada}, que você mudou. Qual fica?"
-    return f"Outra pessoa também mudou esta feição de {camada}. Qual fica?"
+        return f"Esta feição de {camada}, que você mudou, foi apagada no banco {_QUEM}. Qual fica?"
+    return f"Esta feição de {camada} também mudou no banco {_QUEM}. Qual fica?"
 
 
 _OPERACAO = {INSERIR: "criar", REINSERIR: "criar", ATUALIZAR: "alterar", APAGAR: "apagar"}
@@ -120,7 +125,7 @@ def minha_rotulo(c: Conflito) -> str:
 
 
 def outra_rotulo(c: Conflito) -> str:
-    return "A da outra pessoa (apagada)" if c.outra == APAGADA else "A da outra pessoa"
+    return "A do banco (apagada)" if c.outra == APAGADA else "A do banco"
 
 
 # --- pasta portátil -------------------------------------------------------------------------------------------------
@@ -178,3 +183,47 @@ def pastas_fora(nomes: List[str], quando: str) -> str:
 
 
 ABRIR_OFFLINE = "Abrir o trabalho offline"
+
+
+# --- Devolver da pasta portátil -------------------------------------------------------------------------------------
+ABRIR_ORIGINAL = "Abrir o projeto original"
+JA_VOLTOU = "Este trabalho offline já voltou ao banco."
+MUDARAM_AGORA = "Feições suas mudaram no banco agora há pouco. Escolha qual versão fica."
+
+
+def grava_com(conta: Optional[str]) -> str:
+    return f"grava com a conta {conta}" if conta else "grava com o seu login"
+
+
+def copia_antiga(quando: str, maquina: str) -> str:
+    """A marca do banco é de outra cópia da pasta. `quando`: " em 14/12/2026 às 16:05" (`portatil.quando`)."""
+    no = f" (no computador {maquina})" if maquina else ""
+    return (f"Este trabalho offline já voltou ao banco{quando}{no}. Esta cópia da pasta é antiga e não é devolvida "
+            "de novo. As camadas voltaram a ler o banco; o que foi feito nesta cópia ficou só no arquivo "
+            "dela.")  # fmt: skip
+
+
+def sem_banco_feixe() -> str:
+    return ("O banco do Feixe não respondeu, e sem ele não dá para conferir se este trabalho offline já voltou. "
+            "Nada foi gravado. Tente de novo na rede do IBGE.")  # fmt: skip
+
+
+def ja_tinha_voltado() -> str:
+    return "A base deste trabalho offline já tinha voltado ao banco. O Feixe só terminou de fechar a pasta."
+
+
+def falta_cargas(n: int) -> str:
+    return (f"A base voltou ao banco. Falta enviar {_n(n, 'alteração das cargas', 'alterações das cargas')}; o Feixe "
+            "tenta de novo sozinho enquanto este projeto estiver aberto.")  # fmt: skip
+
+
+def falta_cargas_ao_abrir(n: int) -> str:
+    falta = _n(n, "alteração das cargas", "alterações das cargas")
+    return (
+        f"A base deste trabalho offline já voltou ao banco. Falta enviar {falta}; o Feixe envia quando o banco "
+        "responder."
+    )
+
+
+def pasta_devolvida() -> str:
+    return "O trabalho offline terminou de voltar ao banco. O projeto aberto continua sendo a cópia da pasta."

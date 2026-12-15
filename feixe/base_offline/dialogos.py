@@ -1,7 +1,8 @@
-"""Diálogos Qt da base offline: Trabalhar offline, Devolver, Escolher (conflito) e as recusas do banco.
+"""Diálogos Qt da base offline: Trabalhar offline, Devolver, Escolher (conflito), as recusas do banco e o resumo do
+fim do Devolver.
 
-Pouco texto de propósito. O conflito é uma pergunta, duas imagens grandes para clicar ("A minha" e "A da outra
-pessoa"), Ver no mapa e Confirmar; a escolha vale para a feição inteira. A recusa é a regra do banco numa frase, Ver
+Pouco texto de propósito. O conflito é uma pergunta, duas imagens grandes para clicar ("A minha" e "A do banco"), Ver
+no mapa e Confirmar; a escolha vale para a feição inteira. A recusa é a regra do banco numa frase, Ver
 no mapa e duas saídas: Corrigir (vai até a feição no pacote) ou Desfazer a minha alteração (fica a do banco).
 """
 
@@ -388,3 +389,33 @@ def escolher(parent, itens: List[Dict]) -> Optional[Dict[int, str]]:
 
 
 Chamada = Callable[[], None]
+
+
+# --- resumo do fim do Devolver --------------------------------------------------------------------------------------
+class DialogoResumo(QDialog):
+    """O que voltou ao banco: a base por camada e as cargas por folha, em frases curtas. `abrir_original`: o botão
+    Abrir o projeto original (quando ele existe neste computador)."""
+
+    def __init__(self, parent, titulo: str, base: List[str], folhas: List[str], pendentes: List[str],
+                 abrir_original: Optional[Callable[[], None]] = None):  # fmt: skip
+        super().__init__(parent)
+        self.setWindowTitle("Feixe — Devolver")
+        self.setMinimumWidth(560)
+        lay = QVBoxLayout(self)
+        lay.addWidget(_rotulo(titulo, negrito=True, cor=LARANJA if pendentes else VERDE))
+        for cabeca, frases in (("Base", base), ("Cargas", folhas)):
+            lay.addWidget(_rotulo(cabeca, negrito=True))
+            for f in frases:
+                lay.addWidget(_rotulo(f"• {f}"))
+        for f in pendentes:
+            lay.addWidget(_rotulo(f, cor=LARANJA))
+        botoes = QHBoxLayout()
+        botoes.addStretch(1)
+        if abrir_original is not None:
+            b = QPushButton(textos.ABRIR_ORIGINAL)
+            b.clicked.connect(lambda: (self.accept(), abrir_original()))
+            botoes.addWidget(b)
+        fechar = _botao("Fechar", AZUL)
+        fechar.clicked.connect(self.accept)
+        botoes.addWidget(fechar)
+        lay.addLayout(botoes)

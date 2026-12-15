@@ -193,9 +193,17 @@ def test_pergunta_do_conflito_e_frase_da_recusa():
 
     c = d.Conflito(1, "1", d.ALTERADA, d.ALTERADA)
     assert t.pergunta_conflito(c, "hid_massa_dagua_a") == (
-        "Outra pessoa também mudou esta feição de hid_massa_dagua_a. Qual fica?"
+        "Esta feição de hid_massa_dagua_a também mudou no banco depois que você levou o trabalho offline (por outra "
+        "pessoa ou por você, em outro computador). Qual fica?"
     )
-    assert "apagou" in t.pergunta_conflito(d.Conflito(1, "1", d.ALTERADA, d.APAGADA), "x")
+    assert "foi apagada no banco" in t.pergunta_conflito(d.Conflito(1, "1", d.ALTERADA, d.APAGADA), "x")
+    assert "Você apagou" in t.pergunta_conflito(d.Conflito(1, "1", d.APAGADA, d.ALTERADA), "x")
+    # neutro: quem mudou no banco pode ser a própria pessoa, em outro computador
+    for minha, outra in ((d.ALTERADA, d.ALTERADA), (d.ALTERADA, d.APAGADA), (d.APAGADA, d.ALTERADA)):
+        assert not t.pergunta_conflito(d.Conflito(1, "1", minha, outra), "x").startswith("Outra pessoa")
+    assert t.outra_rotulo(c) == "A do banco"
+    assert t.outra_rotulo(d.Conflito(1, "1", d.ALTERADA, d.APAGADA)) == "A do banco (apagada)"
+    assert "outra pessoa" not in t.linha_conflitos(1, 1).lower()
     assert t.minha_rotulo(d.Conflito(1, "1", d.APAGADA, d.ALTERADA)) == "A minha (apagada)"
     frase = t.frase_recusa(
         d.APAGAR, "lml_posic_geo_localidade_p",

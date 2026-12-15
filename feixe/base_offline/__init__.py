@@ -11,6 +11,9 @@ bloqueado no banco: os choques são resolvidos na volta, feição por feição.
 - `portatil`: a pasta portátil: `feixe/pacote.json`, a cópia do workspace e a validação ao abrir (puro Python).
 - `pastas`: os insumos de arquivo do projeto na pasta portátil: inventariar, copiar e repontar.
 - `banco`: leitura das linhas no banco e o ensaio/gravação do Devolver, pelo psycopg2.
+- `marca`: a marca de pacote devolvido no `mapcartacomp.sync_log`, para a base nunca voltar duas vezes.
+- `devolucao`: o Devolver da pasta portátil (base primeiro, depois as cargas), o estado e a retomada (puro Python).
+- `resumo`: o resumo do fim do Devolver, por folha (puro Python).
 - `projeto`: o que toca o QGIS: detectar as camadas, a área, copiar, trocar a fonte e o indicador.
 - `dialogos`: os diálogos Qt (Trabalhar offline, Devolver, Escolher).
 - `controle`: liga tudo à barra e ao plugin.

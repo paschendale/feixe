@@ -10,9 +10,9 @@ Layout da pasta (`<Projeto>-offline-<AAAAMMDD>[-N]/`)::
     insumos/... externos/...   os insumos de arquivo (`pastas`)
 
 O `pacote.json` diz de quem é a pasta (conta, ambiente), com que Feixe e esquema do workspace ela foi feita, de onde
-veio (projeto e computador de origem) e em que estado está (`offline` ou `devolvido`). Ao abrir, a pasta só vale com o
-mesmo ambiente do build e um esquema que este Feixe abre sem recriar o workspace: o workspace da pasta tem o trabalho
-feito offline, e recriá-lo sem o banco o esvaziaria.
+veio (projeto e computador de origem) e em que estado está (`offline`, `devolvendo` ou `devolvido`; ver `devolucao`).
+Ao abrir, a pasta só vale com o mesmo ambiente do build e um esquema que este Feixe abre sem recriar o workspace: o
+workspace da pasta tem o trabalho feito offline, e recriá-lo sem o banco o esvaziaria.
 
 Puro Python (sqlite3 e json), para os testes rodarem sem o QGIS.
 """
@@ -37,7 +37,7 @@ BASE = "base_offline.gpkg"
 FORMATO = 1  # do pacote.json: sobe quando um Feixe mais velho não souber ler o que mudou
 
 OFFLINE = "offline"
-DEVOLVENDO = "devolvendo"  # reservado para o Devolver novo: a pasta continua de pé até terminar
+DEVOLVENDO = "devolvendo"  # o Devolver começou (`devolucao`): a pasta continua de pé até a base e as cargas voltarem
 DEVOLVIDO = "devolvido"
 
 # Resultado de `validar`

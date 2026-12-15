@@ -12,14 +12,17 @@ insumos de arquivo (`pastas`), o workspace do Feixe e o pacote da base; o projet
 conta e o workspace da pasta (`plugin.usar_pacote`). Abrir a cópia em qualquer computador valida o `pacote.json` e
 faz o mesmo; fechar o projeto ou abrir outro volta à conta e ao workspace da máquina (`plugin.largar_pacote`).
 
+Devolver da pasta portátil (`devolucao`): a base primeiro, com a conta do pacote e a marca de devolvido no banco do
+Feixe (`marca`), depois as cargas da pasta pela sincronização do plugin; as camadas voltam ao banco assim que a base
+foi gravada, e a pasta fica `devolvida` quando a outbox dela esvazia (no fim do Devolver ou numa sincronização de
+segundo plano, `sincronizou`). No fim, o resumo por folha (`resumo`).
+
 O resto roda na thread principal.
 """
 
 from __future__ import annotations
 
 import contextlib
-import datetime as dt
-import json
 import os
 import shutil
 import socket
@@ -39,7 +42,8 @@ from ..core.dados.local import base as lbase
 from ..core.dados.local import grupos as lgrupos
 from ..core.versao import versao_plugin
 from ..sync import esquema
-from . import banco, dialogos, pastas, portatil, registro, textos
+from ..sync import workspace as wsmod
+from . import banco, devolucao, dialogos, marca, pastas, portatil, registro, resumo, textos
 from . import diferencas as dif
 from . import pacote as pac
 from . import projeto as prj
@@ -98,6 +102,7 @@ class BaseOffline:
         self._trava = threading.Lock()
         self._fundo: Dict[str, Dict] = {}  # chave da conexão -> params sem perguntar (para o teste em segundo plano)
         self._estado = {"gpkg": None, "alteracoes": 0, "folhas": 0, "recusas": 0, "pronto": False}
+        self._devolvendo = False
         QgsProject.instance().cleared.connect(self.projeto_fechado)
 
     # --- utilidades -------------------------------------------------------------------------------------------------
@@ -132,13 +137,16 @@ class BaseOffline:
     def _params(self, conexoes: List[Dict], perguntar: bool = True) -> Optional[Dict[str, Dict]]:
         # Conta efetiva (a do pacote portátil aberto, senão a da máquina). Perguntando (Devolver, na thread principal),
         # a senha da conta do pacote que falta é pedida pelo diálogo do Feixe; em segundo plano, nunca.
+        # Numa pasta portátil a base vai sempre com a conta do pacote (`conta_fixa`), nunca com a da máquina.
         cred = self.p.credenciais_efetivas(pedir=perguntar)
+        fixa = self._usuario() if self.p.pacote_ativo() is not None else None
         saida = {}
         for c in conexoes:
             chave = prj.chave_conexao(c)
             if chave in saida:
                 continue
-            p = prj.params_conexao(c, self.amb, cred, perguntar=perguntar, senha_fonte=c.get("_senha", ""))
+            p = prj.params_conexao(c, self.amb, cred, perguntar=perguntar, senha_fonte=c.get("_senha", ""),
+                                   conta_fixa=fixa)  # fmt: skip
             if p is None:
                 return None
             saida[chave] = p
@@ -556,18 +564,55 @@ class BaseOffline:
         canvas.refresh()
         canvas.flashGeometries(geoms, camada.crs())
 
+    def _pasta_ativa(self) -> Optional[str]:
+        """A pasta portátil do projeto aberto, se o pacote dela é o que vale agora."""
+        if self.p.pacote_ativo() is None:
+            return None
+        return portatil.pasta_do_projeto(QgsProject.instance().fileName())
+
     def devolver(self) -> None:
+        pasta = self._pasta_ativa()
+        if pasta is not None:
+            self._devolver_pasta(pasta)
+            return
         gpkg = self.gpkg_ativo()
         if not gpkg:
             return
         levadas = pac.camadas(gpkg)
-        abertas = prj.em_edicao([x for x in (self._camada(c) for c in levadas) if x is not None])
-        if abertas:
-            self._avisar(f"Salve as edições antes de devolver: {', '.join(abertas)}.", Qgis.Warning, 12)
+        if not self._sem_edicao_aberta(levadas):
             return
         params = self._params([c.conexao for c in levadas if c.editavel])
         if params is None:
             return
+        uid = pac.info(gpkg).get("pacote")
+        try:  # pacote antigo (em ~/.feixe): a marca vale se o banco do Feixe responde, sem barrar se não responde
+            m = self._consultar_marca(uid, self.p.credenciais_efetivas()) if uid else None
+        except Exception as e:  # noqa: BLE001
+            log.erro(f"base offline: consultar a marca de devolvido: {e}")
+            m = None
+        if m is not None:  # a base deste pacote já voltou (a queda foi depois do commit): só fecha
+            self._fechar(gpkg)
+            self._avisar(textos.ja_tinha_voltado(), Qgis.Info, 12)
+            return
+        resultados = self._ciclo_base(gpkg, levadas, params, uid, str(uuidmod.uuid4()), lambda: None)
+        if not resultados:
+            return
+        _analise, res = resultados
+        total = sum(r.total for r in res)
+        n_camadas = sum(1 for _c, _r, d, _e, _l in _analise if d.alteracoes)
+        self._fechar(gpkg)
+        self._avisar(textos.devolvido(total, n_camadas), Qgis.Success, 12)
+
+    def _sem_edicao_aberta(self, levadas: List[pac.CamadaPacote]) -> bool:
+        abertas = prj.em_edicao([x for x in (self._camada(c) for c in levadas) if x is not None])
+        if abertas:
+            self._avisar(f"Salve as edições antes de devolver: {', '.join(abertas)}.", Qgis.Warning, 12)
+            return False
+        return True
+
+    def _ciclo_base(self, gpkg, levadas, params, uid, id_devolucao, antes_de_gravar):
+        """Ensaio, diálogo, escolhas, recusas e gravação da base, até gravar ou a pessoa sair. Volta (análise,
+        resultados) se gravou; None se não. `JaDevolvido` sobe da gravação."""
         while True:
             QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
@@ -575,7 +620,7 @@ class BaseOffline:
             except Exception as e:  # noqa: BLE001
                 QApplication.restoreOverrideCursor()
                 self._avisar(f"O banco não respondeu: {e}", Qgis.Warning, 12)
-                return
+                return None
             QApplication.restoreOverrideCursor()
             acao = self._dialogo_devolver(gpkg, levadas, analise, recusas)
             if acao == dialogos.DialogoDevolver.ESCOLHER:
@@ -583,15 +628,20 @@ class BaseOffline:
                 continue
             if acao == dialogos.DialogoDevolver.RECUSAS:
                 if self._recusas(gpkg, analise, recusas):
-                    return  # foi corrigir no mapa
+                    return None  # foi corrigir no mapa
                 continue
             if acao == dialogos.DialogoDevolver.MAPA:
                 self._selecionar_alteracoes(analise)
-                return
+                return None
             if acao != dialogos.DialogoDevolver.DEVOLVER:
-                return
-            if self._gravar(gpkg, levadas, params, analise):
-                return
+                return None
+            antes_de_gravar()
+            feito = self._gravar(gpkg, params, analise, uid, id_devolucao)
+            if feito is True:
+                return None  # erro, já avisado
+            if feito is False:
+                continue  # conflito novo ou recusa: de novo o diálogo
+            return analise, feito
 
     def _dialogo_devolver(self, gpkg, levadas, analise, recusas) -> Optional[str]:
         linhas = []
@@ -616,8 +666,9 @@ class BaseOffline:
         total = sum(d.alteracoes for _c, _r, d, _e, _l in analise)
         info = pac.info(gpkg)
         levado = (info.get("levado_em") or "")[:16].replace("T", " ")
+        conta = self._usuario() if self.p.pacote_ativo() is not None else None
         dlg = dialogos.DialogoDevolver(
-            self.janela, "Devolver a base ao banco", f"Levada em {levado} (UTC) · grava com o seu login", linhas,
+            self.janela, "Devolver a base ao banco", f"Levada em {levado} (UTC) · {textos.grava_com(conta)}", linhas,
             (tot[0], tot[1], tot[2], total), conflitos, pendentes, len(recusas), len(abertas),
             textos.botao_devolver(total),
         )  # fmt: skip
@@ -681,37 +732,167 @@ class BaseOffline:
                 camada.selectByIds(d.novas + [f for f, _ in d.alteradas] + [cf.fid for cf in d.conflitos])
         self._avisar("As feições novas, alteradas e em conflito estão selecionadas nas camadas do pacote.")
 
-    def _gravar(self, gpkg, levadas, params, analise) -> bool:
-        conns = {k: banco.conectar(p) for k, p in params.items()}
-        resultados: List[banco.Resultado] = []
+    # --- gravar, com a marca de devolvido --------------------------------------------------------------------------
+    def _conectar_feixe(self, cred: Optional[Tuple[str, str]]):
+        """Conexão ao banco do Feixe com a conta efetiva (a do pacote, numa pasta portátil)."""
+        from ..core import db
+
+        if cred is None:
+            raise RuntimeError("falta a senha da conta")
+        return db.conectar(self.amb, cred[0], cred[1])
+
+    def _consultar_marca(self, uid: str, cred) -> Optional[marca.Marca]:
+        conn = self._conectar_feixe(cred)
         try:
-            QApplication.setOverrideCursor(Qt.WaitCursor)
-            for chave, planos in self._planos(gpkg, analise).items():
-                r = banco.devolver(conns[chave], planos, gravar=True)
+            cur = conn.cursor()
+            m = marca.consultar(cur, uid)
+            conn.rollback()
+            return m
+        finally:
+            conn.close()
+
+    def _detalhe_marca(self, id_devolucao: str, resultados: List[banco.Resultado]) -> Dict:
+        aplicadas: Dict[str, Dict[str, int]] = {}
+        novas: Dict[str, List[str]] = {}
+        for r in resultados:
+            for t, cont in r.aplicadas.items():
+                aplicadas.setdefault(t, {}).update(cont)
+            for (t, _fid), k in r.novas_chaves.items():
+                novas.setdefault(t, []).append(k)
+        return {"devolucao": id_devolucao, "devolvido_em": portatil.agora_iso(), "maquina": socket.gethostname(),
+                "aplicadas": aplicadas, "novas_chaves": novas}  # fmt: skip
+
+    def _uf(self) -> Optional[str]:
+        ws = self.p.workspace() if self.p.conta_efetiva() else None
+        return getattr(ws, "uf", None)
+
+    def _gravar(self, gpkg, params, analise, uid: Optional[str], id_devolucao: str):
+        """Grava a base. A marca de devolvido (`marca`) vai na mesma transação quando há um banco só e ele é o do
+        Feixe; senão, numa transação do banco do Feixe aberta antes (com a trava e a conferência) e confirmada logo
+        depois do commit da base. Volta a lista de resultados se gravou, False para voltar ao diálogo (conflito novo,
+        recusa) e True num erro já avisado. `JaDevolvido` sobe."""
+        planos = self._planos(gpkg, analise)
+        conexao_de = {prj.chave_conexao(c.conexao): c.conexao for c, _r, _d, _e, _l in analise}
+        junto = uid is not None and len(planos) == 1 and all(
+            prj.mesmo_banco(conexao_de[k], self.amb) for k in planos
+        )  # fmt: skip
+        uf = self._uf() if uid else None
+        resultados: List[banco.Resultado] = []
+        fconn = None
+        ja_marcado = False
+        conns = {}
+        terminou = False
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            if uid is not None and not junto:
+                try:
+                    fconn = self._conectar_feixe(self.p.credenciais_efetivas())
+                    ja_marcado = marca.travar_e_conferir(fconn.cursor(), uid, id_devolucao) is not None
+                except marca.JaDevolvido:
+                    raise
+                except Exception as e:  # noqa: BLE001 - pacote antigo sem o banco do Feixe: segue sem a marca
+                    if self.p.pacote_ativo() is not None:
+                        raise
+                    log.erro(f"base offline: marca de devolvido: {e}")
+                    with contextlib.suppress(Exception):
+                        fconn.close()
+                    fconn = None
+
+            def antes_do_commit(cur, res):
+                if marca.travar_e_conferir(cur, uid, id_devolucao) is None:
+                    marca.gravar(cur, uid, uf, self._detalhe_marca(id_devolucao, [res]))
+
+            conns = {k: banco.conectar(p) for k, p in params.items()}
+            for chave, pl in planos.items():
+                r = banco.devolver(conns[chave], pl, gravar=True, antes_do_commit=antes_do_commit if junto else None)
                 resultados.append(r)
                 if not r.gravado:
                     break
+            terminou = True
+        except marca.JaDevolvido:
+            raise
         except Exception as e:  # noqa: BLE001
-            self._avisar(
-                f"Não deu para devolver: {e}. Nada foi gravado; o pacote continua como está.", Qgis.Critical, 0
-            )
+            gravou = [r for r in resultados if r.gravado]
+            texto = "Nada foi gravado; o pacote continua como está." if not gravou else (
+                "Parte já foi gravada; devolva de novo para terminar.")  # fmt: skip
+            self._avisar(f"Não deu para devolver: {e}. {texto}", Qgis.Critical, 0)
             return True
         finally:
             QApplication.restoreOverrideCursor()
             for conn in conns.values():
                 conn.close()
+            if fconn is not None and not (terminou and all(r.gravado for r in resultados)):
+                with contextlib.suppress(Exception):
+                    fconn.rollback()
+                with contextlib.suppress(Exception):
+                    fconn.close()
+                fconn = None
         falhou = next((r for r in resultados if not r.gravado), None)
         if falhou is not None:
             if falhou.mudaram:
-                QMessageBox.information(self.janela, "Feixe",
-                                        "Alguém mudou feições suas no banco agora. Escolha a versão.")  # fmt: skip
+                QMessageBox.information(self.janela, "Feixe", textos.MUDARAM_AGORA)
             return False  # volta ao diálogo, com os conflitos ou as recusas novas
+        if fconn is not None:  # banco da base não é o do Feixe: a marca logo depois do commit da base
+            try:
+                if not ja_marcado:
+                    marca.gravar(fconn.cursor(), uid, uf, self._detalhe_marca(id_devolucao, resultados))
+                fconn.commit()
+            except Exception as e:  # noqa: BLE001 - a base já está no banco; o retrato novo e o dedupe seguram
+                log.erro(f"base offline: gravar a marca de devolvido: {e}")
+            finally:
+                with contextlib.suppress(Exception):
+                    fconn.close()
+        log.info(f"base offline: base do pacote {uid} gravada (devolução {id_devolucao})")
         self._registrar(analise, resultados)
-        total = sum(r.total for r in resultados)
-        n_camadas = sum(1 for _c, _r, d, _e, _l in analise if d.alteracoes)
-        self._fechar(gpkg, levadas)
-        self._avisar(textos.devolvido(total, n_camadas), Qgis.Success, 12)
-        return True
+        try:
+            self._atualizar_retrato(gpkg, analise, resultados, params)
+        except Exception as e:  # noqa: BLE001
+            log.erro(f"base offline: retrato depois de gravar: {e}")
+        return resultados
+
+    def _atualizar_retrato(self, gpkg, analise, resultados, params) -> None:
+        """O retrato do pacote passa a ser o de agora (as feições novas com a chave que o banco deu): um segundo
+        Devolver do mesmo pacote não vê nada a devolver."""
+        novas: Dict[Tuple[str, int], str] = {}
+        for r in resultados:
+            novas.update(r.novas_chaves)
+        conns = {k: banco.conectar(p) for k, p in params.items()}
+        try:
+            for c, retrato, _d, _e, _l in analise:
+                hp = pac.hashes(gpkg, c)
+                chaves = {fid: r.chave for fid, r in retrato.items() if fid in hp}
+                chaves.update({fid: k for (t, fid), k in novas.items() if t == c.tabela and fid in hp})
+                conn = conns[prj.chave_conexao(c.conexao)]
+                hb = banco.hashes(conn.cursor(), c, list(chaves.values()))
+                conn.rollback()
+                pac.gravar_retrato(gpkg, c.tabela, [(fid, k, hp[fid], hb.get(k, "")) for fid, k in chaves.items()])
+                pac.limpar_escolhas(gpkg, c.tabela)
+        finally:
+            for conn in conns.values():
+                conn.close()
+
+    @staticmethod
+    def resumo_base(analise, resultados) -> List[devolucao.ResumoBase]:
+        aplicadas: Dict[str, Dict[str, int]] = {}
+        ja: Dict[str, int] = {}
+        for r in resultados or []:
+            for t, cont in r.aplicadas.items():
+                for op, n in cont.items():
+                    aplicadas.setdefault(t, {})[op] = aplicadas.get(t, {}).get(op, 0) + n
+            for t, n in r.ja_no_banco.items():
+                ja[t] = ja.get(t, 0) + n
+        saida = []
+        for c, _r, d, esc, _l in analise:
+            ap = aplicadas.get(c.tabela, {})
+            rb = devolucao.ResumoBase(
+                c.nome, novas=ap.get(dif.INSERIR, 0), alteradas=ap.get(dif.ATUALIZAR, 0) + ap.get(dif.REINSERIR, 0),
+                apagadas=ap.get(dif.APAGAR, 0), ja_no_banco=ja.get(c.tabela, 0),
+                do_banco=sum(1 for cf in d.conflitos if esc.get(cf.fid) == dif.OUTRA),
+                desfeitas=sum(1 for e in esc.values() if e == dif.DESCARTAR),
+            )  # fmt: skip
+            if rb.novas or rb.alteradas or rb.apagadas or rb.ja_no_banco or rb.do_banco or rb.desfeitas:
+                saida.append(rb)
+        return saida
 
     def _registrar(self, analise, resultados) -> None:
         """Uma linha por camada no sync_log do workspace: o que voltou e as escolhas (a versão que não ficou)."""
@@ -737,33 +918,137 @@ class BaseOffline:
         except Exception as e:  # noqa: BLE001
             log.erro(f"base offline: sync_log: {e}")
 
-    def _fechar(self, gpkg: str, levadas: List[pac.CamadaPacote]) -> None:
-        for c in levadas:
-            camada = self._camada(c)
-            if camada is not None:
-                prj.para_o_banco(camada, c)
-        try:
-            with pac.abrir(gpkg, escrita=True) as conn:
-                conn.execute("INSERT OR REPLACE INTO feixe_pacote (chave, valor) VALUES ('devolvido_em', ?)",
-                             (json.dumps(dt.datetime.now(dt.timezone.utc).isoformat()),))  # fmt: skip
-        except Exception as e:  # noqa: BLE001
-            log.erro(f"base offline: marcar devolvido: {e}")
-        prj.apagar_propriedade()
-        pasta = portatil.pasta_do_projeto(QgsProject.instance().fileName()) if self.p.pacote_ativo() else None
-        if pasta is not None:
-            # Pasta portátil: a pasta fica marcada como devolvida (abrir de novo não a trata mais como offline). A conta
-            # e o workspace dela continuam valendo até o projeto fechar: a outbox dela ainda sincroniza daqui.
+    def _fonte_da_volta(self, c: pac.CamadaPacote) -> str:
+        """A fonte original acertada para esta máquina (numa pasta portátil, sem `authcfg` de outro computador)."""
+        if self.p.pacote_ativo() is None:
+            return c.fonte
+        conta = self._usuario()
+        authcfg = getattr(self.p, "authcfg_efetivo", lambda: "")() or ""
+        return prj.fonte_nesta_maquina(c.fonte, conta, authcfg)
+
+    def _voltar_camadas(self, gpkg: Optional[str]) -> None:
+        """As camadas do pacote voltam a ler o banco (a cópia do projeto continua sendo o projeto aberto) e a marca de
+        offline sai do projeto. Idempotente: no Devolver retomado, o que já voltou fica como está."""
+        cred = self.p.credenciais_efetivas() if self.p.pacote_ativo() is not None else None
+        if gpkg and os.path.isfile(gpkg):
+            for c in pac.camadas(gpkg):
+                camada = self._camada(c)
+                if camada is None or not prj.no_pacote(camada, gpkg):
+                    continue
+                fonte = self._fonte_da_volta(c)
+                if cred is not None:
+                    prj.lembrar_senha(fonte, cred[1])
+                prj.para_o_banco(camada, c, fonte)
             try:
-                dados = portatil.marcar(pasta, estado=portatil.DEVOLVIDO, devolvido_em=portatil.agora_iso())
-                registro.esquecer_pasta(self.amb.nome, self._usuario(), dados["uuid"])
+                pac.marcar_info(gpkg, "devolvido_em", portatil.agora_iso())
             except Exception as e:  # noqa: BLE001
-                log.erro(f"base offline: marcar a pasta devolvida: {e}")
-        else:
-            registro.esquecer(self.amb.nome, self._usuario(), QgsProject.instance().fileName())
+                log.erro(f"base offline: marcar devolvido: {e}")
+        if prj.ler_propriedade() is not None:
+            prj.apagar_propriedade()
+            self._salvar_projeto()
         self.indicadores.limpar()
-        self._salvar_projeto()
         self._fundo = {}
         self.atualizar()
+
+    def _fechar(self, gpkg: str) -> None:
+        """Pacote antigo (em ~/.feixe) devolvido: as camadas voltam e ele sai do registro."""
+        self._voltar_camadas(gpkg)
+        registro.esquecer(self.amb.nome, self._usuario(), QgsProject.instance().fileName())
+
+    # --- Devolver da pasta portátil ---------------------------------------------------------------------------------
+    def _devolver_pasta(self, pasta: str) -> None:
+        gpkg = self.gpkg_ativo()
+        if gpkg and not self._sem_edicao_aberta(pac.camadas(gpkg)):
+            return
+        cred = self.p.credenciais_efetivas(pedir=True)  # a conta do pacote, nunca a da máquina
+        if cred is None:
+            return
+        passos = _PassosDevolver(self, pasta, gpkg, cred)
+        self._devolvendo = True  # a sincronização do meio do Devolver não fecha a pasta por conta própria
+        try:
+            d = devolucao.devolver_pasta(pasta, passos)
+        finally:
+            self._devolvendo = False
+        self._mostrar_desfecho(pasta, d)
+
+    def _mostrar_desfecho(self, pasta: str, d: devolucao.Desfecho) -> None:
+        if d.tipo == devolucao.JA_DEVOLVIDO:
+            self._avisar(textos.JA_VOLTOU, Qgis.Info, 8)
+            return
+        if d.tipo == devolucao.SEM_BANCO:
+            log.erro(f"base offline: consultar a marca de devolvido: {d.erro}")
+            self._avisar(textos.sem_banco_feixe(), Qgis.Warning, 0)
+            return
+        if d.tipo == devolucao.BASE_PENDENTE:
+            return
+        dados = portatil.ler(pasta)
+        if d.tipo == devolucao.COPIA_ANTIGA:
+            log.erro(f"base offline: pacote {dados.get('uuid')} já devolvido por outra cópia: {d.marca}")
+            registro.esquecer_pasta(self.amb.nome, self._usuario(), dados["uuid"])
+            self._avisar(textos.copia_antiga(portatil.quando(d.marca.em), d.marca.maquina), Qgis.Warning, 0)
+            return
+        self._copiar_registros(pasta)
+        if d.tipo == devolucao.DEVOLVIDO:
+            registro.esquecer_pasta(self.amb.nome, self._usuario(), dados["uuid"])
+        if d.marca is not None and d.base is None:
+            self._avisar(textos.ja_tinha_voltado(), Qgis.Info, 10)
+        r = self._resumo(pasta, d.pendentes)
+        log.info(f"base offline: devolver {dados.get('uuid')}: {resumo.texto(r)}")
+        original = dados.get("projeto_origem") or ""
+        abrir = None
+        if d.tipo == devolucao.DEVOLVIDO and original and os.path.isfile(original):
+            abrir = lambda o=original: self.iface.addProject(o)  # noqa: E731
+        dialogos.DialogoResumo(self.janela, r.titulo, r.base, r.folhas, r.pendentes, abrir).exec_()
+
+    def _resumo(self, pasta: str, pendentes: int) -> resumo.Resumo:
+        dados = portatil.ler(pasta)
+        linhas = []
+        ws = self.p.workspace()
+        if ws is not None and dados.get("base_gravada_em"):
+            with contextlib.suppress(Exception):
+                linhas = devolucao.registros(ws.caminho, _iso_log(dados["base_gravada_em"]))
+        return resumo.montar(resumo.base_de_json(dados.get("resumo_base")), linhas, pendentes,
+                             dados.get("folhas"))  # fmt: skip
+
+    def _copiar_registros(self, pasta: str) -> None:
+        """As recusas e os conflitos da pasta também no workspace desta conta em ~/.feixe (se existe aqui)."""
+        try:
+            ws = self.p.workspace()
+            conta = self._usuario()
+            destino = self.p.workspace_da_maquina(conta)
+            desde = portatil.meta_workspace(ws.caminho).get(portatil.META_COPIADO)
+            n = devolucao.copiar_registros(ws.caminho, destino, _iso_log(desde) if desde else None, conta,
+                                           self.amb.nome)  # fmt: skip
+            if n:
+                log.info(f"base offline: {n} registros de recusa e conflito copiados para {destino}")
+        except Exception as e:  # noqa: BLE001
+            log.erro(f"base offline: copiar os registros da pasta: {e}")
+
+    def sincronizou(self, est: Dict) -> None:
+        """Depois de cada sincronização (thread principal): numa pasta com a base já devolvida, a outbox que esvaziou
+        fecha o Devolver."""
+        pasta = self._pasta_ativa()
+        if pasta is None or est.get("pendentes") or self._devolvendo:
+            return
+        self._conferir_devolvendo(pasta)
+
+    def _conferir_devolvendo(self, pasta: str, ao_abrir: bool = False) -> None:
+        try:
+            dados = portatil.ler(pasta)
+        except portatil.PacoteInvalido:
+            return
+        if dados.get("estado") != portatil.DEVOLVENDO or not devolucao.base_gravada(dados):
+            return
+        passos = _PassosDevolver(self, pasta, None, None)
+        d = devolucao.terminar(pasta, passos, sincronizar=False)
+        if d.tipo == devolucao.FALTA_CARGAS:
+            if ao_abrir:
+                self._avisar(textos.falta_cargas_ao_abrir(d.pendentes), Qgis.Info, 12)
+            return
+        self._copiar_registros(pasta)
+        registro.esquecer_pasta(self.amb.nome, self._usuario(), dados["uuid"])
+        r = self._resumo(pasta, 0)
+        self._avisar(textos.pasta_devolvida() + " " + " ".join(r.folhas), Qgis.Success, 0)
 
     # --- abrir e fechar o projeto -----------------------------------------------------------------------------------
     def projeto_aberto(self, *_) -> None:
@@ -849,6 +1134,11 @@ class BaseOffline:
         gpkg = self.gpkg_ativo()
         if gpkg:
             self._marcar(pac.camadas(gpkg))
+        if dados.get("estado") == portatil.DEVOLVENDO and devolucao.base_gravada(dados):
+            try:  # o Devolver parou depois da base: o que falta são as cargas, que a sincronização leva
+                self._conferir_devolvendo(pasta, ao_abrir=True)
+            except Exception as e:  # noqa: BLE001
+                log.erro(f"base offline: conferir a pasta devolvendo: {e}")
 
     def _avisar_pastas_fora(self, arquivo: str) -> None:
         """O projeto de origem tem pastas portáteis que ainda não voltaram: aviso na barra de mensagens, sem travar
@@ -921,3 +1211,86 @@ class BaseOffline:
         with contextlib.suppress(TypeError, RuntimeError):
             QgsProject.instance().cleared.disconnect(self.projeto_fechado)
         self.indicadores.limpar()
+
+
+def _iso_log(iso: Optional[str]) -> Optional[str]:
+    """Uma hora ISO no formato das linhas do `sync_log` do workspace (para comparar como texto)."""
+    if not iso:
+        return None
+    return wsmod.iso_exato(wsmod.de_iso(iso))
+
+
+class _PassosDevolver(devolucao.Passos):
+    """O Devolver de uma pasta portátil com o QGIS, o banco e a sincronização de verdade (ver `devolucao`)."""
+
+    def __init__(self, base: BaseOffline, pasta: str, gpkg: Optional[str], cred: Optional[Tuple[str, str]]):
+        self.b = base
+        self.p = base.p
+        self.pasta = pasta
+        self.gpkg = gpkg
+        self.cred = cred
+
+    def consultar_marca(self, uuid: str) -> Optional[marca.Marca]:
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            return self.b._consultar_marca(uuid, self.cred)
+        finally:
+            QApplication.restoreOverrideCursor()
+
+    def gravar_base(self, uuid: str, devolucao_: str, antes_de_gravar):
+        gpkg = self.gpkg
+        if not gpkg:  # nada da base nesta cópia (sem camadas levadas): só a marca, para outra cópia não voltar
+            conn = self.b._conectar_feixe(self.cred)
+            try:
+                cur = conn.cursor()
+                ja = marca.travar_e_conferir(cur, uuid, devolucao_)
+                antes_de_gravar()
+                if ja is None:
+                    marca.gravar(cur, uuid, self.b._uf(), self.b._detalhe_marca(devolucao_, []))
+                conn.commit()
+            finally:
+                conn.close()
+            return True
+        levadas = pac.camadas(gpkg)
+        params = self.b._params([c.conexao for c in levadas if c.editavel])
+        if params is None:
+            return None
+        r = self.b._ciclo_base(gpkg, levadas, params, uuid, devolucao_, antes_de_gravar)
+        if not r:
+            return None
+        analise, resultados = r
+        portatil.marcar(self.pasta, resumo_base=resumo.base_para_json(BaseOffline.resumo_base(analise, resultados)))
+        return resultados or True  # gravou (nada a mudar na base também conta)
+
+    def voltar_camadas(self) -> None:
+        self.b._voltar_camadas(self.gpkg or self.b.gpkg_ativo())
+
+    def sincronizar(self) -> Optional[Dict]:
+        if self.p.motivo_bloqueio():
+            return None
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            r = None
+            for _ in range(60):  # a rodada de segundo plano pode estar no meio: espera ela, até uns 30 s
+                r = self.p.sinc.sincronizar()
+                if r.get("estado") != "em_andamento":
+                    break
+                time.sleep(0.5)
+                QApplication.processEvents()
+            QApplication.processEvents()
+            return r
+        except Exception as e:  # noqa: BLE001
+            log.erro(f"base offline: sincronizar as cargas da pasta: {e}")
+            return None
+        finally:
+            QApplication.restoreOverrideCursor()
+
+    def pendentes(self) -> int:
+        ws = self.p.workspace()
+        with ws.leitura() as ex:
+            return int(ex.um("SELECT count(*) AS n FROM outbox")["n"])
+
+    def estado_no_workspace(self, estado: str) -> None:
+        ws = self.p.workspace()
+        with ws.transacao() as ex:
+            ex.definir_meta(devolucao.META_ESTADO, estado)

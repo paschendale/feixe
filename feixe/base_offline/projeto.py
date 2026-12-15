@@ -278,10 +278,11 @@ def para_o_pacote(camada: QgsVectorLayer, gpkg: str, c: pac.CamadaPacote) -> boo
     return True
 
 
-def para_o_banco(camada: QgsVectorLayer, c: pac.CamadaPacote) -> bool:
-    """A camada volta à fonte original (e relê o banco)."""
+def para_o_banco(camada: QgsVectorLayer, c: pac.CamadaPacote, fonte: Optional[str] = None) -> bool:
+    """A camada volta à fonte original (e relê o banco). `fonte`: a original acertada para esta máquina
+    (`fonte_nesta_maquina`)."""
     camada.setReadOnly(False)
-    camada.setDataSource(c.fonte, camada.name(), c.provider, _opcoes())
+    camada.setDataSource(fonte or c.fonte, camada.name(), c.provider, _opcoes())
     camada.setReadOnly(c.somente_leitura)
     camada.triggerRepaint()
     return camada.isValid()
@@ -319,11 +320,39 @@ def apagar_propriedade() -> None:
 
 
 # --- credenciais ----------------------------------------------------------------------------------------------------
+def _usuario_authcfg(cid: str) -> Tuple[bool, str, str]:
+    """(existe nesta máquina, usuário, senha) de uma configuração do Authentication Manager."""
+    if not cid:
+        return False, "", ""
+    cfg = QgsAuthMethodConfig()
+    ok, cfg = QgsApplication.authManager().loadAuthenticationConfig(cid, cfg, True)
+    if not ok or not cfg.isValid():
+        return False, "", ""
+    return True, cfg.config("username", ""), cfg.config("password", "")
+
+
+def _reino(c: Dict[str, Any], usuario: str) -> str:
+    uri = QgsDataSourceUri()
+    if c.get("service"):
+        uri.setConnection(c["service"], c.get("dbname") or "", usuario or "", "")
+    else:
+        uri.setConnection(c.get("host") or "", str(c.get("port") or ""), c.get("dbname") or "", usuario or "", "")
+    return uri.connectionInfo(False)
+
+
 def params_conexao(c: Dict[str, Any], amb=None, credencial_feixe: Optional[Tuple[str, str]] = None,
-                   perguntar: bool = True, senha_fonte: str = "") -> Optional[Dict[str, Any]]:  # fmt: skip
+                   perguntar: bool = True, senha_fonte: str = "",
+                   conta_fixa: Optional[str] = None) -> Optional[Dict[str, Any]]:  # fmt: skip
     """Os parâmetros do psycopg2 para a conexão de uma camada, com o login da pessoa: o da própria conexão (usuário e
     senha na fonte, ou a configuração do Authentication Manager); sem senha, o do Feixe quando é o mesmo banco; por fim
-    o QGIS pergunta (`perguntar`), como faria ao abrir a camada. None se a pessoa cancelou."""
+    o QGIS pergunta (`perguntar`), como faria ao abrir a camada. None se a pessoa cancelou.
+
+    `conta_fixa` (pacote portátil): a base vai sempre com a conta do pacote, nunca com a da máquina nem com a gravada na
+    fonte. Usuário e senha da fonte ou do authcfg só valem se forem dessa conta; senão a senha é a da credencial do
+    Feixe (a do pacote, `credencial_feixe`), em qualquer banco; por fim o QGIS pergunta com a conta preenchida, e outra
+    conta digitada é recusada (None)."""
+    if conta_fixa:
+        return _params_conta_fixa(c, conta_fixa, credencial_feixe, perguntar, senha_fonte)
     p = {"host": c.get("host"), "port": c.get("port"), "dbname": c.get("dbname"), "user": c.get("user"),
          "password": None, "service": c.get("service"), "sslmode": c.get("sslmode")}  # fmt: skip
     if senha_fonte:
@@ -335,7 +364,7 @@ def params_conexao(c: Dict[str, Any], amb=None, credencial_feixe: Optional[Tuple
             p["user"] = cfg.config("username", "") or p["user"]
             p["password"] = cfg.config("password", "") or p["password"]
     mesma_conta = credencial_feixe and (not p["user"] or p["user"] == credencial_feixe[0])
-    if not p["password"] and mesma_conta and amb is not None and _mesmo_banco(c, amb):
+    if not p["password"] and mesma_conta and amb is not None and mesmo_banco(c, amb):
         p["user"], p["password"] = credencial_feixe
     if not p["password"] and perguntar:
         uri = QgsDataSourceUri()
@@ -352,7 +381,61 @@ def params_conexao(c: Dict[str, Any], amb=None, credencial_feixe: Optional[Tuple
     return p
 
 
-def _mesmo_banco(c: Dict[str, Any], amb) -> bool:
+def _params_conta_fixa(c: Dict[str, Any], conta: str, credencial: Optional[Tuple[str, str]], perguntar: bool,
+                       senha_fonte: str) -> Optional[Dict[str, Any]]:  # fmt: skip
+    p = {"host": c.get("host"), "port": c.get("port"), "dbname": c.get("dbname"), "user": conta, "password": None,
+         "service": c.get("service"), "sslmode": c.get("sslmode")}  # fmt: skip
+    if senha_fonte and (c.get("user") or "") == conta:
+        p["password"] = senha_fonte
+    existe, usuario, senha = _usuario_authcfg(c.get("authcfg") or "")
+    if not p["password"] and existe and usuario == conta and senha:
+        p["password"] = senha
+    if not p["password"] and credencial and credencial[0] == conta and credencial[1]:
+        p["password"] = credencial[1]
+    if not p["password"] and perguntar:
+        reino = _reino(c, conta)
+        ok, usuario, senha = QgsCredentials.instance().get(reino, conta, "", "Feixe: devolver a base")
+        if not ok or (usuario or "") != conta:
+            return None
+        QgsCredentials.instance().put(reino, usuario, senha)
+        p["password"] = senha
+    return p
+
+
+def fonte_nesta_maquina(fonte: str, conta: Optional[str], authcfg_da_conta: str = "") -> str:
+    """A fonte original de uma camada levada, acertada para voltar ao banco nesta máquina sem `authcfg` alheio. Fica
+    como está quando não tem `authcfg`, ou quando o dela existe aqui (e, com `conta`, é dessa conta). Senão, com
+    `authcfg_da_conta` (o do Feixe desta máquina, quando a conta configurada aqui é a `conta`); por fim sem `authcfg`,
+    só com o usuário: a senha fica na sessão do QGIS (`lembrar_senha`), nunca no projeto."""
+    uri = QgsDataSourceUri(fonte)
+    cid = uri.authConfigId()
+    if not cid:
+        return fonte
+    existe, usuario, _senha = _usuario_authcfg(cid)
+    if existe and (not conta or usuario == conta):
+        return fonte
+    if authcfg_da_conta:
+        uri.setAuthConfigId(authcfg_da_conta)
+        uri.setUsername("")
+        uri.setPassword("")
+        return uri.uri(False)
+    uri.setAuthConfigId("")
+    uri.setUsername(conta or usuario or uri.username())
+    uri.setPassword("")
+    return uri.uri(False)
+
+
+def lembrar_senha(fonte: str, senha: str) -> None:
+    """A senha da fonte de uma camada (sem `authcfg`, com usuário), só na sessão do QGIS: o provedor do PostgreSQL pede
+    a credencial pelo `connectionInfo` da fonte, e acha esta em vez de perguntar."""
+    uri = QgsDataSourceUri(fonte)
+    if uri.authConfigId() or not uri.username() or not senha:
+        return
+    QgsCredentials.instance().put(uri.connectionInfo(False), uri.username(), senha)
+
+
+def mesmo_banco(c: Dict[str, Any], amb) -> bool:
+    """A conexão da camada é o banco do Feixe deste ambiente (mesmo host, porta e banco)?"""
     return (
         (c.get("host") or "") == amb.host
         and str(c.get("port") or "5432") == str(amb.porta)
