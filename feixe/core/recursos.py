@@ -5,17 +5,16 @@
   pede Ciente (como se todas tivessem `ciencia` falsa): sem o grupo Feedback do CQ, sem o Ciente na barra, sem Para
   ciência no painel, e as rotas de Ciente recusam. O banco fica como está (`atividade.ciencia`, `ciente_em`), e os
   Cientes já dados continuam lá; a sincronização leva os que ficaram na outbox.
-- `BASE_OFFLINE`: Trabalhar offline e Devolver na barra. Copia as camadas da base cartográfica do projeto QGIS
-  (só a área das folhas da fila) para um GeoPackage, troca a fonte delas e, na volta, grava no banco o que mudou,
-  com ensaio, conflitos e recusas do banco. Desligada, a barra não mostra nada disso e o projeto não é tocado.
-  Desligada no build até o piloto; liga numa só máquina pela chave local `feixe/recursos/base_offline` = true no
-  perfil do QGIS (Terminal Python: `QgsSettings().setValue("feixe/recursos/base_offline", True)`, e reabrir o QGIS),
-  para testar na homologação sem mostrar a ninguém mais.
-- Permissão de levar trabalho (`usuario_feixe.pode_offline`, migração 016): com o recurso ligado, Levar trabalho só
-  aparece para quem o supervisor liberou na tela Equipe, e o plugin confere de novo no banco ao levar. Enviar edições
-  nunca depende dela. Sobreposição para testes (`levar_sem_permissao`): a chave local `feixe/recursos/base_offline`
-  ligada na máquina ignora a permissão (todo mundo pode levar); com o recurso ligado só pelo build (`BASE_OFFLINE`),
-  sem a chave local, a permissão vale.
+- `BASE_OFFLINE`: o Modo Offline e Enviar edições na barra. Copia as camadas da base cartográfica do projeto QGIS (só
+  a área das folhas da fila) para uma pasta, com o projeto, os insumos e as cargas, troca a fonte delas e, no envio,
+  grava no banco o que mudou, com ensaio, conflitos e recusas do banco. Ligado no build: o Modo Offline aparece para
+  quem o supervisor liberou na tela Equipe. Desligado, a barra não mostra nada disso, a Equipe esconde a coluna e o
+  projeto não é tocado.
+- Permissão do Modo Offline (`usuario_feixe.pode_offline`, migração 016): o botão Modo Offline só aparece para quem o
+  supervisor liberou na tela Equipe, e o plugin confere de novo no banco ao converter. Enviar edições nunca depende
+  dela. Sobreposição para testes (`levar_sem_permissao`): a chave local `feixe/recursos/base_offline` = true no perfil
+  do QGIS (Terminal Python: `QgsSettings().setValue("feixe/recursos/base_offline", True)`, e reabrir o QGIS) dispensa
+  a permissão nesta máquina (e liga o recurso, se um build o desligar).
 
 Lidos na hora do uso (nunca copiados para constantes de módulo), para os testes poderem ligar e desligar.
 """
@@ -23,7 +22,7 @@ Lidos na hora do uso (nunca copiados para constantes de módulo), para os testes
 from __future__ import annotations
 
 CIENCIA_DE_ERROS = False
-BASE_OFFLINE = False
+BASE_OFFLINE = True
 CHAVE_LOCAL_BASE_OFFLINE = "feixe/recursos/base_offline"
 
 
@@ -48,7 +47,7 @@ def base_offline() -> bool:
 
 
 def levar_sem_permissao() -> bool:
-    """A chave local da base offline ligada nesta máquina: Levar trabalho dispensa a permissão do supervisor (para
+    """A chave local da base offline ligada nesta máquina: o Modo Offline dispensa a permissão do supervisor (para
     testar). O recurso ligado só pelo build não dispensa."""
     return _ligado_na_maquina(CHAVE_LOCAL_BASE_OFFLINE)
 

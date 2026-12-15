@@ -230,7 +230,7 @@ def test_devolver_em_outra_maquina_com_a_conta_do_pacote(app, tmp_path, monkeypa
         assert prj.ler_propriedade() is None and base_b.gpkg_ativo() is None
         assert pb.conta.pacote is None and pb.conta_efetiva() == "u_outra"
         assert not os.path.exists(pasta) and len(lixeira.itens) == 1
-        assert re.fullmatch(r"pendrive-sincronizado-\d{4}-\d{2}-\d{2}", os.path.basename(lixeira.itens[0]))
+        assert re.fullmatch(r"Hidrografia - Sincronizado - \d{4}-\d{2}-\d{2}", os.path.basename(lixeira.itens[0]))
         assert pb.iface.barra.mensagens[-1] == (
             "Edições enviadas. O projeto original foi aberto e a pasta do trabalho foi para a Lixeira."
         )
@@ -329,7 +329,7 @@ def _levada(tmp_path, monkeypatch):
     base_a = BaseOffline(pa, _icone())
     destino = str(tmp_path / "pendrive")
     os.makedirs(destino)
-    open(os.path.join(destino, "outra coisa.txt"), "w").close()  # a pasta fica dentro: <Projeto>-levado-<data>
+    open(os.path.join(destino, "outra coisa.txt"), "w").close()  # a pasta fica dentro: <Atividade> - Offline - <data>
     try:
         pasta = _levar(base_a, arquivo, destino)
         QgsProject.instance().clear()
@@ -364,7 +364,7 @@ def test_fim_sem_o_projeto_original_neste_computador(app, tmp_path, monkeypatch,
         assert pb.iface.abertos == [""] and QgsProject.instance().fileName() == ""  # um projeto em branco
         assert QgsProject.instance().mapLayers() == {} and pb.conta.pacote is None
         assert not os.path.exists(pasta) and len(lixeira.itens) == 1
-        assert os.path.basename(lixeira.itens[0]).startswith("Meu Projeto-sincronizado-")
+        assert os.path.basename(lixeira.itens[0]).startswith("Hidrografia - Sincronizado - ")
         assert caixas == [
             "Edições enviadas. O projeto original não está neste computador (estava em /outro/computador/Meu "
             "Projeto.qgz). A pasta do trabalho foi para a Lixeira."
@@ -388,8 +388,8 @@ def test_fim_com_arquivo_alterado_na_pasta_nao_vai_para_a_lixeira(app, tmp_path,
         _esperar_fim(base)
         assert QgsProject.instance().fileName() == arquivo
         assert lixeira.itens == [] and not os.path.exists(pasta)
-        renomeada = [n for n in os.listdir(os.path.dirname(pasta)) if "-sincronizado-" in n]
-        assert len(renomeada) == 1 and re.fullmatch(r"Meu Projeto-sincronizado-\d{4}-\d{2}-\d{2}", renomeada[0])
+        renomeada = [n for n in os.listdir(os.path.dirname(pasta)) if " - Sincronizado - " in n]
+        assert len(renomeada) == 1 and re.fullmatch(r"Hidrografia - Sincronizado - \d{4}-\d{2}-\d{2}", renomeada[0])
         onde = os.path.join(os.path.dirname(pasta), renomeada[0])
         assert os.path.isfile(os.path.join(onde, "insumos", "pontos.csv"))
         assert caixas == [
@@ -411,7 +411,7 @@ def test_fim_sem_lixeira_deixa_a_pasta_renomeada(app, tmp_path, monkeypatch, res
         base.devolver()
         _esperar_fim(base)
         assert QgsProject.instance().fileName() == arquivo and lixeira.itens == []
-        renomeada = [n for n in os.listdir(os.path.dirname(pasta)) if "-sincronizado-" in n]
+        renomeada = [n for n in os.listdir(os.path.dirname(pasta)) if " - Sincronizado - " in n]
         onde = os.path.join(os.path.dirname(pasta), renomeada[0])
         assert caixas == [] and pb.iface.barra.mensagens[-1] == (
             f"Edições enviadas. O projeto original foi aberto. A pasta do trabalho ficou em {onde}. Pode apagá-la."
@@ -436,7 +436,7 @@ def test_pasta_ja_enviada_e_aberta_de_novo_faz_o_fim(app, tmp_path, monkeypatch,
         _esperar_fim(base)
         assert QgsProject.instance().fileName() == arquivo and prj.ler_propriedade() is None
         assert len(lixeira.itens) == 1 and not os.path.exists(pasta)
-        assert os.path.basename(lixeira.itens[0]).startswith("Meu Projeto-sincronizado-2026-12-15")
+        assert os.path.basename(lixeira.itens[0]).startswith("Hidrografia - Sincronizado - 2026-12-15")
         assert caixas == [] and pb.iface.barra.mensagens[-1].startswith("Edições enviadas.")
     finally:
         QgsProject.instance().clear()

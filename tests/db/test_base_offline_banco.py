@@ -183,3 +183,54 @@ def test_reinserir_volta_com_a_mesma_chave(base, psycopg2):
     plano = b.Plano(camada, [d.Operacao(d.REINSERIR, 3, "3")], retrato, {3: minha}, conflitos=[3])
     r = b.devolver(conn, [plano], gravar=True)
     assert r.gravado and r.novas_chaves[("loc", 3)] == "3"
+
+
+@pytest.mark.parametrize(
+    "tipo, chaves",
+    [
+        ("bigint", ["10", "20", "30"]),
+        ("uuid", ["0b0e8f8e-1d1a-4c55-9a0b-000000000001", "0b0e8f8e-1d1a-4c55-9a0b-000000000002",
+                  "0b0e8f8e-1d1a-4c55-9a0b-000000000003"]),
+        ("character varying(40)", ["a-1", "b-2", "c-3"]),
+    ],
+)  # fmt: skip
+def test_chave_comparada_no_tipo_dela_usa_o_indice(psycopg2, tipo, chaves):
+    """A chave do retrato (texto) vai convertida para o tipo da coluna: o índice da chave primária vale e ler,
+    atualizar e apagar acham a linha, em qualquer tipo de chave."""
+    esquema = "feixe_teste_chave_" + uuid.uuid4().hex[:8]
+    conn = psycopg2.connect(url("FEIXE_GGC"))
+    cur = conn.cursor()
+    try:
+        cur.execute(f"CREATE SCHEMA {esquema}")
+        cur.execute(f"CREATE TABLE {esquema}.t (id {tipo} PRIMARY KEY, nome text, geom geometry(Point, 4674))")
+        for i, k in enumerate(chaves):
+            cur.execute(f"INSERT INTO {esquema}.t VALUES (%s, %s, ST_SetSRID(ST_MakePoint(%s, -15), 4674))",
+                        (k, f"n{i}", -47.0 - i))  # fmt: skip
+        conn.commit()
+        camada = CamadaPacote(layer_id="t", nome="t", tabela="t", provider="postgres", fonte="", editavel=True,
+                              esquema=esquema, tabela_banco="t", chave="id", coluna_geom="geom",
+                              colunas=["id", "nome"])  # fmt: skip
+        assert b.tipo_chave(cur, camada) == tipo
+        t = b.tipos(cur, camada)
+        assert t.srid == 4674
+        cur.execute("SET LOCAL enable_seqscan = off")
+        cur.execute(f"EXPLAIN SELECT 1 FROM {esquema}.t WHERE " + b._onde_chave(camada, tipo, True), (chaves,))
+        assert "Index" in " ".join(r[0] for r in cur.fetchall())
+        conn.rollback()
+        linhas = b.ler(cur, camada, chaves[:2])
+        assert set(linhas) == set(chaves[:2]) and linhas[chaves[0]][0]["nome"] == "n0"
+        retrato = {i + 1: Retratada(k, "p", b.hash_banco(camada, linhas[k])) for i, k in enumerate(chaves[:2])}
+        conn.rollback()
+        alterada = ({"id": chaves[0], "nome": "n0 (revisado)"}, linhas[chaves[0]][1])
+        plano = b.Plano(camada, [d.Operacao(d.ATUALIZAR, 1, chaves[0]), d.Operacao(d.APAGAR, 2, chaves[1])],
+                        retrato, {1: alterada})  # fmt: skip
+        r = b.devolver(conn, [plano], gravar=True)
+        assert r.gravado and r.aplicadas["t"] == {d.ATUALIZAR: 1, d.APAGAR: 1}
+        cur.execute(f"SELECT id::text, nome FROM {esquema}.t ORDER BY nome")
+        assert cur.fetchall() == [(chaves[0], "n0 (revisado)"), (chaves[2], "n2")]
+        conn.rollback()
+    finally:
+        conn.rollback()
+        cur.execute(f"DROP SCHEMA IF EXISTS {esquema} CASCADE")
+        conn.commit()
+        conn.close()

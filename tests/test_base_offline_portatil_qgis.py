@@ -11,6 +11,7 @@ Só roda com o Python do QGIS (pula sem ele)::
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 import os
@@ -215,7 +216,7 @@ def test_levar_e_abrir_em_outra_maquina(app, tmp_path, monkeypatch):
         c = portatil.caminhos(pasta)
         pr = QgsProject.instance()
         assert os.path.dirname(pasta) == os.path.abspath(destino)
-        assert os.path.basename(pasta).startswith("Meu Projeto-levado-")
+        assert os.path.basename(pasta).startswith("Hidrografia - Offline - ")
         copia = os.path.join(pasta, "Meu Projeto.qgz")
         assert pr.fileName() == copia  # a sessão segue na cópia
         assert _md5(arquivo) == md5  # o original fica intacto
@@ -269,7 +270,7 @@ def test_levar_e_abrir_em_outra_maquina(app, tmp_path, monkeypatch):
         assert os.path.realpath(pb.conta.pacote.workspace) == os.path.realpath(cb.workspace)
         assert os.path.realpath(pb._wse.atual.caminho) == os.path.realpath(cb.workspace)
         assert pb.credenciais_efetivas() is None  # nada pede senha offline
-        assert any("Trabalho levado pelo usuário u_teste" in m for m in pb.iface.barra.mensagens)
+        assert any("Pasta do Modo Offline do usuário u_teste" in m for m in pb.iface.barra.mensagens)
         real_b = os.path.realpath(pasta_b)
         for nome in ("Rios", "Limites", "Minhas cargas"):
             camada = pr.mapLayersByName(nome)[0]
@@ -315,7 +316,7 @@ def test_pasta_devolvida_ou_de_outro_ambiente_nao_troca_o_workspace(app, tmp_pat
     os.makedirs(destino)
     try:
         pasta = _levar(base_a, arquivo, destino)
-        assert pasta == os.path.abspath(destino)  # pasta vazia: o trabalho offline fica nela mesma
+        assert os.path.dirname(pasta) == os.path.abspath(destino)  # vazio ou não: sempre uma pasta nova dentro
         QgsProject.instance().clear()
     finally:
         base_a.encerrar()
@@ -357,20 +358,22 @@ def test_dialogo_levar_mostra_a_pasta_escolhida_e_onde_vai_ficar(app, tmp_path, 
         return str(escolhida)
 
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(escolher))
+    hoje = dt.date.today().strftime("%Y-%m-%d")
     d = dialogos.DialogoLevar(None, "ADE", ["2530-1"], [], [], "", destino=str(mesa),
-                              final=lambda e: portatil.pasta_final(e, "/x/Projeto de ADE.qgz"))  # fmt: skip
-    # A sugestão (não vazia): uma pasta nova dentro dela, dita antes de confirmar.
-    assert d._onde.text().startswith(f"{mesa}{os.sep}Projeto de ADE-levado-")
+                              final=lambda e: portatil.pasta_final(e, "/x/Projeto de ADE.qgz",
+                                                                   atividades=["ADE"]))  # fmt: skip
+    # Sempre uma pasta nova dentro do local, dita antes de confirmar (o caminho inteiro na dica).
+    assert d._onde.text() == f'Vai ser criada a pasta "ADE - Offline - {hoje}" neste local.'
+    assert d._onde.toolTip() == os.path.join(str(mesa), f"ADE - Offline - {hoje}")
     d._escolher()
     assert aberta_em == [str(mesa)]  # o "Escolher…" abre na pasta do campo
     assert d._campo.text() == d.destino == str(escolhida)  # o campo mostra exatamente a pasta escolhida
-    assert d._onde.text() == str(escolhida)  # vazia: ela mesma
-    assert d._porque.text().startswith("O trabalho fica nesta pasta.")
+    assert d.pasta() == os.path.join(str(escolhida), f"ADE - Offline - {hoje}")  # vazia: também uma pasta dentro
     # Digitar no campo vale como escolher; uma pasta que ainda não existe abre o "Escolher…" na mais próxima.
     digitada = str(tmp_path / "nova" / "pasta")
     d._campo.setText(f'  "{digitada}" ')
     d._campo.textEdited.emit(d._campo.text())
-    assert d.destino == digitada and d._onde.text() == digitada
+    assert d.destino == digitada and d._onde.toolTip() == os.path.join(digitada, f"ADE - Offline - {hoje}")
     d._escolher()
     assert aberta_em[-1] == str(tmp_path)
     d._campo.textEdited.emit("relativa/pasta")

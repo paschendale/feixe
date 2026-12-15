@@ -35,3 +35,4 @@ O papel de cada pessoa vem do cadastro de perfis do sistema de gerenciamento de 
 2. [Conceitos](conceitos.html): carga, lote, fluxo, plano de CQ.
 3. O guia do seu papel: [executar](executar.html), [avaliar](avaliar.html) ou [supervisionar](supervisionar.html).
 4. [Sem rede e sincronização](offline.html) e [a barra e os atalhos](barra.html).
+5. Para editar o mapa fora da rede do IBGE, se o supervisor liberou: [Modo Offline](modo-offline.html).
