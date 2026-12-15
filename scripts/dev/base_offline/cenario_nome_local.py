@@ -5,9 +5,10 @@
    três nomes locais (e uma quarta, já concluída, que não pode entrar na área); a Pessoa 2 recebe outras duas (que não
    podem entrar na área da Pessoa 1); a Pessoa 3, ocupada com uma célula de um lote livre, tem a folha esperando na
    fila (área = as cargas sem responsável da folha, mais a célula dela no lote livre); a Pessoa 4 (perfil V, que
-   inclui o O) fica com o lote livre (área = o polígono). A Pessoa 1 trabalha offline, edita (alterar, mover, criar,
-   copiar e colar, apagar), fecha sem salvar e retoma, responde "Agora não", tenta devolver com o banco fora do ar e
-   com a senha errada, e devolve.
+   inclui o O) fica com o lote livre (área = o polígono). A Pessoa 1 trabalha offline (a pasta portátil no
+   "pendrive" dela), edita (alterar, mover, criar, copiar e colar, apagar), fecha sem salvar e reabre, abre o projeto
+   original (aviso da pasta offline, sem trava) e volta à pasta, responde "Agora não", tenta devolver com o banco fora
+   do ar e com a senha errada, e devolve.
 2. Controle de qualidade (etapa 128): sem atividade no fluxo, não se aplica (registrado com o motivo do Feixe).
 3. Correção de inspeção (atividade 26, manual): a carga da folha inteira com a Pessoa 1; edições com duas recusas do
    gatilho do SGBC (observacaong fora do formato): uma corrigida ("Corrigir"), outra desfeita ("Desfazer a minha").
@@ -227,17 +228,23 @@ def _pessoa1_grade(bat, sup, p1, st):
         assert not s.vistos, s.vistos  # projeto salvo offline: abre marcado, sem perguntar
         r["detalhe"] = f"o projeto reabriu lendo o pacote; {p1.alteracoes()} alterações; barra: {p1.estado_barra()}"
 
-    with res.passo(A, M, "abrir uma cópia antiga do projeto: o Feixe oferece retomar o pacote (Sim)") as r:
+    with res.passo(A, M, "abrir o projeto original: lê o banco, avisa da pasta offline e Abrir a leva de volta") as r:
+        copia = c.QgsProject.instance().fileName()  # a cópia na pasta portátil, onde a sessão segue
         shutil.copy(copia_antiga_de(p1), p1.projeto_arquivo)
-        p1.reabrir_projeto()
+        p1.reabrir_projeto(p1.projeto_arquivo)
         lyr = p1.camada(TABELA)
         assert lyr.providerType() == "postgres", lyr.providerType()
-        s = p1.projeto_aberto("04-pessoa1-retomar")
-        assert s.vistos and s.vistos[0]["dialogo"] == "pergunta", s.vistos
+        s = p1.projeto_aberto("04-pessoa1-original")
+        assert not s.vistos, s.vistos  # nada pergunta nem trava: só o aviso
+        assert p1.p.pacote_ativo() is None and lyr.providerType() == "postgres"
+        aviso = next((m for m in s.mensagens if "offline" in m), None)
+        assert aviso, s.mensagens
+        r["captura"] = c.capturar_mensagem(aviso, bat.captura("04-pessoa1-original-aviso.png"), 1, bat.anon)
+        p1.p.iface.addProject(copia)  # o botão Abrir o trabalho offline
         lyr = p1.camada(TABELA)
+        assert p1.p.pacote_ativo() is not None, "a pasta não voltou a valer"
         assert lyr.providerType() == "ogr" and p1.alteracoes() == 3, (lyr.providerType(), p1.alteracoes())
-        r["captura"] = s.vistos[0]["captura"]
-        r["detalhe"] = f"pergunta: {s.perguntas[0] if s.perguntas else '-'}; retomado com {p1.alteracoes()} alterações"
+        r["detalhe"] = f"aviso: {aviso}; de volta na pasta com {p1.alteracoes()} alterações"
 
     with res.passo(A, M, "edições no pacote: copiar e colar, apagar") as r:
         feito = c.editar(p1.camada(TABELA), copiar=[(3219, -0.003, 0.002)], apagar=[3220])

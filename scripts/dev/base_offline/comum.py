@@ -85,6 +85,7 @@ from qgis.PyQt.QtWidgets import (  # noqa: E402
     QApplication,
     QFileDialog,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QTableWidget,
     QWidget,
@@ -136,11 +137,22 @@ def iniciar_qgis() -> QgsApplication:
     _APP.setFont(QFont("Helvetica Neue", _APP.font().pointSize()))
     if not QgsApplication.authManager().setMasterPassword("feixe-bateria", True):
         raise SystemExit("não foi possível iniciar o Authentication Manager temporário")
-    # Os pacotes e o registro ficam no temporário, nunca em ~/.feixe.
+    # O workspace, o registro e tudo o que seria de ~/.feixe ficam no temporário, na raiz da "máquina" ativa
+    # (`Maquina`), nunca no ~/.feixe de verdade.
     from feixe.base_offline import registro
+    from feixe.sync import workspace as wsmod
 
-    registro.raiz_padrao = lambda: os.path.join(TEMP, "feixe")
+    registro.raiz_padrao = raiz_maquina
+    wsmod.raiz_padrao = raiz_maquina
     return _APP
+
+
+_RAIZ_MAQUINA = [os.path.join(TEMP, "feixe")]
+
+
+def raiz_maquina() -> str:
+    """A raiz `~/.feixe` da máquina ativa (no temporário)."""
+    return _RAIZ_MAQUINA[0]
 
 
 def encerrar_qgis(codigo: int = 0) -> None:
@@ -253,6 +265,55 @@ def cod_usuario(conta: str) -> Optional[int]:
     return r[0]["cod_usuario"] if r else None
 
 
+class Maquina:
+    """Um computador da pessoa: o disco dele (`disco`, no temporário), a raiz ~/.feixe nele e a conta configurada no
+    Feixe dele (no Authentication Manager), ou nenhuma. Só uma ativa por vez no processo: `ativar` troca a raiz, deixa
+    no Authentication Manager só a credencial desta máquina (as das outras saem, como se estivessem em outro
+    computador; voltam com o mesmo id quando a máquina delas é ativada de novo) e esconde o disco das outras (renomeado
+    até elas voltarem): um arquivo de A, como o projeto original, não existe em B."""
+
+    _todas: List[Maquina] = []
+
+    def __init__(self, nome: str, conta: Optional[str] = None, senha: Optional[str] = None):
+        self.nome = nome
+        self.disco = os.path.join(TEMP, "maquinas", nome)
+        self.raiz = os.path.join(self.disco, ".feixe")
+        self.conta, self.senha = conta, senha
+        self.cid: Optional[str] = None
+        Maquina._todas.append(self)
+
+    def ativar(self, amb) -> None:
+        from feixe.core import config
+        from qgis.core import QgsAuthMethodConfig, QgsSettings
+
+        am = QgsApplication.authManager()
+        for m in Maquina._todas:
+            if m is self:
+                continue
+            if m.cid and m.cid in am.configIds():
+                am.removeAuthenticationConfig(m.cid)
+            if os.path.isdir(m.disco):
+                os.rename(m.disco, m.disco + ".oculto")
+        if os.path.isdir(self.disco + ".oculto"):
+            os.rename(self.disco + ".oculto", self.disco)
+        _RAIZ_MAQUINA[0] = self.raiz
+        os.makedirs(self.raiz, exist_ok=True)
+        if not self.conta:
+            QgsSettings().remove(config._chave(amb))
+            return
+        if self.cid and self.cid not in am.configIds():
+            cfg = QgsAuthMethodConfig("Basic")
+            cfg.setId(self.cid)
+            cfg.setName(f"Feixe ({amb.rotulo})")
+            cfg.setConfig("username", self.conta)
+            cfg.setConfig("password", self.senha or _senha_teste())
+            cfg.setConfig("realm", amb.descricao_banco)
+            if not am.storeAuthenticationConfig(cfg) or cfg.id() != self.cid:
+                raise RuntimeError(f"a credencial da máquina {self.nome} não voltou com o mesmo id")
+        QgsSettings().setValue(config._chave(amb), self.cid or "")
+        self.cid = config.salvar_credenciais(amb, self.conta, self.senha or _senha_teste())
+
+
 class Anonimizador:
     """Troca contas, nomes de pessoas e caminhos locais por rótulos neutros ("Pessoa 1") em textos e capturas."""
 
@@ -279,6 +340,10 @@ class Anonimizador:
         amb = ambiente_dev()
         self.trocas[f"{amb.host}:{amb.porta}"] = "servidor:5432"
         self.trocas[str(amb.host)] = "servidor"
+        # O nome deste computador aparece na marca de devolvido ("no computador ...") e no pacote.json.
+        import socket
+
+        self.trocas[socket.gethostname()] = "computador"
 
     def __call__(self, texto: Any) -> str:
         t = "" if texto is None else str(texto)
@@ -744,14 +809,25 @@ class Roteiro:
       ("pronto",).
     - `escolher`: nos conflitos, um {índice: "minha" | "outra"} por abertura (faltando: "minha").
     - `pergunta`: as respostas a QMessageBox.question (padrão: Yes).
+    - `destino`: no Trabalhar offline, a pasta escolhida em "Salvar o trabalho offline em" (o pendrive). Sem ela,
+      fica a sugerida pelo diálogo (a pasta acima da do projeto). O Levar passa pela conferência do próprio diálogo:
+      pasta que não serve deixa o diálogo aberto com o motivo, e o roteiro responde Cancelar.
+    - `senha`: a senha digitada no diálogo "senha da conta do pacote" (testada no banco pelo próprio diálogo). None:
+      Cancelar.
+    - `abrir_original`: no resumo do Devolver, clica em Abrir o projeto original quando o botão aparece (a sessão
+      volta ao projeto de origem, lendo o banco); False: só Fechar (a sessão fica na cópia da pasta).
 
     `vistos`: [{dialogo, captura, textos}] na ordem; `mensagens`: os QMessageBox.information."""
 
     def __init__(self, anon: Anonimizador, pasta: str, prefixo: str, levar: bool = True,
                  devolver: Sequence[str] = (), recusas: Sequence[tuple] = (), escolher: Sequence[Dict] = (),
-                 pergunta: Sequence[int] = ()):  # fmt: skip
+                 pergunta: Sequence[int] = (), destino: Optional[str] = None,
+                 senha: Optional[str] = None, abrir_original: bool = True):  # fmt: skip
         self.anon, self.pasta, self.prefixo = anon, pasta, prefixo
         self.levar = levar
+        self.destino = destino
+        self.senha = senha
+        self.abrir_original = abrir_original
         self.devolver = list(devolver)
         self.recusas = list(recusas)
         self.escolher = list(escolher)
@@ -769,18 +845,55 @@ class Roteiro:
     def instalar(self):
         """Troca os exec_ dos diálogos e os QMessageBox pelo roteiro; devolve a função que desfaz."""
         from feixe.base_offline import controle, dialogos
+        from feixe.ui import barra as ui_barra
 
         rot = self
         orig = {
             "levar": dialogos.DialogoLevar.exec_, "devolver": dialogos.DialogoDevolver.exec_,
             "recusas": dialogos.DialogoRecusas.exec_, "escolher": dialogos.escolher,
+            "resumo": dialogos.DialogoResumo.exec_, "senha": ui_barra.DialogoCredenciais.exec_,
             "question": QMessageBox.question, "information": QMessageBox.information,
-            "salvar": QFileDialog.getSaveFileName,
+            "salvar": QFileDialog.getSaveFileName, "pasta": QFileDialog.getExistingDirectory,
         }  # fmt: skip
 
         def levar(dlg):
+            if rot.destino:  # "Escolher…": a pasta que a pessoa escolheu
+                os.makedirs(rot.destino, exist_ok=True)
+                dlg._escolher()
             rot._ver("trabalhar-offline", dlg)
-            return 1 if rot.levar else 0
+            if not rot.levar:
+                return 0
+            dlg._levar()  # a conferência da pasta do próprio diálogo
+            if dlg.result() != 1:
+                rot.mensagens.append("o diálogo não aceitou a pasta: " + rot.anon(dlg._erro.text()))
+                rot._ver("trabalhar-offline-pasta-recusada", dlg)
+                return 0
+            return 1
+
+        def pasta(*a, **k):
+            return rot.destino or ""
+
+        def resumo(dlg):
+            from feixe.base_offline import textos
+            from qgis.PyQt.QtWidgets import QPushButton
+
+            rot._ver("resumo", dlg)
+            abrir = [b for b in dlg.findChildren(QPushButton) if b.text() == textos.ABRIR_ORIGINAL]
+            if rot.abrir_original and abrir:
+                abrir[0].click()  # fecha o resumo e abre o projeto de origem
+                rot.mensagens.append("clicou em Abrir o projeto original")
+            return 1
+
+        def senha(dlg):
+            conta = dlg.ed_usuario.text()
+            if rot.senha is not None:
+                dlg.ed_senha.setText(rot.senha)
+            rot._ver("senha", dlg)  # a captura troca a conta por "Pessoa N" no campo: volta a de verdade
+            dlg.ed_usuario.setText(conta)
+            if rot.senha is None:
+                return 0
+            dlg._ao_aceitar()  # testa no banco, como o botão Testar
+            return 1 if dlg.result() == 1 else 0
 
         def devolver(dlg):
             rot._ver("devolver", dlg)
@@ -830,6 +943,9 @@ class Roteiro:
             return "", ""
 
         dialogos.DialogoLevar.exec_ = levar
+        dialogos.DialogoResumo.exec_ = resumo
+        ui_barra.DialogoCredenciais.exec_ = senha
+        QFileDialog.getExistingDirectory = staticmethod(pasta)
         dialogos.DialogoDevolver.exec_ = devolver
         dialogos.DialogoRecusas.exec_ = recusas
         dialogos.escolher = escolher
@@ -840,6 +956,9 @@ class Roteiro:
 
         def desfazer():
             dialogos.DialogoLevar.exec_ = orig["levar"]
+            dialogos.DialogoResumo.exec_ = orig["resumo"]
+            ui_barra.DialogoCredenciais.exec_ = orig["senha"]
+            QFileDialog.getExistingDirectory = orig["pasta"]
             dialogos.DialogoDevolver.exec_ = orig["devolver"]
             dialogos.DialogoRecusas.exec_ = orig["recusas"]
             dialogos.escolher = orig["escolher"]
@@ -917,6 +1036,17 @@ class _Iface:
         self.barra = _MensagensBarra()
         self.canvas = _Canvas()
         self.ativa = None
+        self.plugin = None  # o FeixePlugin desta iface (para o readProject de `addProject`)
+        self.abertos: List[str] = []
+
+    def addProject(self, caminho):  # noqa: N802
+        """Abrir um projeto (o botão Abrir o projeto original, ou Abrir o trabalho offline): lê o arquivo e avisa a
+        base offline, como o sinal readProject faz no plugin."""
+        self.abertos.append(caminho)
+        ok = QgsProject.instance().read(caminho)
+        if ok and self.plugin is not None and self.plugin.base is not None:
+            self.plugin.base.projeto_aberto()
+        return ok
 
     def messageBar(self):  # noqa: N802
         return self.barra
@@ -964,17 +1094,22 @@ class Pessoa:
         self.slug = rotulo.lower().replace(" ", "")
         self.cod_usuario = cod_usuario(conta)
         bat.anon.registrar(conta, rotulo)
-        self.ws = None
+        self.maquina: Optional[Maquina] = None
         self.p = None
         self.base = None
         self.camadas_base: Dict[str, QgsVectorLayer] = {}
         self.projeto_arquivo = os.path.join(TEMP, "projetos", f"{bat.cenario}-{self.slug}.qgz")
 
     # --- sessão -----------------------------------------------------------------------------------------------------
-    def entrar(self, senha: Optional[str] = None) -> Pessoa:
-        """Abre "o QGIS" da pessoa: credencial do Feixe, workspace, plugin e a base offline. Projeto vazio."""
+    def entrar(self, senha: Optional[str] = None, maquina: Optional[Maquina] = None) -> Pessoa:
+        """Abre "o QGIS" da pessoa: credencial do Feixe, workspace, plugin e a base offline. Projeto vazio.
+
+        Sem `maquina`, o computador de sempre da bateria (raiz `<temp>/feixe`) com a conta da pessoa configurada. Com
+        uma `Maquina`, o computador dela: a raiz ~/.feixe e a conta configurada nele (a da pessoa, outra ou nenhuma).
+        O workspace da máquina só abre quando a conta configurada é a da pessoa."""
         from feixe.base_offline.controle import BaseOffline
         from feixe.core import config, db
+        from feixe.core import conta as contamod
         from feixe.plugin import FeixePlugin
         from feixe.server.api import Contexto
         from feixe.sync.workspace import Workspace
@@ -983,35 +1118,53 @@ class Pessoa:
         self.bat.sair_todos()
         QgsProject.instance().clear()
         amb = self.bat.amb
-        config.salvar_credenciais(amb, self.conta, senha or _senha_teste())
+        contamod.atual.largar_pacote()
+        contamod.atual.esquecer_senhas()
+        self.maquina = maquina
+        if maquina is None:
+            _RAIZ_MAQUINA[0] = os.path.join(TEMP, "feixe")
+            config.salvar_credenciais(amb, self.conta, senha or _senha_teste())
+        else:
+            maquina.ativar(amb)
         db.esquecer()
-        self.ws = Workspace.abrir(amb.nome, self.conta, UF, raiz=os.path.join(TEMP, "ws"))
+        if contamod.atual.conta(amb) == self.conta:
+            Workspace.abrir(amb.nome, self.conta, UF).fechar()  # na raiz da máquina ativa
         p = FeixePlugin(_Iface())
         p.amb = amb
+        p._wse.amb = amb
         p.servidor = True
-        p._ws = self.ws
         p.rotulo_status = _Rotulo()
         p.barra = BarraFeixe(amb, None)
         ctx = Contexto(
             consultar=lambda sql, params=None: db.consultar(amb, sql, params),
             transacao=lambda: db.transacao(amb, timeout_conexao=5),
-            workspace=p.workspace, online=lambda: p.sinc.online, eu_guardado=lambda: None,
+            workspace=p.workspace, online=lambda: p.sinc.online, eu_guardado=p._eu_guardado,
             publicar=lambda e, d: None, qgis=lambda nome, *a: p.acoes_qgis[nome](*a),
         )  # fmt: skip
         p.ctx = ctx
         p.base = BaseOffline(p, QIcon())
+        p.iface.plugin = p
+        p._wse.abrir_gravado()
         self.p, self.base = p, p.base
         self.bat.ativa = self
         return self
 
+    @property
+    def ws(self):
+        """O workspace que vale agora para a pessoa (o da máquina ou o da pasta portátil aberta)."""
+        return self.p._ws if self.p is not None else None
+
     def sair(self) -> None:
+        from feixe.core import conta as contamod
+
         if self.base is not None:
             with contextlib.suppress(Exception):
                 self.base.encerrar()
-        if self.ws is not None:
+        if self.p is not None:
             with contextlib.suppress(Exception):
-                self.ws.fechar()
-        self.ws = self.p = self.base = None
+                self.p._wse.fechar(checkpoint=True)
+            contamod.atual.largar_pacote()
+        self.p = self.base = None
 
     def tx(self):
         """Transação no banco como a pessoa (o login dela)."""
@@ -1095,10 +1248,11 @@ class Pessoa:
         return caminho
 
     def reabrir_projeto(self, caminho: Optional[str] = None) -> None:
-        """Fecha o projeto (sem salvar) e abre o arquivo de novo, como a pessoa faria; avisa a base offline, como o
-        sinal readProject faz no plugin."""
-        caminho = caminho or self.projeto_arquivo
+        """Fecha o projeto (sem salvar) e abre o arquivo de novo, como a pessoa faria (sem `caminho`, o arquivo do
+        projeto aberto agora: depois do Trabalhar offline, a cópia na pasta portátil). Não avisa a base offline: chame
+        `projeto_aberto` depois, como o sinal readProject faria no plugin."""
         proj = QgsProject.instance()
+        caminho = caminho or proj.fileName() or self.projeto_arquivo
         proj.clear()
         if not proj.read(caminho):
             raise RuntimeError(f"não abriu o projeto: {proj.error()}")
@@ -1148,18 +1302,29 @@ class Pessoa:
             mensagens=[self.bat.anon(t) for _ti, t, _n in novas], niveis=[n for _ti, _t, n in novas],
             vistos=rot.vistos, perguntas=rot.mensagens, gpkg=gpkg, area=areas[-1] if areas else None,
             erro=erro, folhas=(pac.info(gpkg).get("folhas") if gpkg else None),
-            camadas=(pac.camadas(gpkg) if gpkg else []),
+            camadas=(pac.camadas(gpkg) if gpkg else []), pasta=self.base._pasta_ativa(),
+            projeto=QgsProject.instance().fileName(),
         )  # fmt: skip
         return s
 
-    def trabalhar_offline(self, prefixo: str, levar: bool = True) -> Saida:
-        """Clica em Trabalhar offline; `levar` responde o diálogo. Captura o diálogo em `prefixo`."""
-        return self._rodar(prefixo, self.base.trabalhar_offline, levar=levar)
+    def pendrive(self) -> str:
+        """A pasta "pendrive" da pessoa (no temporário), onde o Trabalhar offline salva a pasta portátil."""
+        return os.path.join(TEMP, "pendrive", self.bat.cenario, self.slug)
+
+    def trabalhar_offline(self, prefixo: str, levar: bool = True, destino: Optional[str] = None) -> Saida:
+        """Clica em Trabalhar offline; `levar` responde o diálogo e `destino` é a pasta escolhida para salvar o
+        trabalho offline (padrão: o pendrive da pessoa). Captura o diálogo em `prefixo`. `Saida.pasta`: a pasta
+        portátil criada (a sessão segue na cópia do projeto dentro dela)."""
+        return self._rodar(prefixo, self.base.trabalhar_offline, levar=levar, destino=destino or self.pendrive())
 
     def devolver(self, prefixo: str, respostas: Sequence[str] = (DEVOLVER,), recusas: Sequence[tuple] = (),
-                 escolher: Sequence[Dict] = ()) -> Saida:  # fmt: skip
-        """Clica em Devolver com as respostas do roteiro (ver `Roteiro`)."""
-        return self._rodar(prefixo, self.base.devolver, devolver=respostas, recusas=recusas, escolher=escolher)
+                 escolher: Sequence[Dict] = (), senha: Optional[str] = None,
+                 abrir_original: bool = True) -> Saida:  # fmt: skip
+        """Clica em Devolver com as respostas do roteiro (ver `Roteiro`). `senha`: a digitada se o Feixe pedir a
+        senha da conta do pacote (máquina com outra conta, ou nenhuma). `abrir_original`: no resumo, Abrir o projeto
+        original (padrão, como a pessoa faria para seguir trabalhando online) ou só Fechar."""
+        return self._rodar(prefixo, self.base.devolver, devolver=respostas, recusas=recusas, escolher=escolher,
+                           senha=senha, abrir_original=abrir_original)  # fmt: skip
 
     def recusas(self, prefixo: str) -> List[str]:
         """Abre o Devolver, clica em Ver nas recusas e lê as frases (na ordem do diálogo, que é a dos índices de
@@ -1402,10 +1567,18 @@ def capturar_widget(w: QWidget, caminho: str, anon: Anonimizador) -> List[str]:
                 if it is not None:
                     it.setText(anon(it.text()))
                     textos.append(it.text())
+    for e in w.findChildren(QLineEdit):  # a conta no diálogo da senha, a pasta escolhida no Trabalhar offline
+        e.setText(anon(e.text()))
+        e.setCursorPosition(0)
+        if e.echoMode() == QLineEdit.Normal:
+            textos.append(e.text())
     if isinstance(w, QMessageBox):
         w.setText(anon(w.text()))
         textos.append(w.text())
     w.adjustSize()
+    lay = w.layout()
+    if lay is not None and lay.hasHeightForWidth():  # rótulos com quebra de linha: a altura para a largura de agora
+        w.resize(w.width(), max(w.height(), lay.totalHeightForWidth(w.width())))
     w.show()
     QApplication.processEvents()
     w.grab().save(caminho)
@@ -1414,19 +1587,32 @@ def capturar_widget(w: QWidget, caminho: str, anon: Anonimizador) -> List[str]:
 
 
 def capturar_mensagem(texto: str, caminho: str, nivel: int = 0, anon: Optional[Anonimizador] = None) -> str:
-    """Uma mensagem da barra do QGIS (QgsMessageBar real) em PNG."""
-    from qgis.gui import QgsMessageBar
+    """Uma mensagem da barra de mensagens do QGIS em PNG, desenhada com as cores dela (Info, Aviso, Crítico,
+    Sucesso). Não é o QgsMessageBar de verdade: o item dele tem altura fixa e, sem tela, corta o texto longo na
+    segunda linha; aqui a mensagem aparece inteira."""
+    import html
+
+    from qgis.PyQt.QtWidgets import QFrame, QHBoxLayout
 
     os.makedirs(os.path.dirname(caminho), exist_ok=True)
-    barra = QgsMessageBar()
-    barra.setMinimumWidth(1100)
-    barra.pushMessage("Feixe", anon(texto) if anon else texto, nivel, 0)
-    barra.adjustSize()
-    barra.resize(1100, max(60, barra.sizeHint().height()))
-    barra.show()
+    texto = anon(texto) if anon else texto
+    fundo, borda, letra = {0: ("#E7F5FE", "#BEE7FD", "#0C4D79"), 1: ("#FFC800", "#E0AA00", "#4A3B00"),
+                           2: ("#D65253", "#C03B3C", "#FFFFFF"), 3: ("#DCF3D7", "#B5E6AB", "#1E5916")}.get(
+        nivel, ("#E7F5FE", "#BEE7FD", "#0C4D79"))  # fmt: skip
+    w = QFrame()
+    w.setObjectName("mensagem")
+    w.setStyleSheet(f"#mensagem {{ background: {fundo}; border: 1px solid {borda}; }} QLabel {{ color: {letra}; }}")
+    lay = QHBoxLayout(w)
+    lay.setContentsMargins(12, 8, 12, 8)
+    rotulo = QLabel(f"<b>Feixe:</b> {html.escape(texto)}")
+    rotulo.setWordWrap(True)
+    lay.addWidget(rotulo)
+    w.setFixedWidth(1100)
+    w.resize(1100, max(44, lay.totalHeightForWidth(1100)))
+    w.show()
     QApplication.processEvents()
-    barra.grab().save(caminho)
-    barra.hide()
+    w.grab().save(caminho)
+    w.hide()
     return caminho
 
 

@@ -500,9 +500,10 @@ def _cq(bat, sup, p3, st):
                 if str(f["tx_comentario_producao"] or "") != str(banco[k]["tx_comentario_producao"] or ""):
                     diferentes.append(k)
             assert not diferentes, f"no pacote com valor diferente do banco: {diferentes}"
+            # o registro tem uma entrada por pasta portátil (o pacote fica em <pasta>/feixe/)
             itens = registro.ler(bat.amb.nome, p3.conta)
-            gpkgs = sorted(v.get("gpkg") for v in itens.values())
-            assert gpkgs == [gpkg2], gpkgs
+            pastas = sorted(os.path.realpath(v.get("pasta") or "") for v in itens.values())
+            assert pastas == [os.path.realpath(os.path.dirname(os.path.dirname(gpkg2)))], pastas
             esperada = c.area_esperada(_amostras_abertas(p3.conta, ATVS_CQ))
             ok_area, txt = c.mesma_area(st["area_cq"], esperada)
             herdou = st["area1"].difference(esperada).area() / max(st["area1"].area(), 1e-12)
@@ -517,7 +518,7 @@ def _cq(bat, sup, p3, st):
                 f"devolvido, o segundo não; atividade {i1.get('atividade')!r} → {i2.get('atividade')!r}; 0 "
                 f"alterações; retrato = as {len(chaves)} chaves do pacote, sem feição nova; valores iguais "
                 f"aos do banco ({onde_7409}); "
-                f"registro só com o pacote novo; área = as amostras das quatro ({txt}); "
+                f"registro só com a pasta nova; área = as amostras das quatro ({txt}); "
                 f"{100 * herdou:.0f}% da área do primeiro pacote fica fora da do segundo"
             )
     _voltar(bat, p3, T, M, "21-pessoa3-cq-voltar")
@@ -697,6 +698,7 @@ def _correcao(bat, sup, p1):
         assert q[CI_ALTERAR]["tx_comentario_producao"] == "bateria: corrigida", q[CI_ALTERAR]
         assert q[CI_ALTERAR]["id_usuario"] == p1.cod_usuario, q[CI_ALTERAR]["id_usuario"]
         assert not any(x["identificador"] == "Bateria sem insumo" for x in q.values()), "a desfeita entrou"
+        lyr = p1.camada(TABELA)  # o resumo abriu o projeto original: a camada é outra
         assert lyr.providerType() == "postgres" and c.assinatura_estilo(lyr) == estilo
         logs = c.sync_log_local(p1)
         assert logs and logs[-1]["tabela"] == f"base:{ESQUEMA}.{TABELA}", logs
