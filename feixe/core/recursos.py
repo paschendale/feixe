@@ -11,6 +11,11 @@
   Desligada no build até o piloto; liga numa só máquina pela chave local `feixe/recursos/base_offline` = true no
   perfil do QGIS (Terminal Python: `QgsSettings().setValue("feixe/recursos/base_offline", True)`, e reabrir o QGIS),
   para testar na homologação sem mostrar a ninguém mais.
+- Permissão de levar trabalho (`usuario_feixe.pode_offline`, migração 016): com o recurso ligado, Levar trabalho só
+  aparece para quem o supervisor liberou na tela Equipe, e o plugin confere de novo no banco ao levar. Enviar edições
+  nunca depende dela. Sobreposição para testes (`levar_sem_permissao`): a chave local `feixe/recursos/base_offline`
+  ligada na máquina ignora a permissão (todo mundo pode levar); com o recurso ligado só pelo build (`BASE_OFFLINE`),
+  sem a chave local, a permissão vale.
 
 Lidos na hora do uso (nunca copiados para constantes de módulo), para os testes poderem ligar e desligar.
 """
@@ -40,6 +45,12 @@ def _ligado_na_maquina(chave: str) -> bool:
 
 def base_offline() -> bool:
     return BASE_OFFLINE or _ligado_na_maquina(CHAVE_LOCAL_BASE_OFFLINE)
+
+
+def levar_sem_permissao() -> bool:
+    """A chave local da base offline ligada nesta máquina: Levar trabalho dispensa a permissão do supervisor (para
+    testar). O recurso ligado só pelo build não dispensa."""
+    return _ligado_na_maquina(CHAVE_LOCAL_BASE_OFFLINE)
 
 
 def todos() -> dict:
