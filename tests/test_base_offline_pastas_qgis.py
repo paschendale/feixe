@@ -15,26 +15,14 @@ import hashlib
 import os
 import re
 import sqlite3
-import sys
-import tempfile
 import zipfile
 
 import pytest
-
-_MACOS = os.path.dirname(os.path.dirname(os.path.abspath(sys.executable)))
-_PROJ = os.path.join(os.path.dirname(_MACOS), "Resources", "proj")
-if os.path.isdir(_PROJ):
-    os.environ.setdefault("PROJ_LIB", _PROJ)
-    os.environ.setdefault("PROJ_DATA", _PROJ)
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-_PERFIL = tempfile.mkdtemp(prefix="feixe-pastas-")
-os.environ.setdefault("QGIS_CUSTOM_CONFIG_PATH", _PERFIL)
 
 qcore = pytest.importorskip("qgis.core")
 
 from feixe.base_offline import pastas  # noqa: E402
 
-QgsApplication = qcore.QgsApplication
 QgsFeature = qcore.QgsFeature
 QgsGeometry = qcore.QgsGeometry
 QgsPointXY = qcore.QgsPointXY
@@ -42,18 +30,6 @@ QgsProject = qcore.QgsProject
 QgsRasterLayer = qcore.QgsRasterLayer
 QgsVectorFileWriter = qcore.QgsVectorFileWriter
 QgsVectorLayer = qcore.QgsVectorLayer
-
-
-@pytest.fixture(scope="module")
-def app():
-    if QgsApplication.instance() is None:
-        QgsApplication.setPrefixPath(_MACOS, True)
-        a = QgsApplication([], False)
-        a.initQgis()
-        yield a
-        a.exitQgis()
-    else:
-        yield QgsApplication.instance()
 
 
 def _escrever(caminho, camada_nome, pontos, novo_arquivo, driver="GPKG"):

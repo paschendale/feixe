@@ -4,7 +4,7 @@ copiados para o workspace da conta em B, o resumo por folha, a pasta devolvida; 
 recusada. Mais a conta fixa nos parâmetros da base, a fonte da volta sem `authcfg` alheio e o `authcfg` das camadas
 do Feixe com um pacote de outra conta.
 
-Só roda com o Python do QGIS (pula sem ele), isolado neste processo::
+Só roda com o Python do QGIS (pula sem ele); o QgsApplication é o da fixture `app` do conftest::
 
     /Applications/QGIS-LTR.app/Contents/MacOS/bin/python3 -m pytest -p no:cacheprovider \\
         tests/test_base_offline_devolver_qgis.py
@@ -26,7 +26,6 @@ from tests.test_base_offline_portatil_qgis import (  # noqa: I001 - prepara o QG
     _levar,
     _maquina_a,
     _Plugin,
-    app,  # noqa: F401 - fixture
 )
 
 qcore = pytest.importorskip("qgis.core")
@@ -132,7 +131,7 @@ def resumos(monkeypatch):
     return vistos
 
 
-def test_devolver_em_outra_maquina_com_a_conta_do_pacote(app, tmp_path, monkeypatch, resumos):  # noqa: F811
+def test_devolver_em_outra_maquina_com_a_conta_do_pacote(app, tmp_path, monkeypatch, resumos):
     raiz_a, _ws_a, arquivo = _maquina_a(tmp_path)
     monkeypatch.setattr(registro, "raiz_padrao", lambda: raiz_a)
     pa = _Plugin(raiz_a, (CONTA, "senha"))
@@ -205,7 +204,7 @@ def test_devolver_em_outra_maquina_com_a_conta_do_pacote(app, tmp_path, monkeypa
 
 
 # --- conta do pacote e fontes ---------------------------------------------------------------------------------------
-def test_params_da_base_sempre_com_a_conta_do_pacote(app):  # noqa: F811
+def test_params_da_base_sempre_com_a_conta_do_pacote(app):
     c = {"host": "h", "port": 5432, "dbname": "bc", "user": "u_outra", "authcfg": "naoexiste", "service": "",
          "sslmode": ""}  # fmt: skip
     p = prj.params_conexao(c, AMB, (CONTA, "s1"), perguntar=False, senha_fonte="da_fonte", conta_fixa=CONTA)
@@ -218,7 +217,7 @@ def test_params_da_base_sempre_com_a_conta_do_pacote(app):  # noqa: F811
     assert prj.params_conexao(dict(c, user=""), AMB, ("u_maquina", "m"), perguntar=False)["password"] is None
 
 
-def test_fonte_da_volta_sem_authcfg_de_outro_computador(app):  # noqa: F811
+def test_fonte_da_volta_sem_authcfg_de_outro_computador(app):
     fonte = (
         "dbname='bc' host=10.0.0.1 port=5432 authcfg=abc1234 key='id' srid=4674 type=Point "
         'checkPrimaryKeyUnicity=\'1\' table="bc"."loc" (geom)'
@@ -232,7 +231,7 @@ def test_fonte_da_volta_sem_authcfg_de_outro_computador(app):  # noqa: F811
     assert prj.fonte_nesta_maquina(sem_authcfg, CONTA) == sem_authcfg
 
 
-def test_authcfg_das_camadas_do_feixe_com_pacote_de_outra_conta(app, monkeypatch):  # noqa: F811
+def test_authcfg_das_camadas_do_feixe_com_pacote_de_outra_conta(app, monkeypatch):
     from feixe.core import config
     from feixe.core.conta import ContaEfetiva
     from feixe.plugin import FeixePlugin

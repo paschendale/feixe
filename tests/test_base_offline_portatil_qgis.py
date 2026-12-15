@@ -17,20 +17,9 @@ import os
 import re
 import shutil
 import sqlite3
-import sys
-import tempfile
 import zipfile
 
 import pytest
-
-_MACOS = os.path.dirname(os.path.dirname(os.path.abspath(sys.executable)))
-_PROJ = os.path.join(os.path.dirname(_MACOS), "Resources", "proj")
-if os.path.isdir(_PROJ):
-    os.environ.setdefault("PROJ_LIB", _PROJ)
-    os.environ.setdefault("PROJ_DATA", _PROJ)
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-_PERFIL = tempfile.mkdtemp(prefix="feixe-portatil-")
-os.environ.setdefault("QGIS_CUSTOM_CONFIG_PATH", _PERFIL)
 
 qcore = pytest.importorskip("qgis.core")
 
@@ -41,7 +30,6 @@ from feixe.core.conta import ContaEfetiva  # noqa: E402
 from feixe.sync.efetivo import WorkspaceEfetivo  # noqa: E402
 from feixe.sync.workspace import Workspace  # noqa: E402
 
-QgsApplication = qcore.QgsApplication
 QgsFeature = qcore.QgsFeature
 QgsGeometry = qcore.QgsGeometry
 QgsPointXY = qcore.QgsPointXY
@@ -51,17 +39,6 @@ QgsVectorLayer = qcore.QgsVectorLayer
 
 AMB = Ambiente("dev", "Desenvolvimento", "#000000", "127.0.0.1", 1, "nada")
 CONTA = "u_teste"
-
-
-@pytest.fixture(scope="module")
-def app():
-    if QgsApplication.instance() is None:
-        QgsApplication.setPrefixPath(_MACOS, True)
-        a = QgsApplication([], False)
-        a.initQgis()
-        yield a  # sem exitQgis: outro módulo de teste com QGIS pode rodar depois neste processo
-    else:
-        yield QgsApplication.instance()
 
 
 # --- dublês ---------------------------------------------------------------------------------------------------------
