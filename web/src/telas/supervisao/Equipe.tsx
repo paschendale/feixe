@@ -4,11 +4,12 @@ import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { Carregando, Colunas, Conteudo, Fichas, RotuloEstavel, Segmentado, Selo, Tabela } from '@/components/ds'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Switch } from '@/components/ui/switch'
 import type { ListaSubEquipes, Pessoa, ResultadoFora, ResultadoPassar } from '@/lib/api'
 import { useAvisar } from '@/lib/avisos'
 import { contarLotes, lista, nomeCompleto, nomeCurto, num, parado, plural, quando } from '@/lib/formato'
 import { href, navegar, useRota } from '@/lib/rotas'
-import { useSessao } from '@/lib/sessao'
+import { useBaseOfflineLigada, useSessao } from '@/lib/sessao'
 import { enviar, useApi } from '@/lib/useApi'
 import { cn } from '@/lib/utils'
 import { unidadeDe } from '../inicio/Inicio'
@@ -22,10 +23,13 @@ const perfis = (s: string) => [...new Set(s.split(',').map((x) => PERFIL[x.trim(
 
 // Supervisão › Equipe: quem pode receber cargas, onde está e há quanto tempo não conclui. Quem está sem carga vem
 // primeiro, depois quem está há mais tempo sem concluir. Quem tem perfil no SGBC mas não trabalha na equipe sai das
-// escolhas por "Tirar da equipe" (D-194) e fica numa lista recolhida embaixo, de onde volta.
+// escolhas por "Tirar da equipe" (D-194) e fica numa lista recolhida embaixo, de onde volta. Com a base offline
+// ligada, a coluna "Pode levar trabalho": o supervisor libera, pessoa por pessoa, quem leva trabalho para outro
+// computador (Levar trabalho na barra do QGIS); tirar não impede quem já levou de enviar as edições.
 export default function Equipe() {
   const avisar = useAvisar()
   const { eu } = useSessao()
+  const baseOffline = useBaseOfflineLigada()
   const rota = useRota()
   const { painel, lotes } = usePainel()
   const { dados: equipe, erro } = useApi<{ itens: Pessoa[] }>('/api/equipe?todos=1', ['carga', 'equipe', 'fila'])
@@ -87,6 +91,19 @@ export default function Equipe() {
         avisar(`${quem} saiu da equipe${partes.length ? `: ${partes.join('; ')}` : ''}.`)
       }
       setTirar(null)
+    } catch (e) {
+      avisar((e as Error).message, 'erro')
+    } finally {
+      setEnviando(false)
+    }
+  }
+
+  async function liberar(x: Pessoa, pode: boolean) {
+    setEnviando(true)
+    try {
+      await enviar('/api/equipe/pode_offline', { conta: x.conta, pode })
+      const quem = x.conta === eu?.conta ? 'Você' : nomeCurto(x.nome)
+      avisar(pode ? `${quem} pode levar trabalho.` : `${quem} não pode mais levar trabalho.`)
     } catch (e) {
       avisar((e as Error).message, 'erro')
     } finally {
@@ -269,6 +286,17 @@ export default function Equipe() {
         <td className="tab text-right">{num(x.pendentes)}</td>
         <td className="tab text-right">{num(x.painel?.concluidas_7d ?? 0)}</td>
         <td className={cn('truncate', alerta && 'font-semibold text-alerta')}>{quando(x.ultima)}</td>
+        {baseOffline && (
+          <td>
+            <Switch
+              checked={!!x.pode_offline}
+              disabled={enviando}
+              onCheckedChange={(v) => liberar(x, v)}
+              aria-label={`${nomeCurto(x.nome ?? x.conta)} pode levar trabalho`}
+              title="Pode levar trabalho"
+            />
+          </td>
+        )}
         <td>
           <div className="flex items-center justify-end gap-1">
             {fora ? (
@@ -304,7 +332,7 @@ export default function Equipe() {
 
   const cabecalho = (
     <>
-      <Colunas larguras={[190, 110, 120, undefined, 88, 88, 150, 200]} />
+      <Colunas larguras={[190, 110, 120, undefined, 88, 88, 150, ...(baseOffline ? [96] : []), 200]} />
       <thead>
         <tr>
           <th>Pessoa</th>
@@ -314,6 +342,7 @@ export default function Equipe() {
           <th className="text-right">Pendentes</th>
           <th className="text-right whitespace-nowrap">Em 7 dias</th>
           <th>Última conclusão</th>
+          {baseOffline && <th className="whitespace-normal">Pode levar trabalho</th>}
           <th />
         </tr>
       </thead>
@@ -357,7 +386,7 @@ export default function Equipe() {
         )}
       </p>
 
-      <Tabela fixa largura={1100}>
+      <Tabela fixa largura={baseOffline ? 1196 : 1100}>
         {cabecalho}
         <tbody>{linhas.map((x) => linha(x, false))}</tbody>
       </Tabela>
@@ -367,7 +396,7 @@ export default function Equipe() {
             {verFora ? 'Esconder quem está fora da equipe' : `Mostrar quem está fora da equipe (${num(foraLinhas.length)})`}
           </Button>
           {verFora && (
-            <Tabela fixa largura={1100}>
+            <Tabela fixa largura={baseOffline ? 1196 : 1100}>
               {cabecalho}
               <tbody>{foraLinhas.map((x) => linha(x, true))}</tbody>
             </Tabela>

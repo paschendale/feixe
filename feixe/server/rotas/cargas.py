@@ -211,6 +211,16 @@ def registrar(r, ctx) -> None:
         ctx.publicar("equipe", {"conta": conta, "fora_da_equipe": fora})
         return 200, res
 
+    @r.rota("POST", "/api/equipe/pode_offline", exige=("supervisor",))
+    def _pode_offline(req):
+        # Pode levar trabalho (base offline): o supervisor libera ou tira, pessoa por pessoa; vale também para ele.
+        conta = campo(req, "conta", str)
+        pode = campo(req, "pode", _booleano)
+        with ctx.tx() as ex:
+            res = dc.marcar_pode_offline(ex, uf_de(ctx.eu()), conta, pode)
+        ctx.publicar("equipe", {"conta": conta, "pode_offline": pode})
+        return 200, res
+
     @r.rota("POST", "/api/cargas/descartar", exige=("supervisor",))
     def _descartar(req):
         with ctx.tx() as ex:
