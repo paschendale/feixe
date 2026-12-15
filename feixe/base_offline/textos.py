@@ -212,11 +212,6 @@ def ja_tinha_voltado() -> str:
     return "A base deste trabalho offline já tinha voltado ao banco. O Feixe só terminou de fechar a pasta."
 
 
-def falta_cargas(n: int) -> str:
-    return (f"A base voltou ao banco. Falta enviar {_n(n, 'alteração das cargas', 'alterações das cargas')}; o Feixe "
-            "tenta de novo sozinho enquanto este projeto estiver aberto.")  # fmt: skip
-
-
 def falta_cargas_ao_abrir(n: int) -> str:
     falta = _n(n, "alteração das cargas", "alterações das cargas")
     return (
