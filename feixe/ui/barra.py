@@ -5,8 +5,9 @@ camadas (o clique carrega; a seta troca o modo de trabalho: Executar, Avaliar ou
 navegador (o ícone tem a seta de link externo), 4. a atividade ativa (o único botão com texto: o nome da atividade, o
 lote e o andamento; o clique abre a lista para trocar, D-195), 5. próxima carga, 6. pular carga, 7. concluir carga,
 8. desfazer conclusão.
-No fim, a base offline (`mostrar_base`): Trabalhar offline (botão com texto); offline, a etiqueta laranja com as folhas
-e as alterações; e, quando o banco responde, Devolver (botão verde).
+Levar trabalho (`mostrar_base`, botão com texto) fica no fim; com trabalho levado, a etiqueta laranja (folhas e
+edições) e, com a rede do IBGE, Enviar edições (botão verde) vão juntos para o começo da barra, antes de Conectar: a
+QToolBar corta pelo fim e sempre mostra o primeiro item, então os dois nunca caem no menu `»` da janela estreita.
 Depois, só para quem tem amostras de CQ (D3c): próxima amostra, conforme, não conforme e registrar ocorrência; só
 com ocorrência esperando a ciência, Ciente; e, só para quem está com uma folha na correção de inspeção (D5), próxima
 ocorrência e tratada. Tudo o mais vive no painel web; a barra é Qt puro e deve continuar pequena.
@@ -25,6 +26,7 @@ from qgis.PyQt.QtGui import QColor, QIcon, QPainter, QPixmap
 from qgis.PyQt.QtWidgets import (
     QAction,
     QActionGroup,
+    QBoxLayout,
     QComboBox,
     QCompleter,
     QDialog,
@@ -40,8 +42,11 @@ from qgis.PyQt.QtWidgets import (
     QPushButton,
     QToolBar,
     QToolButton,
+    QWidget,
 )
 
+from ..base_offline import erros
+from ..core import log
 from ..core.ambiente import Ambiente
 from . import regras
 
@@ -341,18 +346,20 @@ class BarraFeixe(QToolBar):
         self.mostrar_estado("sem_conta")
 
     def _montar_base(self) -> None:
-        """Base offline: Trabalhar offline, a etiqueta laranja e Devolver, no fim da barra. Escondidos até o plugin
-        chamar `mostrar_base` (a chave `recursos.BASE_OFFLINE` desligada: nunca aparecem)."""
+        """Levar trabalho no fim da barra; a etiqueta laranja e Enviar edições num bloco só, no começo. Escondidos até o
+        plugin chamar `mostrar_base` (a chave `recursos.BASE_OFFLINE` desligada: nunca aparecem).
+
+        O bloco é um widget só, inserido antes de Conectar: quando a janela estreita, a QToolBar manda para o menu `»`
+        os itens do fim e nunca o primeiro, então quem tem trabalho levado sempre vê o estado e o botão de enviar."""
         self.acao_offline = self._acao(
-            "trabalhar_offline", "offline", "Trabalhar offline",
-            "Leva as camadas da base cartográfica deste projeto para um arquivo no computador, só na área das folhas "
-            "da sua fila, com 4 km em volta. Você edita sem o banco, e o projeto continua o mesmo: estilo, formulário "
-            "e tudo o mais. Salve as edições antes.", self.trabalhar_offline,
+            "trabalhar_offline", "offline", "Levar trabalho",
+            "Leva as folhas da sua fila para uma pasta (pode ser um pendrive), para editar sem a rede do IBGE.",
+            self.trabalhar_offline,
         )  # fmt: skip
         self.acao_devolver = self._acao(
-            "devolver", "devolver", "Devolver",
-            "Grava no banco o que você mudou offline. Antes, mostra o que mudou no banco desde a saída, os conflitos "
-            "para escolher e o que o banco não aceita. Nada é gravado pela metade.", self.devolver,
+            "devolver", "devolver", "Enviar edições",
+            "Envia para a base o que você editou na pasta do trabalho. Antes, mostra o que vai e pergunta se algo "
+            "precisar de decisão.", self.devolver,
         )  # fmt: skip
         self.separador_base = self.addSeparator()
         self.bt_offline = QToolButton(self)
@@ -360,42 +367,65 @@ class BarraFeixe(QToolBar):
         self.bt_offline.setDefaultAction(self.acao_offline)
         self.bt_offline.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.acao_bt_offline = self.addWidget(self.bt_offline)
-        self.etiqueta_base = QLabel(self)
+
+        self.bloco_levado = QWidget(self)
+        self.bloco_levado.setObjectName("FeixeTrabalhoLevado")
+        self._layout_levado = QBoxLayout(QBoxLayout.LeftToRight, self.bloco_levado)
+        self._layout_levado.setContentsMargins(0, 0, 0, 0)
+        self._layout_levado.setSpacing(0)
+        self.etiqueta_base = QLabel(self.bloco_levado)
         self.etiqueta_base.setObjectName("FeixeEtiquetaBase")
         self.etiqueta_base.setStyleSheet(
             "QLabel#FeixeEtiquetaBase { color: #7a3a00; background: #fde7cf; border: 1px solid #e0a060; "
             "border-radius: 9px; padding: 1px 8px; margin: 0 4px; }"
         )
-        self.acao_etiqueta_base = self.addWidget(self.etiqueta_base)
-        self.bt_devolver = QToolButton(self)
+        self.bt_devolver = QToolButton(self.bloco_levado)
         self.bt_devolver.setObjectName("FeixeDevolver")
         self.bt_devolver.setDefaultAction(self.acao_devolver)
         self.bt_devolver.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.bt_devolver.setIconSize(self.iconSize())
         self.bt_devolver.setCursor(Qt.PointingHandCursor)
+        # No estilo do Atualizar o Feixe: fundo claro, texto escuro e borda na cor do ícone. Fundo e texto fixos, para
+        # ler igual no tema claro e no escuro do QGIS; o ícone verde fica à vista (no fundo verde de antes, sumia).
         self.bt_devolver.setStyleSheet(
-            "QToolButton#FeixeDevolver { font-weight: bold; color: #ffffff; background: #2f8f4e; "
-            "border: 1px solid #23703c; border-radius: 4px; padding: 2px 8px; margin: 0 4px; }"
-            "QToolButton#FeixeDevolver:hover { background: #287d43; }"
+            "QToolButton#FeixeDevolver { font-weight: bold; color: #14532d; background: #dcf1e3; "
+            "border: 1px solid #2f8f4e; border-bottom: 2px solid #23703c; border-radius: 4px; padding: 2px 8px; "
+            "margin: 0 4px; }"
+            "QToolButton#FeixeDevolver:hover { background: #c4e7cf; }"
+            "QToolButton#FeixeDevolver:pressed { background: #a9dbb9; border-bottom-width: 1px; }"
         )
-        self.acao_bt_devolver = self.addWidget(self.bt_devolver)
+        self._layout_levado.addWidget(self.etiqueta_base)
+        self._layout_levado.addWidget(self.bt_devolver)
+        self.acao_etiqueta_base = self.insertWidget(self.acao_conta, self.bloco_levado)
+        self.separador_levado = self.insertSeparator(self.acao_conta)
+        self.orientationChanged.connect(self._orientar_levado)
+        self.iconSizeChanged.connect(self.bt_devolver.setIconSize)
         self.mostrar_base(None)
 
+    def _orientar_levado(self, orientacao) -> None:
+        """Barra na vertical: a etiqueta fica em cima do botão, como os outros itens."""
+        vertical = orientacao == Qt.Vertical
+        self._layout_levado.setDirection(QBoxLayout.TopToBottom if vertical else QBoxLayout.LeftToRight)
+
     def mostrar_base(self, estado: Optional[str], texto: str = "") -> None:
-        """`online`: só Trabalhar offline. `offline`: a etiqueta laranja (`texto`), sem Devolver. `pronto`: a etiqueta e
-        Devolver. None: nada (recurso desligado)."""
+        """`online`: só Levar trabalho, no fim. `offline`: a etiqueta laranja (`texto`), sem Enviar edições. `pronto`: a
+        etiqueta e Enviar edições. Os dois últimos no começo da barra. None: nada (recurso desligado)."""
+        levado = estado in ("offline", "pronto")
         self.acao_offline.setVisible(estado == "online")
         self.acao_bt_offline.setVisible(estado == "online")
+        self.separador_base.setVisible(estado == "online")
         self.acao_devolver.setVisible(estado == "pronto")
-        self.acao_bt_devolver.setVisible(estado == "pronto")
+        self.bt_devolver.setVisible(estado == "pronto")
         self.etiqueta_base.setText(texto)
-        self.acao_etiqueta_base.setVisible(estado in ("offline", "pronto"))
-        self.separador_base.setVisible(estado is not None)
+        self.etiqueta_base.setVisible(levado)
+        self.acao_etiqueta_base.setVisible(levado)
+        self.separador_levado.setVisible(levado)
         if estado == "offline":
             self.etiqueta_base.setToolTip(
-                "As camadas da base estão lendo o arquivo offline. Devolver aparece quando o banco responder."
+                "Você está editando a cópia levada. O botão “Enviar edições” aparece quando houver rede do IBGE."
             )
         elif estado == "pronto":
-            self.etiqueta_base.setToolTip("O banco respondeu: clique em Devolver para gravar as alterações.")
+            self.etiqueta_base.setToolTip("Rede do IBGE disponível: clique em “Enviar edições” quando terminar.")
 
     # --- montagem -------------------------------------------------------------------------------
     def _acao(self, chave: str, ic: str, titulo: str, texto: str, ao_disparar) -> QAction:
@@ -649,14 +679,38 @@ def avisar_troca_de_atividade(parent=None, titulo: str = "", texto: str = "", bo
     caixa.exec_()
 
 
+def frase_de_conexao(erro: str) -> str:
+    """A frase curta da tela para um erro de conexão (`base_offline.erros`; o texto original vai para o log e para a
+    dica do aviso), com o próximo passo de quem está no diálogo de senha."""
+    e = erros.traduzir(erro)
+    if e.tipo == erros.SENHA:
+        return "Senha incorreta. Tente de novo."
+    if e.tipo == erros.REDE:
+        return "Sem rede do IBGE. Tente de novo quando estiver na rede."
+    return e.frase
+
+
 class DialogoCredenciais(QDialog):
     """Só o que o usuário precisa informar: matrícula (usuário do banco) e senha. O resto vem do build.
 
     Em dev (`listar_contas` dado), um seletor "Entrar como" com as contas do banco de dev, nome e papel: escolher uma
-    preenche o usuário; a senha salva vem preenchida, porque as contas de teste têm todas a mesma."""
+    preenche o usuário; a senha salva vem preenchida, porque as contas de teste têm todas a mesma.
+
+    Com `conta_fixa` (pasta do trabalho levado aberta), a conta vem preenchida e não se troca: só a senha dela, testada
+    e guardada pelo plugin só na memória.
+
+    `aviso` ("Senha incorreta.") aparece em vermelho no alto, para quem volta ao diálogo depois de um erro."""
 
     def __init__(
-        self, amb: Ambiente, usuario_atual: str, testar, parent=None, listar_contas=None, senha_atual: str = ""
+        self,
+        amb: Ambiente,
+        usuario_atual: str,
+        testar,
+        parent=None,
+        listar_contas=None,
+        senha_atual: str = "",
+        conta_fixa: bool = False,
+        aviso: Optional[str] = None,
     ):
         super().__init__(parent)
         self.setWindowTitle("Feixe: usuário e senha")
@@ -665,6 +719,12 @@ class DialogoCredenciais(QDialog):
         self._listar = listar_contas
         self.resultado_teste = None
         form = QFormLayout(self)
+        self.aviso = QLabel(aviso or "")
+        self.aviso.setObjectName("FeixeAvisoCredenciais")
+        self.aviso.setWordWrap(True)
+        self.aviso.setStyleSheet("QLabel#FeixeAvisoCredenciais { color: #dc2626; font-weight: bold; }")
+        self.aviso.setVisible(bool(aviso))
+        form.addRow(self.aviso)
         self.ed_usuario = QLineEdit(usuario_atual)
         self.ed_usuario.setPlaceholderText("u_1234567")
         self.ed_senha = QLineEdit()
@@ -692,9 +752,19 @@ class DialogoCredenciais(QDialog):
         self.msg = QLabel("Use o mesmo usuário e senha do banco de dados cartográfico.")
         self.msg.setWordWrap(True)
         form.addRow(self.msg)
+        if conta_fixa:
+            self.setWindowTitle("Feixe: digite a senha")
+            self.ed_usuario.setReadOnly(True)
+            self.ed_usuario.setEnabled(False)  # cinza: não é para mexer
+            self.ed_senha.setToolTip("Não fica salva neste computador.")
+            self.ed_senha.setFocus()
+            self.msg.setText(
+                f"Este trabalho foi levado por {usuario_atual}. Digite a senha de {usuario_atual} para enviar."
+            )
         botoes = QDialogButtonBox()
-        self.bt_ok = botoes.addButton("Testar e salvar", QDialogButtonBox.AcceptRole)
-        botoes.addButton(QDialogButtonBox.Cancel)
+        self.bt_ok = botoes.addButton("Entrar" if conta_fixa else "Testar e salvar", QDialogButtonBox.AcceptRole)
+        self.bt_ok.setDefault(True)
+        botoes.addButton("Cancelar", QDialogButtonBox.RejectRole)
         botoes.accepted.connect(self._ao_aceitar)
         botoes.rejected.connect(self.reject)
         form.addRow(botoes)
@@ -731,18 +801,30 @@ class DialogoCredenciais(QDialog):
     def _ao_aceitar(self):
         usuario, senha = self.ed_usuario.text().strip(), self.ed_senha.text()
         if not usuario or not senha:
-            self.msg.setText("Informe usuário e senha.")
+            self._mostrar_aviso("Informe usuário e senha.")
             return
         self.bt_ok.setEnabled(False)
+        self._mostrar_aviso("")
+        texto_antes = self.msg.text()
         self.msg.setText("Testando a conexão…")
         self.repaint()
         r = self._testar(usuario, senha)
         self.bt_ok.setEnabled(True)
+        self.msg.setText(texto_antes)
         if r.get("ok"):
             self.resultado_teste = r
             self.accept()
-        else:
-            self.msg.setText(f"Não conectou: {r.get('erro', 'erro desconhecido')}")
+            return
+        detalhe = r.get("erro") or "erro desconhecido"
+        log.aviso(f"credenciais: não conectou como {usuario}: {detalhe}")
+        self._mostrar_aviso(frase_de_conexao(detalhe), detalhe)
+        self.ed_senha.selectAll()
+        self.ed_senha.setFocus()
+
+    def _mostrar_aviso(self, texto: str, detalhe: str = "") -> None:
+        self.aviso.setText(texto)
+        self.aviso.setToolTip(detalhe)
+        self.aviso.setVisible(bool(texto))
 
     def valores(self) -> tuple:
         return self.ed_usuario.text().strip(), self.ed_senha.text()

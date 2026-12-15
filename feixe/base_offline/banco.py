@@ -8,6 +8,14 @@ desfaz tudo; a gravação só confirma sem nenhuma recusa, e senão também desf
 Na gravação, as linhas que a pessoa mexeu são lidas com `FOR UPDATE` e conferidas de novo com o retrato: se alguém
 mudou uma delas depois do ensaio, nada é gravado e o Devolver mostra o conflito novo.
 
+Feição nova que já está no banco, igual (mesma geometria, `ST_Equals`, e os mesmos valores nas colunas que ela traz),
+não vai de novo: é o reenvio de uma devolução que caiu depois do commit, ou a cópia velha de uma pasta. Fica com a
+chave da que já está lá (`Resultado.novas_chaves`) e é contada em `Resultado.ja_no_banco`. Só para camadas com
+geometria: sem ela, atributos iguais não bastam para dizer que é a mesma feição.
+
+`antes_do_commit(cur, resultado)`: chamado na gravação logo antes do commit, na mesma transação (a marca de devolvido no
+`sync_log`, quando o banco da base é o do Feixe). Se levantar exceção, nada é gravado e ela sobe.
+
 INSERT leva só as colunas preenchidas (o banco preenche o resto: a chave serial, `id_usuario`, `dt_atualizacao`, pelos
 defaults e gatilhos); UPDATE leva só as colunas que diferem da linha atual do banco. Cada valor vai com o tipo da
 coluna (`%s::tipo`), porque o GeoPackage guarda data como texto e booleano como inteiro.
@@ -19,7 +27,7 @@ from __future__ import annotations
 
 import contextlib
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from . import valores
 from .diferencas import APAGAR, ATUALIZAR, INSERIR, REINSERIR, Operacao, Retratada
@@ -145,6 +153,7 @@ class Resultado:
     recusas: List[Recusa] = field(default_factory=list)
     mudaram: List[Tuple[str, int]] = field(default_factory=list)  # (tabela, fid): conflito novo na gravação
     novas_chaves: Dict[Tuple[str, int], str] = field(default_factory=dict)  # (tabela, fid) -> chave dada pelo banco
+    ja_no_banco: Dict[str, int] = field(default_factory=dict)  # tabela -> feições novas que já estavam lá, iguais
 
     @property
     def total(self) -> int:
@@ -221,11 +230,32 @@ def _atualizar(cur, camada: CamadaPacote, t: Tipos, chave: str, linha: Linha, at
     return True
 
 
+def igual_no_banco(cur, camada: CamadaPacote, t: Tipos, linha: Linha) -> Optional[str]:
+    """A chave de uma linha do banco igual à feição nova (mesma geometria e os mesmos valores nas colunas que a nova
+    traz preenchidas, fora a chave), ou None. Sem geometria, sempre None."""
+    vals, wkb = linha
+    if not camada.coluna_geom or wkb is None:
+        return None
+    cols = [c for c in camada.colunas if c != camada.chave and c in t.colunas and vals.get(c) is not None]
+    sel = ", ".join([f"{_ident(camada.chave)}::text"] + [_ident(c) for c in cols])
+    g = _ident(camada.coluna_geom)
+    cur.execute(
+        f"SELECT {sel} FROM {_tabela(camada)} WHERE {g} && {_geom_sql(t.srid)} AND ST_Equals({g}, {_geom_sql(t.srid)}) "
+        "LIMIT 50",
+        (_param(wkb), _param(wkb)),
+    )
+    for r in cur.fetchall():
+        if all(valores.iguais(vals.get(c), v) for c, v in zip(cols, r[1:])):
+            return r[0]
+    return None
+
+
 def _apagar(cur, camada: CamadaPacote, chave: str) -> None:
     cur.execute(f"DELETE FROM {_tabela(camada)} WHERE {_ident(camada.chave)}::text = %s", (chave,))
 
 
-def devolver(conn, planos: List[Plano], gravar: bool) -> Resultado:
+def devolver(conn, planos: List[Plano], gravar: bool,
+             antes_do_commit: Optional[Callable[[Any, Resultado], None]] = None) -> Resultado:  # fmt: skip
     """Ensaio (`gravar` falso) ou gravação das operações, numa transação só neste banco."""
     import psycopg2
 
@@ -260,9 +290,15 @@ def devolver(conn, planos: List[Plano], gravar: bool) -> Resultado:
                         else:
                             feito = _atualizar(cur, camada, t, op.chave, plano.pacote[op.fid], atual)
                     elif op.tipo in (INSERIR, REINSERIR):
-                        nova = _inserir(
-                            cur, camada, t, plano.pacote[op.fid], op.chave if op.tipo == REINSERIR else None
-                        )
+                        ja = igual_no_banco(cur, camada, t, plano.pacote[op.fid]) if op.tipo == INSERIR else None
+                        if ja is not None:
+                            res.ja_no_banco[camada.tabela] = res.ja_no_banco.get(camada.tabela, 0) + 1
+                            feito = False
+                            nova = ja
+                        else:
+                            nova = _inserir(
+                                cur, camada, t, plano.pacote[op.fid], op.chave if op.tipo == REINSERIR else None
+                            )
                         if nova is not None:
                             res.novas_chaves[(camada.tabela, op.fid)] = nova
                     cur.execute("RELEASE SAVEPOINT feixe_op")
@@ -275,6 +311,8 @@ def devolver(conn, planos: List[Plano], gravar: bool) -> Resultado:
                     dica = (getattr(diag, "message_hint", None) or "").strip()
                     res.recusas.append(Recusa(camada.tabela, op.fid, op.chave, op.tipo, mensagem, dica))
         if gravar and not res.recusas and not res.mudaram:
+            if antes_do_commit is not None:
+                antes_do_commit(cur, res)
             conn.commit()
             res.gravado = True
         else:

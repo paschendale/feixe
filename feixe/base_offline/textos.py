@@ -1,4 +1,4 @@
-"""Textos curtos da base offline (barra, diálogos, avisos), sem QGIS, para testar.
+"""Textos curtos do trabalho levado (barra, diálogos, avisos), sem QGIS, para testar.
 
 Frases curtas de propósito: textos longos não são lidos. Na recusa, o que conta é o HINT do banco (a regra), sem o
 "Dúvidas contatar..." do fim.
@@ -6,13 +6,30 @@ Frases curtas de propósito: textos longos não são lidos. Na recusa, o que con
 
 from __future__ import annotations
 
+import os
 import re
 from typing import List, Optional, Tuple
 
 from .diferencas import APAGADA, APAGAR, ATUALIZAR, INSERIR, REINSERIR, Conflito
 
-TRABALHAR = "Trabalhar offline"
-DEVOLVER = "Devolver"
+LEVAR = "Levar trabalho"
+ENVIAR = "Enviar edições"
+# Nomes antigos, mantidos para quem ainda importa.
+TRABALHAR = LEVAR
+DEVOLVER = ENVIAR
+
+TITULO_ENVIO = "Enviar edições"
+ENCERRAR = "Encerrar"
+DICA_ENCERRAR = "Não há edições. A pasta fecha e as camadas voltam ao normal."
+RODAPE_ENVIO = "Se der erro, nada é enviado e a pasta continua como está."
+DETALHE_ENVIO = (
+    "As edições vão todas de uma vez, com o usuário que levou o trabalho, para o histórico registrar quem editou. Se "
+    "algo der errado no meio, nada fica pela metade."
+)
+# Quem mudou na base pode ser outra pessoa ou a própria pessoa, em outro computador (o projeto original continua
+# ligado à base enquanto a pasta está fora): a frase não diz quem, e a dica explica.
+QUEM_MUDOU = "Pode ter sido outra pessoa ou você mesmo, em outro computador."
+SO_PARA_VER = "só para ver"
 
 
 def _n(n: int, um: str, varios: str) -> str:
@@ -20,10 +37,10 @@ def _n(n: int, um: str, varios: str) -> str:
 
 
 def etiqueta_offline(folhas: int, alteracoes: int, recusas: int = 0) -> str:
-    """A etiqueta laranja da barra: "Offline · 4 folhas · 37 alterações"."""
-    partes = ["Offline", _n(folhas, "folha", "folhas"), _n(alteracoes, "alteração", "alterações")]
+    """A etiqueta laranja da barra: "Trabalho levado · 4 folhas · 37 edições"."""
+    partes = ["Trabalho levado", _n(folhas, "folha", "folhas"), _n(alteracoes, "edição", "edições")]
     if recusas:
-        partes.append(_n(recusas, "que o banco não aceita", "que o banco não aceita"))
+        partes.append(_n(recusas, "não aceita", "não aceitas"))
     return " · ".join(partes)
 
 
@@ -32,74 +49,117 @@ def _lista(nomes: List[str]) -> str:
 
 
 def sem_folhas(atual: Optional[str], outras: List[Tuple[str, bool]], modo_execucao: bool) -> str:
-    """Trabalhar offline sem folhas na atividade ativa: onde há folhas na fila e o que fazer para chegar lá.
+    """Levar trabalho sem folhas na atividade ativa: o que fazer para chegar às folhas da fila.
     `outras`: (atividade, já está nas camadas do Feixe) das atividades em que a pessoa tem folhas."""
     if not outras:
         em = f" em {atual}" if atual else ""
-        return (f"Não há folhas na sua fila{em}, e a área do Trabalhar offline são as folhas da fila. Quando o "
-                "supervisor puser uma folha na sua fila, clique de novo.")  # fmt: skip
+        return f'Sua fila está vazia{em}. Peça uma folha ao supervisor e clique em "{LEVAR}" de novo.'
     fora = [n for n, carregada in outras if not carregada]
-    nomes = _lista([n for n, _ in outras])
     if fora:
-        x = _lista(fora)
-        essa = "essa atividade ainda não está" if len(fora) == 1 else "essas atividades ainda não estão"
-        return (f"Você tem folhas na fila em {x}, mas {essa} nas camadas do Feixe. Clique em Carregar as "
-                f"camadas do Feixe, escolha {fora[0]} no botão da atividade e clique em Trabalhar offline de "
-                "novo.")  # fmt: skip
+        x = fora[0]
+        return (f'Suas folhas estão em {x}. Faça assim: 1) "Carregar as camadas do Feixe"; 2) escolha {x} no botão '
+                f'da atividade; 3) "{LEVAR}".')  # fmt: skip
     if not modo_execucao or not atual:
-        return (f"Ligue o modo Executar e escolha {outras[0][0]} no botão da atividade: a área do Trabalhar "
-                f"offline são as folhas da sua fila nela. Você tem folhas em {nomes}.")  # fmt: skip
-    return (f"Você está em {atual}, sem folhas na sua fila. Você tem folhas em {nomes}: troque de atividade no "
-            "botão da barra e clique em Trabalhar offline de novo.")  # fmt: skip
+        return (f"Ligue o modo Executar, escolha {outras[0][0]} no botão da atividade e clique em \"{LEVAR}\" de "
+                "novo.")  # fmt: skip
+    return f'Sem folhas em {atual}. Troque para {outras[0][0]} no botão da atividade e clique em "{LEVAR}" de novo.'
 
 
 def sem_amostras(elemento: Optional[str]) -> str:
     """`elemento`: o CQ do tema ativo ("CQ · Hidrografia"); a área junta as amostras de todos os elementos dele."""
     if not elemento:
-        return "Escolha um elemento no botão da barra: no modo Avaliar, a área são as folhas das suas amostras."
-    return f"Não há amostras suas em {elemento}. Escolha um elemento de outro tema no botão da barra."
+        return f'Escolha um elemento no botão da atividade e clique em "{LEVAR}" de novo.'
+    return f"Sem amostras suas em {elemento}. Escolha outro tema no botão da atividade."
 
 
 def devolvido(alteracoes: int, camadas: int) -> str:
-    return (f"Devolvido: {_n(alteracoes, 'alteração', 'alterações')} em {_n(camadas, 'camada', 'camadas')}. "
-            "As camadas voltaram a ler o banco.")  # fmt: skip
+    return f"Enviado: {_n(alteracoes, 'edição', 'edições')} em {_n(camadas, 'camada', 'camadas')}."
 
 
 def botao_devolver(alteracoes: int) -> str:
-    return f"Devolver {_n(alteracoes, 'alteração', 'alterações')}" if alteracoes else "Voltar ao banco"
+    """O botão verde do envio quando não falta decidir nada."""
+    return f"Enviar {_n(alteracoes, 'edição', 'edições')}" if alteracoes else ENCERRAR
+
+
+def botao_escolher(pendentes: int) -> str:
+    """O botão verde do envio enquanto há feições para decidir."""
+    return "Escolher versão" if pendentes == 1 else f"Escolher {pendentes} versões"
+
+
+def botao_resolver(abertas: int) -> str:
+    """O botão verde do envio enquanto há edições não aceitas sem saída."""
+    return f"Resolver {_n(abertas, 'edição', 'edições')}"
+
+
+def subtitulo_envio(quando: str, conta: Optional[str] = None) -> str:
+    """O subtítulo do envio. `quando`: " em 14/12/2026 às 16:05" (`portatil.quando`); `conta` só quando não é a
+    deste computador."""
+    partes = [f"Levado{quando}" if quando else ""]
+    if conta:
+        partes.append(f"enviando como {conta}")
+    return " · ".join(p for p in partes if p)
 
 
 def linha_conflitos(conflitos: int, pendentes: int) -> str:
-    """No Devolver: os conflitos que ainda esperam escolha."""
+    """No envio: as feições que ainda esperam a escolha da versão."""
     if not pendentes:
-        return "O conflito já tem escolha." if conflitos == 1 else f"Os {conflitos} conflitos já têm escolha."
-    if conflitos == 1:
-        return "Outra pessoa também mudou uma feição sua: escolha qual versão fica."
-    return f"{pendentes} de {conflitos} feições mudadas também por outra pessoa esperam a sua escolha."
+        return "Versão escolhida." if conflitos == 1 else f"{conflitos} versões escolhidas."
+    if pendentes == 1:
+        return "1 feição para decidir: ela mudou na base depois que você levou o trabalho."
+    return f"{pendentes} feições para decidir: elas mudaram na base depois que você levou o trabalho."
 
 
 def linha_recusas(recusas: int, abertas: int) -> str:
-    """No Devolver: as alterações que o banco não aceita."""
+    """No envio: as edições não aceitas."""
     if not abertas:
-        return "A recusa do banco já foi resolvida." if recusas == 1 else "As recusas do banco já foram resolvidas."
-    return f"O banco não aceita {_n(abertas, 'alteração', 'alterações')}. Corrija ou desfaça cada uma."
+        return "Resolvido."
+    return f'{_n(abertas, "edição não aceita", "edições não aceitas")}. Clique em "Resolver".'
 
 
 def no_banco(mudaram: int, conflitos: int) -> str:
-    """A coluna "No banco, desde a saída" do Devolver."""
+    """A coluna "Mudaram na base" do envio; "" quando nada mudou (a coluna some se ficar toda vazia)."""
     if conflitos:
-        return _n(conflitos, "conflito", "conflitos")
+        return f"{conflitos} para decidir"
     if mudaram:
-        return f"{_n(mudaram, 'mudou', 'mudaram')}, sem choque"
-    return "nada mudou"
+        return f"{_n(mudaram, 'mudou', 'mudaram')}, sem problema"
+    return ""
+
+
+_VAZIO = ("", "-", "–", "—", "nada mudou")
+
+
+def coluna_base_vazia(linhas: List[Tuple[str, ...]]) -> bool:
+    """A coluna "Mudaram na base" está toda vazia (só as camadas editáveis contam)."""
+    return all((ln[4] or "").strip() in _VAZIO for ln in linhas if _editavel(ln))
+
+
+def _editavel(linha: Tuple[str, ...]) -> bool:
+    return all(str(v).strip().isdigit() for v in linha[1:4])
+
+
+def frase_envio(linhas: List[Tuple[str, ...]]) -> Optional[str]:
+    """No lugar da tabela, quando ela não ajuda: no máximo uma camada com edições e nada mudado na base. None quando
+    a tabela deve aparecer."""
+    if not coluna_base_vazia(linhas):
+        return None
+    editadas = [(ln[0], sum(int(v) for v in ln[1:4])) for ln in linhas if _editavel(ln)]
+    editadas = [(nome, n) for nome, n in editadas if n]
+    if len(editadas) > 1:
+        return None
+    nada = "Nada mudou na base depois que você levou o trabalho."
+    if not editadas:
+        return f"Nenhuma edição para enviar. {nada}"
+    nome, n = editadas[0]
+    return f"{_n(n, 'edição', 'edições')} em {nome}. {nada}"
 
 
 def pergunta_conflito(c: Conflito, camada: str) -> str:
+    depois = "depois que você levou o trabalho"
     if c.minha == APAGADA:
-        return f"Você apagou esta feição de {camada}, e outra pessoa a mudou. Qual fica?"
+        return f"Você apagou esta feição de {camada}, mas ela mudou na base {depois}. Qual versão fica?"
     if c.outra == APAGADA:
-        return f"Outra pessoa apagou esta feição de {camada}, que você mudou. Qual fica?"
-    return f"Outra pessoa também mudou esta feição de {camada}. Qual fica?"
+        return f"Você mudou esta feição de {camada}, mas ela foi apagada na base {depois}. Qual versão fica?"
+    return f"Esta feição de {camada} mudou na base {depois}. Qual versão fica?"
 
 
 _OPERACAO = {INSERIR: "criar", REINSERIR: "criar", ATUALIZAR: "alterar", APAGAR: "apagar"}
@@ -107,16 +167,120 @@ _DUVIDAS = re.compile(r"\s*D[uú]vidas[^.]*\.?\s*$", re.I)
 
 
 def frase_recusa(operacao: str, camada: str, mensagem: str, dica: Optional[str]) -> str:
-    """ "O banco não deixa apagar esta feição de lml_posic_geo_localidade_p: <regra>"."""
+    """ "Não foi possível apagar esta feição de lml_posic_geo_localidade_p. Motivo: <regra>"."""
     regra = _DUVIDAS.sub("", (dica or "").strip()) or _DUVIDAS.sub("", mensagem.strip())
     regra = regra.replace("CONTEXT:", "").strip()
     acao = _OPERACAO.get(operacao, "gravar")
-    return f"O banco não deixa {acao} esta feição de {camada}. {regra}".strip()
+    frase = f"Não foi possível {acao} esta feição de {camada}."
+    return f"{frase} Motivo: {regra}" if regra else frase
 
 
 def minha_rotulo(c: Conflito) -> str:
-    return "A minha (apagada)" if c.minha == APAGADA else "A minha"
+    return "Minha versão (apagada)" if c.minha == APAGADA else "Minha versão"
 
 
 def outra_rotulo(c: Conflito) -> str:
-    return "A da outra pessoa (apagada)" if c.outra == APAGADA else "A da outra pessoa"
+    return "Versão da base (apagada)" if c.outra == APAGADA else "Versão da base"
+
+
+# --- pasta do trabalho ---------------------------------------------------------------------------------------------
+def tamanho(n: int) -> str:
+    """Bytes em texto curto: "820 KB", "37 MB", "1,4 GB"."""
+    if n >= 1024**3:
+        return f"{n / 1024**3:.1f} GB".replace(".", ",")
+    if n >= 1024**2:
+        return f"{round(n / 1024**2)} MB"
+    return f"{max(1, round(n / 1024))} KB" if n else "0 KB"
+
+
+def insumos(arquivos: int, n_bytes: int) -> str:
+    """No Levar trabalho: os arquivos do projeto que vão junto ("" quando não há nenhum)."""
+    if not arquivos:
+        return ""
+    return f"Vão também {_n(arquivos, 'arquivo', 'arquivos')} do projeto ({tamanho(n_bytes)})."
+
+
+def ficam_de_fora(servicos: List[str], faltando: List[str], memoria: List[str]) -> List[str]:
+    """No Levar trabalho: as camadas que não vão na pasta, uma frase por motivo."""
+    saida = []
+    if servicos:
+        saida.append(f"Só funcionam com internet: {_lista(servicos)}.")
+    if faltando:
+        saida.append(f"Não vão (arquivo não encontrado): {_lista(faltando)}.")
+    if memoria:
+        saida.append(f"Não vão (camadas temporárias): {_lista(memoria)}.")
+    return saida
+
+
+def pendentes_no_levar(n: int) -> str:
+    if n == 1:
+        return "1 ação sua ainda não enviada foi junto. Nada se perde nem se repete."
+    return f"{n} ações suas ainda não enviadas foram junto. Nada se perde nem se repete."
+
+
+def onde_fica(escolhida: str, final: str) -> str:
+    """A frase sob "A pasta vai ficar em:" no Levar trabalho, antes de confirmar."""
+    leva = "É essa pasta que você leva."
+    if os.path.normcase(os.path.abspath(escolhida)) != os.path.normcase(final):
+        return f"Será criada a pasta {os.path.basename(final)} dentro dela. {leva}"
+    if os.path.isdir(final):
+        return f"O trabalho fica nesta pasta. {leva}"
+    return f"Esta pasta será criada. {leva}"
+
+
+def levado(pasta: str, camadas: int = 0) -> str:
+    return (f"Pronto. Você já está editando a cópia em {os.path.basename(pasta)}. Para usar em outro computador, "
+            "feche o projeto e copie a pasta inteira.")  # fmt: skip
+
+
+def conta_do_pacote(conta: str) -> str:
+    return f"Trabalho levado pelo usuário {conta}. Ao enviar, a senha desse usuário será pedida."
+
+
+def pastas_fora(nomes: List[str], quando: str) -> str:
+    """Ao abrir o projeto original com trabalhos levados ainda não enviados (aviso, sem travar nada). `quando`:
+    " em 14/12/2026 às 16:05" (`portatil.quando`); o nome das pastas vai na dica."""
+    if len(nomes) == 1:
+        return (f"Este projeto tem um trabalho levado{quando}, ainda não enviado. Abra a pasta do trabalho e clique em "
+                f'"{ENVIAR}".')  # fmt: skip
+    return (f"Este projeto tem {len(nomes)} trabalhos levados, ainda não enviados. Abra cada pasta e clique em "
+            f'"{ENVIAR}".')  # fmt: skip
+
+
+ABRIR_OFFLINE = "Abrir o trabalho levado"
+
+
+# --- envio da pasta do trabalho -------------------------------------------------------------------------------------
+ABRIR_ORIGINAL = "Abrir o projeto original"
+JA_VOLTOU = "Este trabalho já foi enviado. Nada a fazer."
+MUDARAM_AGORA = "Algumas feições suas mudaram na base agora há pouco. Escolha a versão de cada uma."
+
+
+def grava_com(conta: Optional[str]) -> str:
+    """O pedaço do subtítulo do envio sobre a conta: só quando não é a deste computador."""
+    return f"enviando como {conta}" if conta else ""
+
+
+def copia_antiga(quando: str, maquina: str) -> str:
+    """A marca da base é de outra cópia da pasta. `quando`: " em 14/12/2026 às 16:05" (`portatil.quando`)."""
+    nome = (maquina or "").strip()
+    do = f" do computador {nome}" if nome and nome.lower() not in ("computador", "desconhecido") else ""
+    return (f"Esta é uma cópia velha: o trabalho já foi enviado{quando}{do}. Nada desta cópia foi enviado. Se você "
+            "editou aqui, fale com o supervisor.")  # fmt: skip
+
+
+def sem_banco_feixe() -> str:
+    return f'Sem rede do IBGE. Nada foi enviado. Conecte-se e clique em "{ENVIAR}" de novo.'
+
+
+def ja_tinha_voltado() -> str:
+    return "Este trabalho já tinha sido enviado. A pasta foi fechada."
+
+
+def falta_cargas_ao_abrir(n: int) -> str:
+    falta = "Falta 1 ação" if n == 1 else f"Faltam {n} ações"
+    return f"As feições já foram enviadas. {falta} nas cargas; o Feixe envia sozinho quando houver rede."
+
+
+def pasta_devolvida() -> str:
+    return "Envio concluído. Pode fechar este projeto e abrir o original."

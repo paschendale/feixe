@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import functools
-import json
 import os
 import threading
 import time
@@ -21,9 +20,11 @@ from qgis.PyQt.QtCore import QObject, QTimer, QUrl, pyqtSignal
 from qgis.PyQt.QtGui import QDesktopServices
 from qgis.PyQt.QtWidgets import QFileDialog, QLabel, QMessageBox, QPushButton
 
+from .base_offline.devolucao import envio_liberado
 from .core import ambiente as ambmod
 from .core import atualizacao as at
 from .core import camadas, config, contas_dev, db, diagnostico, dispatch, edicao, log, recursos, troca
+from .core import conta as contamod
 from .core.dados import ErroDados
 from .core.dados.local import cargas as lc
 from .core.dados.local import cq as lq
@@ -35,7 +36,7 @@ from .server.rotas import camadas as rotas_camadas
 from .server.rotas import cargas as rotas_cargas
 from .server.rotas import cq as rotas_cq
 from .server.sse import Broker
-from .sync import workspace as wsmod
+from .sync.efetivo import WorkspaceEfetivo
 from .sync.sincronizar import Sincronizacao, aviso_de_rede, hora_local
 from .sync.trabalhador import Trabalhador
 from .ui import atualizar as atualizar_ui
@@ -116,14 +117,23 @@ class FeixePlugin:
         # de segundo plano (`Trabalhador`) sincroniza depois de cada escrita (com debounce), a cada minuto (o QTimer
         # de rede a acorda) e no primeiro uso. O resultado volta à barra pela thread principal, via sinal, e ao painel
         # pelo SSE.
-        self._ws = None
-        self._ws_trava = threading.RLock()
+        # Conta e workspace efetivos (pacote portátil): sem pacote aberto, a conta da máquina e o workspace dela em
+        # ~/.feixe, como sempre; com um pacote (`usar_pacote`), a conta dele e o workspace da pasta.
+        self.conta = contamod.atual
+        self._wse = WorkspaceEfetivo(
+            self.amb,
+            self.conta,
+            usar=lambda ws: self.sinc.usar(ws),
+            uf_da_ccar=lambda: (self.ctx.eu() if self.ctx else {}).get("uf"),
+        )
         self.sinc = Sincronizacao(
             abrir_workspace=self.workspace,
             remota=lambda: db.transacao(self.amb, timeout_conexao=5),
             alcancavel=lambda: db.alcancavel(self.amb),
             ao_terminar=self._sincronizacao_terminou,
             ao_comecar=lambda est: self.broker.publicar("sincronizacao", est),
+            # A outbox de uma pasta portátil só vai depois que a base dela voltou ao banco (Devolver: base primeiro).
+            pode_enviar=lambda ws: not getattr(ws, "portatil", False) or envio_liberado(ws.caminho),
         )
         self.trabalhador = Trabalhador(self._sincronizar_fundo)
         self.sincronizacao = {}
@@ -214,7 +224,7 @@ class FeixePlugin:
             # Projeto salvo offline: as camadas voltam marcadas; projeto fechado sem salvar: oferece retomar.
             QgsProject.instance().readProject.connect(self.base.projeto_aberto)
             self.base.projeto_aberto()
-        if config.credenciais(self.amb) is None:
+        if self._sem_conta():
             QTimer.singleShot(500, self.pedir_credenciais)  # primeiro uso: pede usuário e senha
         troca.limpar_sobras(raiz_plugin())  # pastas de uma atualização interrompida
         if QgsSettings().value(atualizar_ui.CHAVE_REABRIR_PAINEL, False, type=bool):
@@ -309,7 +319,9 @@ class FeixePlugin:
         self._passo("fechar as conexões com o banco")
         db.esquecer()  # fecha as conexões guardadas no pool
         self._passo("fechar o workspace")
-        self._fechar_workspace()
+        # O de um pacote portátil fecha com checkpoint do WAL: a pasta pode ser levada assim que o QGIS fechar.
+        self._wse.fechar(checkpoint=self.conta.pacote is not None)
+        self.conta.largar_pacote()
         self._passo("tirar a barra e o status")
         if self.barra:
             for acao in self.barra.todas_acoes():
@@ -340,9 +352,12 @@ class FeixePlugin:
         # O grupo guarda a versão que o montou (D-218). Montando só um modo num grupo de outra versão, não marca: os
         # outros modos continuam velhos, e a recarga (`_recarregar_se_atualizou`) ainda tem de passar.
         marcar = not modos or not camadas.montado_por_outra_versao(versao_plugin())
+        authcfg = self.authcfg_efetivo()
+        if not authcfg and self.conta.pacote is not None:
+            supervisao = None  # pacote de outra conta: sem a Supervisão, como sem a CCAR (ver `authcfg_efetivo`)
         r = camadas.montar(
             self.amb,
-            config.authcfg_id(self.amb),
+            authcfg,
             eu,
             responsaveis,
             supervisao,
@@ -388,9 +403,9 @@ class FeixePlugin:
         log.info(f"servidor local em {self.servidor.origem}")
 
     def abrir_painel(self):
-        if config.credenciais(self.amb) is None:
+        if self._sem_conta():
             self.pedir_credenciais()
-            if config.credenciais(self.amb) is None:
+            if self._sem_conta():
                 return
         if not self.servidor:
             self.iniciar_servidor()
@@ -398,7 +413,21 @@ class FeixePlugin:
 
     # --- credenciais ---------------------------------------------------------------------------
     def pedir_credenciais(self):
-        atual = config.credenciais(self.amb)
+        """Usuário e senha da máquina (Authentication Manager). Com um pacote portátil aberto, a conta é a dele e não se
+        troca: pede só a senha dela, se faltar."""
+        if self.conta.pacote is not None:
+            if not self.conta.precisa_senha(self.amb):
+                barra = self.iface.messageBar()
+                msg = barra.createMessage(
+                    "Feixe",
+                    f"Trabalho levado por {self.conta.pacote.conta}. Para usar outra conta, feche este projeto.",
+                )
+                msg.setIcon(icone("offline"))  # o mesmo do Levar trabalho: liga o aviso ao trabalho levado
+                barra.pushWidget(msg, Qgis.Info, 8)
+                return
+            self.pedir_senha_do_pacote()
+            return
+        atual = config.credenciais(self.amb)  # a da máquina: é ela que este diálogo troca
         dev = self.amb.nome == "dev"
         dlg = DialogoCredenciais(
             self.amb,
@@ -439,13 +468,15 @@ class FeixePlugin:
         return db.consultar(self.amb, sql, params)
 
     def status_api(self):
-        cred = config.credenciais(self.amb)
+        pacote = self.conta.pacote
         return {
             "ambiente": self.amb.nome,
             "rotulo_ambiente": self.amb.rotulo,
             "cor_ambiente": self.amb.cor,
             "banco": self.amb.descricao_banco,
-            "credencial": bool(cred),
+            "credencial": not self._sem_conta(),
+            "pacote": {"conta": pacote.conta, "workspace": pacote.workspace} if pacote else None,
+            "senha_pendente": self.conta.precisa_senha(self.amb),
             "versao_plugin": versao_plugin(),
             "recursos": recursos.todos(),
             "qgis": Qgis.QGIS_VERSION,
@@ -456,85 +487,179 @@ class FeixePlugin:
         }
 
     # --- workspace e sincronização (C2) ----------------------------------------------------------
+    @property
+    def _ws(self):
+        """O workspace aberto agora (o efetivo), sem abrir nada."""
+        return self._wse.atual
+
     def workspace(self):
-        """O workspace da conta conectada, aberto uma vez. Se o arquivo já existe, abre com a UF gravada nele (sem
+        """O workspace da conta efetiva, aberto uma vez (`WorkspaceEfetivo.obter`): o da pasta do pacote portátil
+        aberto, senão o da conta da máquina em ~/.feixe. Se o arquivo já existe, abre com a UF gravada nele (sem
         banco: a execução funciona offline); senão, com a UF da lotação no SGBC (precisa da CCAR, uma vez). Lotação
         trocada no SGBC recria o workspace na próxima vez que a identidade vier da CCAR (`_guardar_eu`)."""
-        cred = config.credenciais(self.amb)
-        if not cred:
-            raise RuntimeError("usuário e senha ainda não configurados")
-        with self._ws_trava:  # as threads do servidor HTTP e a da sincronização pedem ao mesmo tempo
-            if self._ws is not None and self._ws.usuario == cred[0]:
-                return self._ws
-            self._fechar_workspace()
-            uf = wsmod.uf_gravada(wsmod.caminho(self.amb.nome, cred[0]))
-            if not uf:
-                uf = (self.ctx.eu() if self.ctx else {}).get("uf")  # pode abrir o workspace (_guardar_eu)
-                if self._ws is not None and self._ws.usuario == cred[0]:
-                    return self._ws
-            if not uf:
-                raise RuntimeError("a conta não tem UF de lotação no SGBC: sem ela não há escopo para sincronizar")
-            self._ws = wsmod.Workspace.abrir(self.amb.nome, cred[0], uf)
-            self.sinc.usar(self._ws)
-            return self._ws
+        return self._wse.obter()
 
     def _guardar_eu(self, eu):
         """A identidade veio da CCAR: fica no workspace (meta), para a execução abrir offline com os mesmos papéis.
         UF diferente da do workspace (lotação mudou) reabre, e o workspace é recriado levando a outbox (D-114)."""
-        cred = config.credenciais(self.amb)
-        if not cred or eu.get("conta") != cred[0] or not eu.get("uf"):
-            return
-        with self._ws_trava:
-            if self._ws is not None and (self._ws.uf != eu["uf"] or self._ws.usuario != cred[0]):
-                self._fechar_workspace()
-            if self._ws is None:
-                self._ws = wsmod.Workspace.abrir(self.amb.nome, cred[0], eu["uf"])
-                self.sinc.usar(self._ws)
-            with self._ws.transacao() as ex:
-                ex.definir_meta("eu", json.dumps(eu, ensure_ascii=False, default=str))
+        self._wse.guardar_eu(eu)
 
     def _eu_guardado(self):
-        """A identidade guardada no workspace da conta. Só abre um workspace que já existe (pela UF gravada): sem ele
-        não há o que ler, e ir ao banco aqui seria pedir à CCAR que não respondeu."""
-        cred = config.credenciais(self.amb)
-        if not cred:
-            return None
-        if self._ws is None and not wsmod.uf_gravada(wsmod.caminho(self.amb.nome, cred[0])):
-            return None
-        try:
-            ws = self.workspace()
-        except Exception:  # noqa: BLE001 - sem workspace, sem identidade guardada
-            return None
-        with ws.leitura() as ex:
-            texto = ex.meta("eu")
-        return json.loads(texto) if texto else None
+        """A identidade guardada no workspace efetivo (sem ir ao banco)."""
+        return self._wse.eu_guardado()
 
     def _abrir_workspace_gravado(self):
         """Ao abrir o QGIS: se a conta já tem workspace, abre com a UF gravada nele, sem ir ao banco, para o estado
         (pendências, última sincronização) aparecer mesmo offline."""
-        cred = config.credenciais(self.amb)
-        if not cred:
-            return
-        caminho = wsmod.caminho(self.amb.nome, cred[0])
-        uf = wsmod.uf_gravada(caminho)
-        if not uf:
-            return
         try:
-            self._ws = wsmod.Workspace.abrir(self.amb.nome, cred[0], uf)
-            self.sinc.usar(self._ws)
+            self._wse.abrir_gravado()
         except Exception as e:  # noqa: BLE001
             log.erro(f"workspace: {e}")
 
     def _fechar_workspace(self):
-        self.sinc.usar(None)
-        if self._ws is not None:
-            self._ws.fechar()
-            self._ws = None
+        self._wse.fechar()
+
+    # --- conta efetiva e pacote portátil ---------------------------------------------------------------------------
+    def _sem_conta(self) -> bool:
+        """Nenhuma conta vale agora: nem pacote aberto, nem usuário e senha configurados na máquina."""
+        return self.conta.conta(self.amb) is None
+
+    def conta_efetiva(self):
+        """A conta que vale agora (a do pacote aberto, senão a da máquina), ou None. Sem senha e sem banco."""
+        return self.conta.conta(self.amb)
+
+    def pacote_ativo(self):
+        """O pacote portátil aberto (`core.conta.Pacote`: workspace, conta), ou None."""
+        return self.conta.pacote
+
+    def credenciais_efetivas(self, pedir: bool = False):
+        """(conta, senha) da conta efetiva para falar com o banco, ou None. `pedir` (só na thread principal, numa ação
+        da pessoa que precisa do banco): com um pacote cuja senha falta, abre o diálogo do Feixe para ela."""
+        cred = self.conta.credenciais(self.amb)
+        if cred is None and pedir and self.conta.pacote is not None and self.pedir_senha_do_pacote():
+            cred = self.conta.credenciais(self.amb)
+        return cred
+
+    def authcfg_efetivo(self) -> str:
+        """O authcfg para as camadas PostGIS que o Feixe monta (Supervisão, camadas base do Feedback do CQ): o do Feixe
+        desta máquina, só quando a conta efetiva é a conta configurada nela. Com um pacote portátil de outra conta,
+        vazio: essas camadas ficam de fora (a Supervisão como sem a CCAR, o Feedback só com as ocorrências), porque a
+        fonte delas iria com a conta da máquina, e a conta do pacote não tem authcfg (a senha fica só na memória, e
+        gravá-la na fonte a poria no arquivo do projeto)."""
+        cid = config.authcfg_id(self.amb)
+        if not cid or self.conta.pacote is None:
+            return cid
+        maquina = self.conta.maquina(self.amb)
+        return cid if maquina and maquina[0] == self.conta.pacote.conta else ""
+
+    def workspace_da_maquina(self, conta: str) -> str:
+        """O caminho do workspace de uma conta em ~/.feixe desta máquina (exista ele ou não)."""
+        return self._wse.caminho_da_maquina(conta)
+
+    def pedir_senha_do_pacote(self, aviso=None) -> bool:
+        """A senha da conta do pacote aberto, pelo diálogo do Feixe com a conta preenchida e fixa; testada no banco e
+        guardada só na memória (nem arquivo, nem Authentication Manager) até o QGIS fechar. Na thread principal.
+        Devolve se a senha está à mão agora.
+
+        Com `aviso` ("Senha incorreta."), a senha que estava à mão não serviu: o diálogo abre mesmo assim, com o aviso
+        em vermelho, e a senha da memória é esquecida se a pessoa cancelar."""
+        p = self.conta.pacote
+        if p is None:
+            return self.conta.credenciais(self.amb) is not None
+        if aviso is None and not self.conta.precisa_senha(self.amb):
+            return True
+        dlg = DialogoCredenciais(
+            self.amb,
+            p.conta,
+            testar=lambda u, s: db.testar(self.amb, u, s),
+            parent=self.iface.mainWindow(),
+            conta_fixa=True,
+            aviso=aviso,
+        )
+        if not dlg.exec_():
+            if aviso is not None:
+                self.conta.esquecer_senha(p.conta)
+            return False
+        _, senha = dlg.valores()
+        self.conta.guardar_senha(p.conta, senha)
+        db.esquecer()
+        if self.ctx:
+            self.ctx.esquecer_eu()
+        self.sinc.marcar_rede(True)  # a senha acabou de ser testada no banco
+        self.trabalhador.acordar(0)
+        self._publicar_estado({"online": True})
+        return True
+
+    def usar_pacote(self, caminho_workspace: str, conta: str):
+        """Passa a valer o pacote portátil: a conta dele e o workspace do arquivo `caminho_workspace` (na pasta do
+        pacote), sem mexer na conta configurada na máquina. O workspace atual fecha com checkpoint do WAL; o grupo
+        Feixe, se está no projeto, é remontado apontando para o novo; o painel e a barra ficam sabendo. Não pede senha
+        (`credenciais_efetivas(pedir=True)` pede quando for preciso falar com o banco). Erro ao abrir (arquivo que não
+        é workspace, de outro ambiente ou de outra conta): volta ao que valia e repassa o erro. Na thread principal."""
+        ws = self._wse.usar_pacote(caminho_workspace, conta)
+        self._workspace_trocou()
+        return ws
+
+    def largar_pacote(self):
+        """Volta a valer a conta da máquina e o workspace dela em ~/.feixe (o do pacote fecha com checkpoint do WAL,
+        e a pasta pode ser levada). Remonta o grupo Feixe e avisa como `usar_pacote`. Na thread principal."""
+        if self.conta.pacote is None:
+            return self._ws
+        ws = self._wse.largar_pacote()
+        self._workspace_trocou()
+        return ws
+
+    def _workspace_trocou(self):
+        """Depois da troca de workspace (e de conta): esquece o que era da outra (conexões, identidade, cargas
+        puladas), remonta o grupo Feixe que estiver no projeto com o caminho novo e avisa barra e painel."""
+        db.esquecer()
+        if self.ctx:
+            self.ctx.esquecer_eu()
+        self.puladas = {}
+        self._passagem_atual = (None, None)
+        self._cq = None
+        self._remontar_grupo()
+        self.sincronizacao = self.sinc.estado()
+        self._atualizar_cq()
+        self._mostrar_atividade()
+        self._publicar_estado({"usuario": self.conta.conta(self.amb)})  # o painel relê status e identidade
+        self.broker.publicar("sincronizacao", self.sincronizacao)
+        for evento in ("carga", "lote", "cq"):
+            self.broker.publicar(evento, {"workspace": True})
+        self.trabalhador.acordar(0)
+
+    def _remontar_grupo(self):
+        """O grupo Feixe no projeto aponta para o workspace de antes: monta de novo os mesmos modos (sem trocar o modo
+        ligado) e o Feedback do CQ, com o workspace efetivo. Sem grupo, ou sem workspace, nada."""
+        if self.barra is None or self._ws is None:
+            return
+        if not QgsProject.instance().layerTreeRoot().findGroup(camadas.GRUPO):
+            return
+        if not self.servidor:
+            self.iniciar_servidor()
+        modos = camadas.modos_montados()
+        try:
+            if modos:
+                rotas_camadas.montar(self.ctx, modos=modos, ligar=False)
+            self._garantir_feedback()
+        except Exception as e:  # noqa: BLE001
+            motivo = e.mensagem if isinstance(e, ErroApi) else str(e)
+            log.erro(f"remontar o grupo Feixe no workspace novo: {motivo}")
+            self.iface.messageBar().pushMessage(
+                "Feixe", f"Não foi possível remontar as camadas do Feixe: {motivo}", Qgis.Warning, 8
+            )
+            return
+        camadas.marcar_versao(versao_plugin())
+        if self.barra:
+            self.barra.mostrar_modo(camadas.modo_atual())
 
     def sincronizar_agora(self):
-        """Botão da barra: a thread de segundo plano sincroniza já; o resultado volta pelo sinal."""
-        if config.credenciais(self.amb) is None:
+        """Botão da barra: a thread de segundo plano sincroniza já; o resultado volta pelo sinal. Com um pacote
+        portátil cuja senha falta, pede a senha (só com a CCAR respondendo: offline, nada pede senha)."""
+        if self._sem_conta():
             self.pedir_credenciais()
+            return
+        if self.conta.precisa_senha(self.amb) and self.estado.get("online") and not self.pedir_senha_do_pacote():
             return
         if not self.servidor:
             self.iniciar_servidor()
@@ -548,8 +673,10 @@ class FeixePlugin:
                 base.verificar_fundo()
             except Exception as e:  # noqa: BLE001
                 log.erro(f"base offline: {e}")
-        if config.credenciais(self.amb) is None:
+        if self._sem_conta():
             return {"estado": "sem_conta"}
+        if self.conta.precisa_senha(self.amb):
+            return {"estado": "sem_senha"}  # pacote portátil: a senha é pedida na thread principal, não aqui
         if self.motivo_bloqueio():
             return {"estado": "bloqueado"}  # a outbox fica no GPKG; quem envia é a versão nova (D-163)
         r = self.sinc.sincronizar()
@@ -583,6 +710,11 @@ class FeixePlugin:
             self._trabalho_chegou()
         for aviso in est.get("avisos") or []:
             self.iface.messageBar().pushMessage("Feixe", aviso, Qgis.Warning, 10)
+        if self.base is not None and not est.get("em_andamento"):
+            try:  # pasta portátil com a base já devolvida: outbox vazia agora fecha o Devolver
+                self.base.sincronizou(est)
+            except Exception as e:  # noqa: BLE001
+                log.erro(f"base offline: depois da sincronização: {e}")
 
     def _avisar_rede(self, online):
         """Na troca de online para offline e de volta, um aviso só, na barra de mensagens e no painel (sem repetir a
@@ -614,11 +746,11 @@ class FeixePlugin:
     def _publicar_estado(self, novo: dict):
         self.estado.update(novo)
         if self.barra:
-            cred = config.credenciais(self.amb)
-            estado = "sem_conta" if not cred else ("conectado" if self.estado["online"] else "fora")
+            conta = self.conta.conta(self.amb)
+            estado = "sem_conta" if conta is None else ("conectado" if self.estado["online"] else "fora")
             self.barra.mostrar_sincronizacao(self._texto_sincronizacao())
             pendentes = self.sincronizacao.get("pendentes") or 0
-            self.barra.mostrar_estado(estado, cred[0] if cred else "", pendentes=pendentes)
+            self.barra.mostrar_estado(estado, conta or "", pendentes=pendentes)
         self.broker.publicar("estado", self.estado)
 
     def _texto_sincronizacao(self) -> str:
@@ -710,9 +842,9 @@ class FeixePlugin:
 
     # --- barra: próxima carga e concluir carga (B2) ---------------------------------------------
     def _pronto(self) -> bool:
-        if config.credenciais(self.amb) is None:
+        if self._sem_conta():
             self.pedir_credenciais()
-            if config.credenciais(self.amb) is None:
+            if self._sem_conta():
                 return False
         if not self.servidor:
             self.iniciar_servidor()
@@ -1211,7 +1343,7 @@ class FeixePlugin:
             except Exception as e:  # noqa: BLE001 - a base é extra: as ocorrências vêm mesmo assim
                 log.erro(f"camadas base do feedback: {e}")
         try:
-            r = camadas.montar_feedback(self._ws.caminho, self.amb, config.authcfg_id(self.amb), base)
+            r = camadas.montar_feedback(self._ws.caminho, self.amb, self.authcfg_efetivo(), base)
         except Exception as e:  # noqa: BLE001
             log.erro(f"feedback do CQ: {e}")
             return None
@@ -1247,7 +1379,7 @@ class FeixePlugin:
         """Ligou outro subgrupo da Supervisão na árvore: ele fica o único ligado e, se estava vazio, ganha as camadas
         da CCAR agora (D-197). Sem a CCAR, fica vazio, com o aviso."""
         try:
-            rotulo = camadas.acompanhar_supervisao(self.amb, config.authcfg_id(self.amb))
+            rotulo = camadas.acompanhar_supervisao(self.amb, self.authcfg_efetivo())
         except Exception as e:  # noqa: BLE001 - CCAR fora ou credencial: o subgrupo fica vazio, com o aviso
             log.erro(f"supervisão: {e}")
             self.iface.messageBar().pushMessage(
@@ -1766,9 +1898,9 @@ class FeixePlugin:
     def montar_camadas(self, modo=None, avisar_sem_modo=True):
         """Botão da barra: o mesmo caminho da rota POST /api/camadas/montar. `modo` (a seta do botão, ou uma ação que
         precisa dele) monta só o subgrupo daquele modo e o liga (D-197); sem `modo`, monta os três."""
-        if config.credenciais(self.amb) is None:
+        if self._sem_conta():
             self.pedir_credenciais()
-            if config.credenciais(self.amb) is None:
+            if self._sem_conta():
                 return
         if not self.servidor:
             self.iniciar_servidor()
@@ -1808,7 +1940,7 @@ class FeixePlugin:
         bloqueada (obrigatória), não faz nada: a recarga fica para quando der."""
         if self.barra is None or not camadas.montado_por_outra_versao(versao_plugin()):
             return None
-        if self.motivo_bloqueio() or config.credenciais(self.amb) is None:
+        if self.motivo_bloqueio() or self._sem_conta():
             return None
         if not self.servidor:
             self.iniciar_servidor()

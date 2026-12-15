@@ -5,9 +5,9 @@ Uso:
     /Applications/QGIS-LTR.app/Contents/MacOS/bin/python3 scripts/dev/base_offline/rodar.py [cenario ...]
 
 Sem argumentos, roda todos, um depois do outro, cada um num processo próprio (o QgsProject e a credencial do Feixe
-são únicos por processo). Com nomes (nome_local, hidrografia, ade, posicgeo), só esses. A saída vai para
-`$FEIXE_BATERIA_SAIDA` (padrão: `$TMPDIR/feixe-bateria`): `resultados/<cenario>.json|md`, `capturas/<cenario>/` e
-`resultados/consolidado.md`.
+são únicos por processo). Com nomes (nome_local, hidrografia, ade, posicgeo, duas_maquinas), só esses. A saída vai
+para `$FEIXE_BATERIA_SAIDA` (padrão: `$TMPDIR/feixe-bateria`): `resultados/<cenario>.json|md`,
+`capturas/<cenario>/` e `resultados/consolidado.md`.
 """
 
 from __future__ import annotations
@@ -19,7 +19,8 @@ import sys
 import tempfile
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
-CENARIOS = ("nome_local", "hidrografia", "ade", "posicgeo")
+# duas_maquinas usa as contas do nome_local (índice 0): roda depois dele, nunca ao mesmo tempo.
+CENARIOS = ("nome_local", "hidrografia", "ade", "posicgeo", "duas_maquinas")
 SAIDA = os.environ.get("FEIXE_BATERIA_SAIDA") or os.path.join(
     os.environ.get("TMPDIR", tempfile.gettempdir()), "feixe-bateria"
 )

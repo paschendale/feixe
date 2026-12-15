@@ -10,7 +10,10 @@ enquanto a rede trabalha: a pessoa continua concluindo cargas, e o que ela grava
    (erro de meia ida e volta). Toda hora do item (a da ação e as datas que ele grava, como `concluido_em`) é
    corrigida por esse desvio e nunca passa da hora do servidor (ação no futuro não existe). O desvio fica em `meta`
    e vai no `sync_log`. Limite: o desvio é o de agora; se a pessoa acertou o relógio entre a ação offline e o push,
-   a correção erra pela diferença.
+   a correção erra pela diferença. Pacote portátil: cada item leva a máquina que o gravou (`outbox.maquina`); o
+   desvio só corrige os itens da máquina que envia. Os de outra máquina (gravados na pasta noutro computador) vão com
+   a hora gravada, só limitada pela hora do servidor, e o `sync_log` diz isso (`desvio_s` nulo, `maquina`). Itens sem
+   máquina (de antes do esquema 8) são tratados como desta máquina, como sempre foram.
 3. **Idempotência.** Cada linha do `sync_log` da CCAR leva em `detalhe.itens` as chaves dos itens que ela registra, e
    é gravada na mesma transação da mudança. Antes de aplicar, o push procura as chaves no `sync_log` da CCAR: item já
    registrado (o push anterior fez commit e a resposta se perdeu) não é aplicado de novo; só se acerta o workspace com
@@ -40,6 +43,12 @@ enquanto a rede trabalha: a pessoa continua concluindo cargas, e o que ela grava
    ação mais nova. Exceção: a mesma carga concluída nas duas pontas não é disputa, fica a conclusão mais antiga
    (`aplicado`, com a nota no detalhe), que é quando o trabalho terminou de fato.
    Ciência que já estava na CCAR (dada noutra estação) fica como está (`aplicado` sem efeito).
+   **Junção por campo** (pacote portátil: a mesma conta com vários workspaces vivos): versão diferente não é disputa
+   quando tudo o que mudou a linha desde a versão base veio de pushes que não tocaram os campos do item. A conferência
+   segue o `sync_log` da CCAR de trás para a frente, da versão atual até a base: cada versão tem de ter sido gravada por
+   um push (`detalhe.versao`), com campos conhecidos e sem nenhum campo do item, e dizer de que versão partiu
+   (`detalhe.versao_anterior`, ou a versão do servidor que ele registrou). Qualquer elo que falte (mudança direta,
+   gatilho, log antigo sem a versão anterior, geometria que o log não mostra) devolve a disputa pela hora, como antes.
 7. **Falha de banco** que não é rede nem regra (gatilho que recusa, constraint): o item fica na outbox com
    `tentativas` e `erro`, registrado como `erro` nos dois `sync_log`; na quinta tentativa vira recusa. Falha de rede
    derruba o push inteiro: a transação da CCAR é desfeita e a outbox fica como estava.
@@ -154,6 +163,7 @@ def juntar(itens: List[Dict]) -> List[Tuple[str, Any]]:
                 and it["operacao"] == "update"
                 and ant[1]["operacao"] == "update"
                 and (ant[1]["tabela"], ant[1]["uuid"]) == (it["tabela"], it["uuid"])
+                and _mesma_maquina(ant[1]["itens"][0], it)  # o desvio do relógio é por máquina
             ):
                 g = ant[1]
                 if g["juntados"] is None:
@@ -167,6 +177,10 @@ def juntar(itens: List[Dict]) -> List[Tuple[str, Any]]:
         if unidade:
             passos.append(("unidade", [_grupo(i) for i in unidade]))
     return passos
+
+
+def _mesma_maquina(a: Dict, b: Dict) -> bool:
+    return a.get("maquina") == b.get("maquina")
 
 
 def _resumo_item(it: Dict) -> Dict:
@@ -291,14 +305,78 @@ def _referencias(ws: Workspace, por_tabela: Dict[str, List[str]]) -> Dict[Tuple[
 # --- push -------------------------------------------------------------------------------------------------------------
 
 
+def campos_do_log(detalhe: Dict) -> Optional[Set[str]]:
+    """Os campos que um envio registrado no `sync_log` gravou; None se o registro não permite saber (sem `campos` e
+    sem valores locais)."""
+    if detalhe.get("campos") is not None:
+        return set(detalhe["campos"])
+    local = detalhe.get("local") or {}
+    if not isinstance(local.get("valores"), dict):
+        return None
+    campos = set(local["valores"])
+    for j in detalhe.get("juntados") or []:
+        campos |= set((j or {}).get("campos") or {})
+    return campos
+
+
+def so_outros_campos(
+    logs: List[Dict], versao_base: Optional[str], versao_servidor: str, campos: Set[str]
+) -> Optional[List[Dict]]:
+    """Junção por campo: os registros do `sync_log` (em ordem) que levam a linha de `versao_base` a `versao_servidor`,
+    se todos vieram de pushes que gravaram a linha sem tocar `campos`; None se algum elo falta ou toca um deles (aí
+    vale a disputa pela hora). Conservadora: só conta registro com versão gravada, campos conhecidos e versão
+    anterior conhecida."""
+    if versao_base is None or versao_base == versao_servidor:
+        return None
+    cadeia: List[Dict] = []
+    alvo, vistos = versao_servidor, set()
+    while alvo != versao_base:
+        if alvo in vistos or len(cadeia) > len(logs):
+            return None
+        vistos.add(alvo)
+        log = next(
+            (
+                lg
+                for lg in reversed(logs)
+                if lg["resultado"] in ("aplicado", "conflito_vencido") and lg["detalhe"].get("versao") == alvo
+            ),
+            None,
+        )
+        if log is None:
+            return None  # a versão veio de uma mudança direta (supervisor, gatilho) ou de quem não registra
+        d = log["detalhe"]
+        tocados = campos_do_log(d)
+        if tocados is None or tocados & campos:
+            return None
+        if "geom" in campos and d.get("campos") is None:
+            return None  # registro antigo: os valores locais não mostram a geometria
+        anterior = d.get("versao_anterior") or (d.get("servidor") or {}).get("versao")
+        if not anterior:
+            return None
+        cadeia.append(log)
+        alvo = anterior
+    return list(reversed(cadeia))
+
+
 class _Push:
-    def __init__(self, ws: Workspace, rx, usuario: str, uf: str, desvio: dt.timedelta, servidor_agora: dt.datetime):
+    def __init__(
+        self,
+        ws: Workspace,
+        rx,
+        usuario: str,
+        uf: str,
+        desvio: dt.timedelta,
+        servidor_agora: dt.datetime,
+        maquina: Optional[str] = None,
+    ):
         self.ws = ws
         self.rx = rx
         self.usuario = usuario
         self.uf = uf
         self.desvio = desvio
         self.agora = servidor_agora
+        self.maquina = maquina  # a máquina que envia: o desvio medido agora só vale para os itens gravados nela
+        self.anteriores: Dict[Tuple[str, str], Optional[str]] = {}  # versão da linha antes da última escrita do push
         self.servidor: Dict[str, Dict[str, Dict]] = {}  # tabela -> uuid -> linha atual (com o que o push gravou)
         self.logs: Dict[str, List[Dict]] = {}  # uuid -> linhas do sync_log da CCAR
         self.etapas: Dict[int, Dict] = {}  # id_lote_etapa -> situacao, cod_projeto, folha
@@ -316,6 +394,20 @@ class _Push:
         self.correcao: set = set()
         self.cargas_folha: Dict[int, List[str]] = {}
         self.ativ_folha: set = set()  # atividades que não são pela grade (a carga da folha na correção)
+
+    def desvio_de(self, g: Dict) -> Optional[dt.timedelta]:
+        """O desvio que vale para as horas do grupo: o medido agora, se os itens foram gravados nesta máquina (ou não
+        dizem a máquina, de antes do esquema 8); None se foram gravados noutra (a hora vai como foi gravada)."""
+        m = g["itens"][0].get("maquina")
+        if m is None or self.maquina is None or m == self.maquina:
+            return self.desvio
+        return None
+
+    def _corrigir(self, g: Dict, hora: str) -> dt.datetime:
+        return corrigir(de_iso(hora), self.desvio_de(g) or dt.timedelta(0), self.agora)
+
+    def _valores(self, g: Dict, tabela: Optional[str] = None) -> Dict[str, Any]:
+        return _para_pg(tabela or g["tabela"], g["campos"], self.desvio_de(g) or dt.timedelta(0), self.agora)
 
     # --- leitura do servidor ---
 
@@ -476,8 +568,10 @@ class _Push:
         sets, params = _set_sql(tabela, valores)
         sql = f"UPDATE {S}.{tabela} AS t SET {sets} WHERE t.uuid = %s::uuid RETURNING {_returning(tabela)}"
         params.append(uuid)
+        antes = self.servidor.get(tabela, {}).get(uuid)
         linhas = self._executar(sql, params) if com_savepoint else self.rx.todos(sql, params)
         nova = linhas[0]
+        self.anteriores[(tabela, uuid)] = iso_exato(antes["atualizado_em"]) if antes else None
         self.servidor.setdefault(tabela, {})[uuid] = nova
         self.versoes[(tabela, uuid)] = iso_exato(nova["atualizado_em"])
         return nova
@@ -509,13 +603,22 @@ class _Push:
 
     def detalhe(self, g: Dict, hora: dt.datetime, antes: Optional[Dict], **extra) -> Dict:
         campos = list(g["campos"])
+        desvio = self.desvio_de(g)
         d = {
             "itens": [i.get("chave") for i in g["itens"]],
             "acao": g["itens"][0].get("acao"),
             "hora_estacao": g["hora"],
-            "desvio_s": round(self.desvio.total_seconds(), 3),
+            "desvio_s": None if desvio is None else round(desvio.total_seconds(), 3),
+            "campos": sorted(set(campos) - set(AUDITORIA) - {"id", "sujo", "versao_base"}),
             "local": {"valores": _sem_geom(g["campos"], campos), "por": self.usuario, "em": iso_exato(hora)},
         }
+        if g["itens"][0].get("maquina") is not None:
+            d["maquina"] = g["itens"][0]["maquina"]
+        if desvio is None:
+            d["relogio"] = (
+                f"hora gravada em outro computador ({g['itens'][0]['maquina']}): vai sem a correção do desvio "
+                "medido aqui, só limitada pela hora do servidor"
+            )
         if antes is not None:
             em, por, origem = self.hora_servidor(g["tabela"], g["uuid"], antes)
             d["servidor"] = {
@@ -541,6 +644,11 @@ class _Push:
         if nova is not None and g.get("aplicou"):
             g["detalhe"]["versao"] = iso_exato(nova["atualizado_em"])
             g["detalhe"]["id"] = nova.get("id")
+            anterior = self.anteriores.get((g["tabela"], g["uuid"]))
+            if anterior:
+                # A versão de que esta escrita partiu: é por ela que a junção por campo de um push seguinte anda
+                # para trás no `sync_log`.
+                g["detalhe"]["versao_anterior"] = anterior
 
     # --- regras ---
 
@@ -641,8 +749,8 @@ class _Push:
 
     def envio(self, g: Dict) -> None:
         t, u = g["tabela"], g["uuid"]
-        hora = corrigir(de_iso(g["hora"]), self.desvio, self.agora)
-        valores = _para_pg(t, g["campos"], self.desvio, self.agora)
+        hora = self._corrigir(g, g["hora"])
+        valores = self._valores(g)
         srv = self.servidor.get(t, {}).get(u)
         rot = self._rotulo(t, srv, g)
         if g["operacao"] == "delete":
@@ -694,6 +802,13 @@ class _Push:
         if t == "carga_trabalho" and self.conclusao_dupla(g, hora, srv, valores, rot):
             return
         base = self.versoes.get((t, u), g["versao_base"])
+        cadeia = so_outros_campos(self.logs.get(u, []), base, iso_exato(srv["atualizado_em"]), set(valores))
+        if cadeia:
+            nota = "a CCAR mudou outros campos desta linha depois da sua versão: os dois ficam"
+            outros = sorted({c for lg in cadeia for c in (campos_do_log(lg["detalhe"]) or ())})
+            self._tentar(g, hora, lambda: self.atualizar(t, u, valores), rot, "aplicado", srv, nota=nota,
+                         juncao=outros)  # fmt: skip
+            return
         em, _, _ = self.hora_servidor(t, u, srv)
         res = decidir(base, iso_exato(srv["atualizado_em"]), hora, em)
         if res == "conflito_perdido":
@@ -743,7 +858,9 @@ class _Push:
         self._tentar(g, hora, lambda: self.atualizar(g["tabela"], g["uuid"], valores), rot, "aplicado", srv, nota=nota)
         return True
 
-    def _tentar(self, g, hora, fazer, rot, resultado="aplicado", antes=None, descartado=None, nota=None) -> None:
+    def _tentar(
+        self, g, hora, fazer, rot, resultado="aplicado", antes=None, descartado=None, nota=None, juncao=None
+    ) -> None:
         try:
             fazer()
         except Exception as e:  # noqa: BLE001 - só erro de banco que não é rede vira resultado
@@ -753,7 +870,7 @@ class _Push:
             self.falhou(g, hora, antes, _mensagem(e), rot)
             return
         g["aplicou"] = True
-        self.registrar(g, resultado, self.detalhe(g, hora, antes, descartado=descartado, nota=nota))
+        self.registrar(g, resultado, self.detalhe(g, hora, antes, descartado=descartado, nota=nota, juncao=juncao))
         self.depois(g)
 
     def falhou(self, g: Dict, hora, antes, mensagem: str, rot: str) -> None:
@@ -773,7 +890,7 @@ class _Push:
         """Puxar da fila: confere a unidade e aplica as cargas que ainda estão sem responsável, a passagem iniciada
         (se ainda pendente), o histórico e o item da fila entregue, num savepoint só."""
         fila = next(g for g in grupos if g["tabela"] == "fila_folha")
-        hora = corrigir(de_iso(fila["hora"]), self.desvio, self.agora)
+        hora = self._corrigir(fila, fila["hora"])
         fsrv = self.servidor.get("fila_folha", {}).get(fila["uuid"])
         etapa = self.etapas.get((fsrv or {}).get("id_lote_etapa")) or {}
         rot = self._rotulo("fila_folha", fsrv, fila)
@@ -817,6 +934,10 @@ class _Push:
                     (self.usuario, [g["uuid"] for g in passam]),
                 )
                 for nova in linhas:
+                    antes = self.servidor["carga_trabalho"].get(nova["uuid"])
+                    self.anteriores[("carga_trabalho", nova["uuid"])] = (
+                        iso_exato(antes["atualizado_em"]) if antes else None
+                    )
                     self.servidor["carga_trabalho"][nova["uuid"]] = nova
                     self.versoes[("carga_trabalho", nova["uuid"])] = iso_exato(nova["atualizado_em"])
             iniciar = [g for g in grupos if g["tabela"] == "lote_etapa"]
@@ -826,16 +947,13 @@ class _Push:
             for g in iniciar:
                 srv = le_srv.get(g["uuid"])
                 if srv is not None and srv.get("situacao") == "pendente":
-                    self.atualizar("lote_etapa", g["uuid"], _para_pg("lote_etapa", g["campos"], self.desvio,
-                                                                     self.agora), com_savepoint=False)  # fmt: skip
+                    self.atualizar("lote_etapa", g["uuid"], self._valores(g), com_savepoint=False)
                     g["aplicou"] = iniciou = True
             if iniciou:
                 for g in hist:
-                    self.inserir("lote_etapa_hist", g["uuid"],
-                                 _para_pg("lote_etapa_hist", g["campos"], self.desvio, self.agora),
-                                 com_savepoint=False)  # fmt: skip
+                    self.inserir("lote_etapa_hist", g["uuid"], self._valores(g), com_savepoint=False)
                     g["aplicou"] = True
-            valores = _para_pg("fila_folha", fila["campos"], self.desvio, self.agora)
+            valores = self._valores(fila)
             valores["atribuidas"] = len(passam) + len(minhas)
             antes_fila = dict(fsrv)
             self.atualizar("fila_folha", fila["uuid"], valores, com_savepoint=False)
@@ -929,7 +1047,7 @@ def enviar(ws: Workspace, remota: Callable[[], ContextManager[Any]], usuario: Op
         servidor_agora = rx.um("SELECT statement_timestamp() AS agora")["agora"]
         t1 = agora()
         desvio = estimar_desvio(t0, servidor_agora, t1)
-        p = _Push(ws, rx, usuario, ws.uf, desvio, servidor_agora)
+        p = _Push(ws, rx, usuario, ws.uf, desvio, servidor_agora, getattr(ws, "maquina", None))
         p.carregar(itens)
         feitos = p.feitos()
         repetidos = [i for i in itens if i.get("chave") in feitos]

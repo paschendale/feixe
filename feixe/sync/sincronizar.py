@@ -41,7 +41,9 @@ class Sincronizacao:
     - `alcancavel()`: teste barato de rede (TCP), para separar "sem rede" de "senha errada";
     - `ao_terminar(estado)`: chamado depois de cada sincronização, na thread que sincronizou (o plugin manda para a
       thread principal por sinal e publica no SSE), com `avisos` (recusas, conflitos perdidos, relógio) e `mudou`;
-    - `ao_comecar(estado)`: chamado quando uma sincronização começa (o indicador do painel mostra "sincronizando")."""
+    - `ao_comecar(estado)`: chamado quando uma sincronização começa (o indicador do painel mostra "sincronizando");
+    - `pode_enviar(ws)`: se a outbox deste workspace pode ir agora (a de uma pasta portátil só vai depois que a base
+      dela voltou ao banco: `base_offline.devolucao.envio_liberado`). Sem ele, sempre. O pull roda do mesmo jeito."""
 
     def __init__(
         self,
@@ -50,12 +52,14 @@ class Sincronizacao:
         alcancavel: Optional[Callable[[], bool]] = None,
         ao_terminar: Optional[Callable[[Dict], None]] = None,
         ao_comecar: Optional[Callable[[Dict], None]] = None,
+        pode_enviar: Optional[Callable[[Workspace], bool]] = None,
     ):
         self._abrir_workspace = abrir_workspace
         self._remota = remota
         self._alcancavel = alcancavel
         self._ao_terminar = ao_terminar
         self._ao_comecar = ao_comecar
+        self._pode_enviar = pode_enviar
         self._trava = threading.Lock()
         self._em_andamento = False
         self._online: Optional[bool] = None
@@ -112,7 +116,8 @@ class Sincronizacao:
             else:
                 ws = self._abrir_workspace()
                 self._ws = ws
-                r["push"] = self._push(ws)
+                if self._pode_enviar is None or self._pode_enviar(ws):
+                    r["push"] = self._push(ws)
                 r["pull"] = self._pull(ws)
         except Exception as e:  # noqa: BLE001 - nada sobe para a UI: o desfecho fica no resultado e no estado
             offline = _offline(e) and (self._alcancavel is None or not self._alcancavel())

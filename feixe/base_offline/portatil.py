@@ -1,0 +1,296 @@
+"""A pasta portátil do Trabalhar offline: o `feixe/pacote.json`, os caminhos dentro da pasta, a cópia do workspace e a
+validação ao abrir a pasta em qualquer computador.
+
+Layout da pasta (a escolhida, se vazia, ou `<Projeto>-levado-<AAAA-MM-DD>[-N]/` dentro dela)::
+
+    <Projeto>.qgz              cópia do projeto, com caminhos relativos
+    feixe/pacote.json          o que é a pasta (este módulo)
+    feixe/workspace.gpkg       o workspace do Feixe da conta, copiado pela API de backup do sqlite3
+    feixe/base_offline.gpkg    o pacote da base (`pacote`)
+    insumos/... externos/...   os insumos de arquivo (`pastas`)
+
+O `pacote.json` diz de quem é a pasta (conta, ambiente), com que Feixe e esquema do workspace ela foi feita, de onde
+veio (projeto e computador de origem) e em que estado está (`offline`, `devolvendo` ou `devolvido`; ver `devolucao`).
+Ao abrir, a pasta só vale com o mesmo ambiente do build e um esquema que este Feixe abre sem recriar o workspace: o
+workspace da pasta tem o trabalho feito offline, e recriá-lo sem o banco o esvaziaria.
+
+Puro Python (sqlite3 e json), para os testes rodarem sem o QGIS.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import json
+import os
+import sqlite3
+import urllib.request
+import uuid as uuidmod
+from typing import Any, Dict, Iterable, NamedTuple, Optional, Tuple
+
+from .pastas import nome_seguro
+
+PASTA_FEIXE = "feixe"
+ARQUIVO = "pacote.json"
+WORKSPACE = "workspace.gpkg"
+BASE = "base_offline.gpkg"
+FORMATO = 1  # do pacote.json: sobe quando um Feixe mais velho não souber ler o que mudou
+
+OFFLINE = "offline"
+DEVOLVENDO = "devolvendo"  # o Devolver começou (`devolucao`): a pasta continua de pé até a base e as cargas voltarem
+DEVOLVIDO = "devolvido"
+
+# Resultado de `validar`
+OK = "ok"
+JA_DEVOLVIDO = "devolvido"
+RECUSADO = "recusado"
+
+META_UUID = "pacote.uuid"
+META_MAQUINA = "pacote.maquina_origem"
+META_COPIADO = "pacote.copiado_em"
+
+
+class PacoteInvalido(Exception):
+    """O `pacote.json` não existe, não é JSON ou não é de uma pasta do Feixe. A mensagem é o motivo para a tela;
+    `detalhe`, o caminho e o erro original (log e "Detalhes")."""
+
+    def __init__(self, motivo: str, detalhe: str = ""):
+        super().__init__(motivo)
+        self.detalhe = detalhe
+
+
+class Caminhos(NamedTuple):
+    pasta: str
+    feixe: str
+    json: str
+    workspace: str
+    base: str
+
+
+def caminhos(pasta: str) -> Caminhos:
+    pasta = os.path.abspath(pasta)
+    feixe = os.path.join(pasta, PASTA_FEIXE)
+    return Caminhos(pasta, feixe, os.path.join(feixe, ARQUIVO), os.path.join(feixe, WORKSPACE),
+                    os.path.join(feixe, BASE))  # fmt: skip
+
+
+def relativo(caminho: str, pasta: str) -> str:
+    """`caminho` relativo à `pasta`, com "/" (é o que vai para a propriedade do projeto)."""
+    return os.path.relpath(os.path.abspath(caminho), os.path.abspath(pasta)).replace(os.sep, "/")
+
+
+def pasta_do_projeto(arquivo_projeto: str) -> Optional[str]:
+    """A pasta portátil de um projeto: a pasta do arquivo, se há `feixe/pacote.json` ao lado; senão None."""
+    if not arquivo_projeto:
+        return None
+    pasta = os.path.dirname(os.path.abspath(arquivo_projeto))
+    return pasta if os.path.isfile(caminhos(pasta).json) else None
+
+
+def nome_pasta(destino: str, projeto: str, data: Optional[dt.date] = None) -> str:
+    """O caminho de uma pasta nova `<Projeto>-levado-<AAAA-MM-DD>` em `destino`, com `-2`, `-3`... se já existir.
+    `projeto`: o arquivo (ou o nome) do projeto."""
+    stem = os.path.splitext(os.path.basename(projeto or ""))[0] or "projeto"
+    base = f"{nome_seguro(stem)}-levado-{(data or dt.date.today()).strftime('%Y-%m-%d')}"
+    nome, i = base, 2
+    while os.path.lexists(os.path.join(destino, nome)):
+        nome, i = f"{base}-{i}", i + 1
+    return os.path.join(os.path.abspath(destino), nome)
+
+
+# Arquivos que o sistema põe sozinho numa pasta e que não a fazem "não vazia".
+ARQUIVOS_DO_SISTEMA = frozenset({".ds_store", "thumbs.db", "desktop.ini"})
+
+
+def pasta_vazia(caminho: str) -> bool:
+    """True se `caminho` é uma pasta sem nada dentro (além dos arquivos que o sistema põe sozinho)."""
+    try:
+        return all(n.casefold() in ARQUIVOS_DO_SISTEMA for n in os.listdir(caminho))
+    except OSError:
+        return False
+
+
+def pasta_final(escolhida: str, projeto: str, data: Optional[dt.date] = None) -> str:
+    """Onde o trabalho levado fica, para a pasta que a pessoa escolheu: a própria pasta, se está vazia ou ainda não
+    existe; senão uma pasta nova `<Projeto>-levado-<AAAA-MM-DD>[-N]` dentro dela (`nome_pasta`)."""
+    escolhida = os.path.abspath(escolhida)
+    if not os.path.lexists(escolhida) or (os.path.isdir(escolhida) and pasta_vazia(escolhida)):
+        return escolhida
+    return nome_pasta(escolhida, projeto, data)
+
+
+def agora_iso() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
+# --- pacote.json ----------------------------------------------------------------------------------------------------
+def novo(conta: str, ambiente: str, versao_feixe: str, versao_esquema: int, projeto_origem: str, arquivo: str,
+         maquina_origem: str, extra: Optional[Dict[str, Any]] = None,
+         uuid: Optional[str] = None) -> Dict[str, Any]:  # fmt: skip
+    """O conteúdo de um `pacote.json` novo, em estado `offline`. `arquivo`: o nome da cópia do projeto na pasta."""
+    dados = dict(extra or {})
+    dados.update(
+        formato=FORMATO, uuid=uuid or str(uuidmod.uuid4()), conta=conta, ambiente=ambiente, versao_feixe=versao_feixe,
+        versao_esquema=int(versao_esquema), criado_em=agora_iso(), projeto_origem=projeto_origem, arquivo=arquivo,
+        maquina_origem=maquina_origem, estado=OFFLINE, devolvido_em=None,
+    )  # fmt: skip
+    return dados
+
+
+def gravar(pasta: str, dados: Dict[str, Any]) -> str:
+    """Grava o `pacote.json` da pasta (por arquivo temporário: nunca fica pela metade)."""
+    c = caminhos(pasta)
+    os.makedirs(c.feixe, exist_ok=True)
+    tmp = c.json + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(dados, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, c.json)
+    return c.json
+
+
+def ler(pasta: str) -> Dict[str, Any]:
+    c = caminhos(pasta)
+    try:
+        with open(c.json, encoding="utf-8") as f:
+            dados = json.load(f)
+    except OSError as e:
+        raise PacoteInvalido("o arquivo de controle não abriu", f"{c.json}: {e}") from e
+    except ValueError as e:
+        raise PacoteInvalido("o arquivo de controle está danificado. Copie a pasta inteira de novo",
+                             f"{c.json}: {e}") from e  # fmt: skip
+    if not isinstance(dados, dict) or not dados.get("uuid"):
+        raise PacoteInvalido('ela não foi criada pelo "Levar trabalho"', f"{c.json} sem uuid")
+    return dados
+
+
+def marcar(pasta: str, **campos) -> Dict[str, Any]:
+    """Muda campos do `pacote.json` (ex.: `estado=DEVOLVIDO, devolvido_em=...`) e devolve o conteúdo novo."""
+    dados = ler(pasta)
+    dados.update(campos)
+    gravar(pasta, dados)
+    return dados
+
+
+# --- workspace da pasta ---------------------------------------------------------------------------------------------
+def _url_ro(caminho: str) -> str:
+    return "file:" + urllib.request.pathname2url(os.path.abspath(caminho)) + "?mode=ro"
+
+
+def meta_workspace(caminho: str) -> Dict[str, str]:
+    """O `meta` de um workspace (só leitura), ou {} se ele não existe ou não é workspace."""
+    if not os.path.isfile(caminho):
+        return {}
+    try:
+        conn = sqlite3.connect(_url_ro(caminho), uri=True, timeout=10)
+        try:
+            return {r[0]: r[1] for r in conn.execute("SELECT chave, valor FROM meta")}
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {}
+
+
+def versao_workspace(caminho: str) -> Optional[int]:
+    v = meta_workspace(caminho).get("versao_esquema")
+    try:
+        return int(v) if v is not None else None
+    except ValueError:
+        return None
+
+
+def copiar_workspace(origem: sqlite3.Connection, destino: str, meta: Dict[str, str]) -> int:
+    """Copia o workspace aberto (`origem`, a conexão do plugin; quem chama segura a trava do workspace) para
+    `destino` pela API de backup do sqlite3, de uma vez (um retrato só, com o que está no WAL). A cópia fica em modo
+    de diário comum (`journal_mode=DELETE`: um arquivo só, que aguenta pendrive), com `meta` gravado. A outbox vai
+    como está: cada item tem a sua chave, e o envio repetido não é aplicado de novo. Devolve quantos itens a outbox
+    tem."""
+    parcial = destino + ".parcial"
+    for sufixo in ("", "-journal", "-wal", "-shm"):
+        with contextlib.suppress(OSError):
+            os.remove(parcial + sufixo)
+    try:
+        dst = sqlite3.connect(parcial)
+        try:
+            origem.backup(dst)
+            dst.execute("PRAGMA journal_mode=DELETE")
+            dst.executemany("INSERT OR REPLACE INTO meta (chave, valor) VALUES (?, ?)", list(meta.items()))
+            dst.commit()
+            pendentes = dst.execute("SELECT count(*) FROM outbox").fetchone()[0]
+        finally:
+            dst.close()
+        os.replace(parcial, destino)
+    except BaseException:
+        for sufixo in ("", "-journal", "-wal", "-shm"):
+            with contextlib.suppress(OSError):
+                os.remove(parcial + sufixo)
+        raise
+    return int(pendentes)
+
+
+# --- validar ao abrir -----------------------------------------------------------------------------------------------
+def quando(iso: Optional[str]) -> str:
+    if not iso:
+        return ""
+    try:
+        d = dt.datetime.fromisoformat(iso)
+    except ValueError:
+        return ""
+    if d.tzinfo is not None:
+        d = d.astimezone()
+    return f" em {d.strftime('%d/%m/%Y')} às {d.strftime('%H:%M')}"
+
+
+def validar(dados: Dict[str, Any], ambiente: str, meta_ws: Dict[str, str], versao_suportada: int,
+            migracoes: Iterable[int]) -> Tuple[str, str]:  # fmt: skip
+    """(resultado, mensagem para a pessoa) ao abrir uma pasta: `OK` (mensagem vazia), `JA_DEVOLVIDO` (o projeto abre
+    ligado ao banco) ou `RECUSADO`. `meta_ws`: o `meta` do workspace da pasta (`meta_workspace`); `migracoes`: as
+    versões de esquema que este Feixe sabe migrar (`esquema.MIGRACOES`). Recusa em vez de recriar: o workspace da pasta
+    nunca é refeito sem o banco."""
+    versao_feixe = str(dados.get("versao_feixe") or "?")
+    atualize = (f'Atualize o Feixe para a versão {versao_feixe} (botão "Atualizar o Feixe" na barra) para abrir esta '
+                "pasta.")  # fmt: skip
+    if int(dados.get("formato") or 0) > FORMATO:
+        return RECUSADO, atualize
+    if dados.get("ambiente") != ambiente:
+        return RECUSADO, (
+            f"Esta pasta é de outra versão do Feixe ({nome_ambiente(dados.get('ambiente'))}). Abra num computador com "
+            f"o Feixe de {nome_ambiente(dados.get('ambiente'))}."
+        )
+    estado = dados.get("estado") or OFFLINE
+    if estado == DEVOLVIDO:
+        return JA_DEVOLVIDO, (
+            f"Este trabalho já foi enviado{quando(dados.get('devolvido_em'))}. O que você editar aqui agora vai direto "
+            "para a base."
+        )
+    if estado not in (OFFLINE, DEVOLVENDO):
+        return RECUSADO, atualize
+    conta = dados.get("conta")
+    if not conta:
+        return RECUSADO, "Esta pasta está danificada. Copie-a de novo do computador onde foi criada."
+    if not meta_ws:
+        return RECUSADO, "Faltam as cargas nesta pasta. Copie a pasta inteira de novo, do computador onde foi criada."
+    if meta_ws.get("ambiente") != dados.get("ambiente") or meta_ws.get("usuario") != conta:
+        return RECUSADO, "Esta pasta tem arquivos de outro trabalho. Copie a pasta de novo, sem misturar com outra."
+    try:
+        versao = int(meta_ws.get("versao_esquema") or 0)
+    except ValueError:
+        versao = 0
+    if versao > versao_suportada:
+        return RECUSADO, atualize
+    if versao < versao_suportada:
+        faltam = [v for v in range(versao, versao_suportada) if v not in set(migracoes)]
+        if faltam:
+            # Este Feixe só abriria a pasta refazendo as cargas pela base, o que apagaria o trabalho levado.
+            return RECUSADO, (
+                f"Esta pasta foi criada com o Feixe {versao_feixe}. Abra num computador com essa versão e envie de lá."
+            )
+    return OK, ""
+
+
+_AMBIENTES = {"dev": "desenvolvimento", "hml": "homologação", "homologacao": "homologação", "prod": "produção",
+              "producao": "produção"}  # fmt: skip
+
+
+def nome_ambiente(ambiente: Optional[str]) -> str:
+    """O nome do ambiente para a tela ("homologação"), sem o identificador técnico."""
+    return _AMBIENTES.get((ambiente or "").strip().lower(), ambiente or "outro ambiente")
