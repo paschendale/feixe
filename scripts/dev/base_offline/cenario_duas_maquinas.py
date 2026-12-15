@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Cenário Duas máquinas: a pasta portátil do Trabalhar offline levada de um computador a outro e devolvida.
+"""Cenário Duas máquinas: a pasta do trabalho do Levar trabalho levada de um computador a outro e devolvida.
 
 A mesma pessoa (perfil V, que inclui o O) tem cargas da aquisição de Nome Local na folha 2530 (lote 1647, atividade
 16) e uma amostra de CQ da Hidrografia na mesma folha (lote 1547, etapa 112). Cada "computador" é uma `Maquina`: uma
 raiz ~/.feixe própria (no temporário) e a conta configurada no Feixe dele.
 
 1. Rodada 1. Máquina A (a conta da pessoa configurada): o projeto dela tem a camada da base, um insumo de arquivo
-   dentro da pasta do projeto e outro fora. Trabalhar offline salva a pasta portátil no "pendrive"; a pasta é copiada
+   dentro da pasta do projeto e outro fora. Levar trabalho salva a pasta do trabalho no "pendrive"; a pasta é copiada
    para a máquina B (sem conta configurada) e guardada também como cópia velha. Em B, a pessoa abre o projeto da
    pasta: workspace e conta do pacote, sem senha; conclui uma carga, registra uma ocorrência na amostra de CQ e edita
    a base (nova, alterada, apagada). Enquanto isso, em A, ela trabalha online em outra carga (nada travado). B devolve
@@ -74,7 +74,7 @@ def _dentro(camada, pasta: str) -> bool:
 
 
 def _retrato(le: int, le_cq: int) -> dict:
-    """O que um Devolver poderia mudar no banco: a base, as cargas e amostras da pessoa, as ocorrências e as marcas."""
+    """O que um envio poderia mudar no banco: a base, as cargas e amostras da pessoa, as ocorrências e as marcas."""
     return {
         "base": {x["id"]: x for x in c.linhas_base(ESQUEMA, TABELA)},
         "cargas": c.consultar_admin(
@@ -193,7 +193,7 @@ def _rodada1(bat, sup, p, A, B, st):
     from qgis.core import QgsProject, QgsVectorLayer
 
     res = bat.res
-    M = "pasta portátil"
+    M = "pasta do trabalho"
     senha = c._senha_teste()
     p.projeto_arquivo = os.path.join(A.disco, "trabalho", "Meu Projeto", "Meu Projeto.qgz")  # no disco de A
     proj_dir = os.path.dirname(p.projeto_arquivo)
@@ -214,7 +214,7 @@ def _rodada1(bat, sup, p, A, B, st):
     if r["ok"] is not True:
         return
 
-    with res.passo(ATV_AQ, M, "A: Trabalhar offline salva a pasta portátil no pendrive") as r:
+    with res.passo(ATV_AQ, M, "A: Levar trabalho salva a pasta do trabalho no pendrive") as r:
         pendrive = p.pendrive()
         s = p.trabalhar_offline("01-A-levar", destino=pendrive)
         assert s.pasta and s.gpkg, (s.mensagens, s.erro, s.perguntas)
@@ -222,7 +222,8 @@ def _rodada1(bat, sup, p, A, B, st):
         dados = portatil.ler(pasta)
         cam = portatil.caminhos(pasta)
         copia = os.path.join(pasta, dados["arquivo"])
-        assert os.path.dirname(os.path.realpath(pasta)) == os.path.realpath(pendrive), pasta
+        # Pendrive vazio: a pasta do trabalho é ele mesmo; com algo dentro, uma pasta nova dentro dele.
+        assert os.path.realpath(pendrive) in (os.path.realpath(pasta), os.path.dirname(os.path.realpath(pasta))), pasta
         assert dados["conta"] == p.conta and dados["estado"] == "offline", dados
         assert os.path.isfile(cam.workspace) and os.path.isfile(cam.base) and os.path.isfile(copia)
         assert os.path.isfile(os.path.join(pasta, "insumos", "apoio campo.gpkg")), "o insumo de dentro não foi"
@@ -265,7 +266,7 @@ def _rodada1(bat, sup, p, A, B, st):
             minhas = [lc.uma(ex, i) for i in st["dono"].values()]
             n_cargas = ex.um("SELECT count(*) AS n FROM carga_trabalho")["n"]
         assert all(x and x["responsavel"] == p.conta for x in minhas), minhas
-        aviso = next((m for m in s.mensagens if "Trabalho offline da conta" in m), None)
+        aviso = next((m for m in s.mensagens if "Trabalho levado pelo usuário" in m), None)
         assert aviso, s.mensagens
         assert not os.path.exists(os.path.join(B.raiz, "dev")), "B ganhou um workspace em ~/.feixe"
         r["captura"] = c.capturar_mensagem(aviso, bat.captura("02-B-abrir-aviso.png"), 0, bat.anon)
@@ -335,7 +336,7 @@ def _rodada1(bat, sup, p, A, B, st):
         assert oc and oc[0]["responsavel"] == p.conta, oc
         m = _marca(st["uid"])
         assert len(m) == 1 and m[0]["usuario"] == p.conta, m
-        assert config.credenciais(bat.amb) is None, "o Devolver configurou uma conta em B"
+        assert config.credenciais(bat.amb) is None, "o Enviar edições configurou uma conta em B"
         st["depois_r1"] = _retrato(st["le"], st["le_cq"])
         textos = next((v["textos"] for v in s.vistos if v["dialogo"] == "resumo"), [])
         r["detalhe"] = (f"diálogos {vistos}; base: 1 nova, 1 alterada, 1 apagada, com a conta do pacote (id_usuario "
@@ -346,7 +347,7 @@ def _rodada1(bat, sup, p, A, B, st):
         s = _abrir_pasta(p, B, os.path.join(st["velha"], st["copia_nome"]), "05-velha-abrir")
         s = p.devolver("06-velha-devolver", [c.DEVOLVER], senha=senha)
         vistos = [v["dialogo"] for v in s.vistos or []]
-        recusa = next((m for m in s.mensagens if "cópia da pasta é antiga" in m), None)
+        recusa = next((m for m in s.mensagens if "cópia velha da pasta" in m), None)
         assert recusa and "devolver" not in vistos, (vistos, s.mensagens)
         assert _retrato(st["le"], st["le_cq"]) == st["depois_r1"], "o banco mudou com a cópia velha"
         assert portatil.ler(st["velha"]).get("copia_antiga"), "a cópia velha não ficou marcada"
@@ -364,7 +365,7 @@ def _rodada2(bat, sup, p, A, B2, st):
     from qgis.core import QgsProject
 
     res = bat.res
-    M = "pasta portátil (rodada 2)"
+    M = "pasta do trabalho (rodada 2)"
     with res.passo(ATV_AQ, M, "A abre o projeto original e leva de novo (outra pasta)") as r:
         _abrir_em_a(p, A)
         p.reabrir_projeto(p.projeto_arquivo)
@@ -387,7 +388,7 @@ def _rodada2(bat, sup, p, A, B2, st):
         s = _abrir_pasta(p, B2, copia_b2, "09-B2-abrir")
         assert p.p.conta_efetiva() == p.conta and p.p.credenciais_efetivas() is None, "a senha de B2 valeu"
         assert (config.credenciais(bat.amb) or ("",))[0] == outra, "a conta configurada em B2 mudou"
-        assert any("Trabalho offline da conta" in m for m in s.mensagens), s.mensagens
+        assert any("Trabalho levado pelo usuário" in m for m in s.mensagens), s.mensagens
         with p.ws.transacao() as ex:
             lc.concluir(ex, st["dono"][B2_ALTERA])
         lyr = p.camada(TABELA)

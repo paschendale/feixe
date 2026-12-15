@@ -802,13 +802,14 @@ DEVOLVER, ESCOLHER, RECUSAS, MAPA, AGORA_NAO = "devolver", "escolher", "recusas"
 class Roteiro:
     """As respostas da pessoa aos diálogos da base offline, em fila, e o que cada diálogo mostrou (com captura).
 
-    - `levar`: no Trabalhar offline, True = Levar para offline, False = Cancelar.
+    - `levar`: no Levar trabalho, True = Levar, False = Cancelar.
     - `devolver`: as escolhas no diálogo Devolver, na ordem em que ele abre: DEVOLVER, ESCOLHER, RECUSAS, MAPA ou
       AGORA_NAO. Acabou a lista: Agora não.
     - `recusas`: no diálogo das recusas, uma resposta por abertura: ("corrigir", i) ou ("desfazer", [i, ...]) ou
       ("pronto",).
     - `escolher`: nos conflitos, um {índice: "minha" | "outra"} por abertura (faltando: "minha").
-    - `pergunta`: as respostas a QMessageBox.question (padrão: Yes).
+    - `pergunta`: as respostas a QMessageBox.question e às perguntas da base levada (`controle.perguntar`: Yes =
+      o botão com o verbo, como "Continuar editando" ou "Salvar e continuar"; padrão: Yes).
     - `destino`: no Trabalhar offline, a pasta escolhida em "Salvar o trabalho offline em" (o pendrive). Sem ela,
       fica a sugerida pelo diálogo (a pasta acima da do projeto). O Levar passa pela conferência do próprio diálogo:
       pasta que não serve deixa o diálogo aberto com o motivo, e o roteiro responde Cancelar.
@@ -853,6 +854,7 @@ class Roteiro:
             "recusas": dialogos.DialogoRecusas.exec_, "escolher": dialogos.escolher,
             "resumo": dialogos.DialogoResumo.exec_, "senha": ui_barra.DialogoCredenciais.exec_,
             "question": QMessageBox.question, "information": QMessageBox.information,
+            "perguntar": controle.perguntar, "informar": controle.informar,
             "salvar": QFileDialog.getSaveFileName, "pasta": QFileDialog.getExistingDirectory,
         }  # fmt: skip
 
@@ -900,15 +902,10 @@ class Roteiro:
             acao = rot.devolver.pop(0) if rot.devolver else AGORA_NAO
             if acao == AGORA_NAO:
                 return 0
-            if acao == DEVOLVER:
-                # A pessoa só clica no botão verde se ele está habilitado (conflito sem escolha ou recusa aberta).
-                from qgis.PyQt.QtWidgets import QPushButton
-
-                verde = [b for b in dlg.findChildren(QPushButton)
-                         if b.text().startswith("Devolver ") or b.text() == "Voltar ao banco"]  # fmt: skip
-                if verde and not verde[0].isEnabled():
-                    rot.mensagens.append("o botão Devolver estava desabilitado: respondeu Agora não")
-                    return 0
+            # O botão verde só envia quando não falta escolha nem recusa aberta (senão ele escolhe ou resolve).
+            if acao == DEVOLVER and dlg.acao_principal != dialogos.DialogoDevolver.DEVOLVER:
+                rot.mensagens.append("o botão verde ainda não enviava (escolha ou recusa aberta): respondeu Agora não")
+                return 0
             dlg.acao = acao
             return 1
 
@@ -938,6 +935,18 @@ class Roteiro:
             rot.mensagens.append(rot.anon(texto))
             return QMessageBox.Ok
 
+        def perguntar(janela, texto, sim, nao, *a, **k):
+            """As perguntas da base levada (botões com verbo): a resposta do roteiro, Yes = `sim`."""
+            rot.mensagens.append(rot.anon(texto))
+            caixa = QMessageBox(QMessageBox.Question, "Feixe", texto, QMessageBox.NoButton)
+            caixa.addButton(sim, QMessageBox.AcceptRole)
+            caixa.addButton(nao, QMessageBox.RejectRole)
+            rot._ver("pergunta", caixa)
+            return (rot.pergunta.pop(0) if rot.pergunta else QMessageBox.Yes) == QMessageBox.Yes
+
+        def informar(janela, texto, *a, **k):
+            rot.mensagens.append(rot.anon(texto))
+
         def salvar(*a, **k):
             rot.mensagens.append("pediu onde salvar o projeto (não devia: o projeto já tem arquivo)")
             return "", ""
@@ -951,6 +960,8 @@ class Roteiro:
         dialogos.escolher = escolher
         QMessageBox.question = staticmethod(question)
         QMessageBox.information = staticmethod(information)
+        controle.perguntar = perguntar
+        controle.informar = informar
         QFileDialog.getSaveFileName = staticmethod(salvar)
         assert controle.dialogos is dialogos
 
@@ -964,6 +975,8 @@ class Roteiro:
             dialogos.escolher = orig["escolher"]
             QMessageBox.question = orig["question"]
             QMessageBox.information = orig["information"]
+            controle.perguntar = orig["perguntar"]
+            controle.informar = orig["informar"]
             QFileDialog.getSaveFileName = orig["salvar"]
 
         return desfazer
@@ -1333,7 +1346,7 @@ class Pessoa:
         frases: List[str] = []
         for v in s.vistos or []:
             if v["dialogo"] == "recusas":
-                frases = [t for t in v["textos"] if t.startswith("O banco não deixa")]
+                frases = [t for t in v["textos"] if t.startswith("Não foi possível")]
         return frases
 
     def projeto_aberto(self, prefixo: str, pergunta: Sequence[int] = (QMessageBox.Yes,)) -> Saida:

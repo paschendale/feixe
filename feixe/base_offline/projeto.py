@@ -43,6 +43,7 @@ from ..sync.geometria import wkb_do_blob
 from . import pacote as pac
 
 PROPRIEDADE = ("feixe", "base_offline")
+TITULO_SENHA = "Feixe: senha para enviar as edições"
 CAMPO_FID = "feixe_fid"  # o fid do GeoPackage, escondido no formulário
 MARGEM_M = 4000  # 4 km em volta das folhas
 GRUPO_FEIXE = "Feixe"
@@ -126,17 +127,31 @@ def camadas_de_banco(projeto: Optional[QgsProject] = None) -> List[CamadaBanco]:
         caps = camada.dataProvider().capabilities()
         precisa = (QgsVectorDataProvider.AddFeatures | QgsVectorDataProvider.ChangeAttributeValues
                    | QgsVectorDataProvider.DeleteFeatures)  # fmt: skip
-        if camada.readOnly():
-            editavel, motivo = False, "só leitura no projeto"
-        elif (caps & precisa) != precisa or not uri.keyColumn() or "," in uri.keyColumn() or uri.table()[:1] == "(":
-            editavel, motivo = False, "consulta"
+        sem_chave = not uri.keyColumn() or "," in uri.keyColumn() or uri.table()[:1] == "("
+        if camada.readOnly() or (caps & precisa) != precisa or sem_chave:
+            editavel, motivo = False, "só para ver"
         saida.append(CamadaBanco(camada, uri, editavel, motivo))
     return saida
 
 
 def em_edicao(camadas) -> List[str]:
     """Nomes das camadas com edição não salva."""
-    return [c.name() for c in camadas if c.isEditable() and c.isModified()]
+    return [c.name() for c in com_edicao(camadas)]
+
+
+def com_edicao(camadas) -> list:
+    """As camadas com edição não salva."""
+    return [c for c in camadas if c.isEditable() and c.isModified()]
+
+
+def salvar_edicoes(camadas) -> List[Tuple[str, str]]:
+    """Salva as edições pendentes das camadas, como o "Salvar edições" do QGIS (a edição fecha). Volta [(camada,
+    erro)] das que não salvaram (o QGIS deixa a edição aberta nelas)."""
+    falhas = []
+    for c in com_edicao(camadas):
+        if not c.commitChanges():
+            falhas.append((c.name(), "; ".join(c.commitErrors())))
+    return falhas
 
 
 # --- área -----------------------------------------------------------------------------------------------------------
@@ -231,12 +246,12 @@ def copiar(camada: QgsVectorLayer, area_: QgsGeometry, gpkg: str, tabela: str,
         QgsProject.instance().transformContext(), opcoes,
     )  # fmt: skip
     if escritor.hasError() != QgsVectorFileWriter.NoError:
-        raise RuntimeError(f"não consegui criar a camada {tabela} no pacote: {escritor.errorMessage()}")
+        raise RuntimeError(f"a camada {tabela} não foi criada na cópia: {escritor.errorMessage()}")
     n = 0
     try:
         for f in _feicoes(camada, area_):
             if not escritor.addFeature(f):
-                raise RuntimeError(f"não consegui copiar uma feição de {camada.name()}: {escritor.errorMessage()}")
+                raise RuntimeError(f"uma feição de {camada.name()} não foi copiada: {escritor.errorMessage()}")
             n += 1
             if progresso is not None and n % 200 == 0 and not progresso():
                 raise InterruptedError("cancelado")
@@ -341,8 +356,8 @@ def _reino(c: Dict[str, Any], usuario: str) -> str:
 
 
 def params_conexao(c: Dict[str, Any], amb=None, credencial_feixe: Optional[Tuple[str, str]] = None,
-                   perguntar: bool = True, senha_fonte: str = "",
-                   conta_fixa: Optional[str] = None) -> Optional[Dict[str, Any]]:  # fmt: skip
+                   perguntar: bool = True, senha_fonte: str = "", conta_fixa: Optional[str] = None,
+                   titulo: str = TITULO_SENHA) -> Optional[Dict[str, Any]]:  # fmt: skip
     """Os parâmetros do psycopg2 para a conexão de uma camada, com o login da pessoa: o da própria conexão (usuário e
     senha na fonte, ou a configuração do Authentication Manager); sem senha, o do Feixe quando é o mesmo banco; por fim
     o QGIS pergunta (`perguntar`), como faria ao abrir a camada. None se a pessoa cancelou.
@@ -350,9 +365,9 @@ def params_conexao(c: Dict[str, Any], amb=None, credencial_feixe: Optional[Tuple
     `conta_fixa` (pacote portátil): a base vai sempre com a conta do pacote, nunca com a da máquina nem com a gravada na
     fonte. Usuário e senha da fonte ou do authcfg só valem se forem dessa conta; senão a senha é a da credencial do
     Feixe (a do pacote, `credencial_feixe`), em qualquer banco; por fim o QGIS pergunta com a conta preenchida, e outra
-    conta digitada é recusada (None)."""
+    conta digitada é recusada (None). `titulo`: o da caixa de senha do QGIS (para que é a senha)."""
     if conta_fixa:
-        return _params_conta_fixa(c, conta_fixa, credencial_feixe, perguntar, senha_fonte)
+        return _params_conta_fixa(c, conta_fixa, credencial_feixe, perguntar, senha_fonte, titulo)
     p = {"host": c.get("host"), "port": c.get("port"), "dbname": c.get("dbname"), "user": c.get("user"),
          "password": None, "service": c.get("service"), "sslmode": c.get("sslmode")}  # fmt: skip
     if senha_fonte:
@@ -373,7 +388,7 @@ def params_conexao(c: Dict[str, Any], amb=None, credencial_feixe: Optional[Tuple
         else:
             uri.setConnection(c.get("host") or "", str(c.get("port") or ""), c.get("dbname") or "", p["user"] or "", "")
         reino = uri.connectionInfo(False)
-        ok, usuario, senha = QgsCredentials.instance().get(reino, p["user"] or "", "", "Feixe: devolver a base")
+        ok, usuario, senha = QgsCredentials.instance().get(reino, p["user"] or "", "", titulo)
         if not ok:
             return None
         QgsCredentials.instance().put(reino, usuario, senha)
@@ -382,7 +397,7 @@ def params_conexao(c: Dict[str, Any], amb=None, credencial_feixe: Optional[Tuple
 
 
 def _params_conta_fixa(c: Dict[str, Any], conta: str, credencial: Optional[Tuple[str, str]], perguntar: bool,
-                       senha_fonte: str) -> Optional[Dict[str, Any]]:  # fmt: skip
+                       senha_fonte: str, titulo: str = "") -> Optional[Dict[str, Any]]:  # fmt: skip
     p = {"host": c.get("host"), "port": c.get("port"), "dbname": c.get("dbname"), "user": conta, "password": None,
          "service": c.get("service"), "sslmode": c.get("sslmode")}  # fmt: skip
     if senha_fonte and (c.get("user") or "") == conta:
@@ -394,7 +409,7 @@ def _params_conta_fixa(c: Dict[str, Any], conta: str, credencial: Optional[Tuple
         p["password"] = credencial[1]
     if not p["password"] and perguntar:
         reino = _reino(c, conta)
-        ok, usuario, senha = QgsCredentials.instance().get(reino, conta, "", "Feixe: devolver a base")
+        ok, usuario, senha = QgsCredentials.instance().get(reino, conta, "", titulo or TITULO_SENHA)
         if not ok or (usuario or "") != conta:
             return None
         QgsCredentials.instance().put(reino, usuario, senha)

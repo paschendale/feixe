@@ -209,7 +209,7 @@ def test_levar_e_abrir_em_outra_maquina(app, tmp_path, monkeypatch):
         c = portatil.caminhos(pasta)
         pr = QgsProject.instance()
         assert os.path.dirname(pasta) == os.path.abspath(destino)
-        assert os.path.basename(pasta).startswith("Meu Projeto-offline-")
+        assert os.path.basename(pasta).startswith("Meu Projeto-levado-")
         copia = os.path.join(pasta, "Meu Projeto.qgz")
         assert pr.fileName() == copia  # a sessão segue na cópia
         assert _md5(arquivo) == md5  # o original fica intacto
@@ -229,7 +229,7 @@ def test_levar_e_abrir_em_outra_maquina(app, tmp_path, monkeypatch):
         con = sqlite3.connect(c.workspace)
         assert con.execute("SELECT chave FROM outbox").fetchall() == [("k-1",)]
         con.close()
-        assert any("1 alteração ainda não chegou ao banco" in m for m in pa.iface.barra.mensagens)
+        assert any("1 ação sua ainda não enviada foi junto" in m for m in pa.iface.barra.mensagens)
         # a cópia grava tudo relativo, o grupo Feixe inclusive; nada de ~/.feixe da máquina A
         texto = _qgs(copia)
         fontes = re.findall(r"<datasource>([^<]*)</datasource>", texto)
@@ -263,7 +263,7 @@ def test_levar_e_abrir_em_outra_maquina(app, tmp_path, monkeypatch):
         assert os.path.realpath(pb.conta.pacote.workspace) == os.path.realpath(cb.workspace)
         assert os.path.realpath(pb._wse.atual.caminho) == os.path.realpath(cb.workspace)
         assert pb.credenciais_efetivas() is None  # nada pede senha offline
-        assert any("Trabalho offline da conta u_teste" in m for m in pb.iface.barra.mensagens)
+        assert any("Trabalho levado pelo usuário u_teste" in m for m in pb.iface.barra.mensagens)
         real_b = os.path.realpath(pasta_b)
         for nome in ("Rios", "Limites", "Minhas cargas"):
             camada = pr.mapLayersByName(nome)[0]
@@ -287,7 +287,7 @@ def test_cancelar_volta_ao_original_e_apaga_a_pasta(app, tmp_path, monkeypatch):
     os.makedirs(destino)
     try:
         with pytest.raises(InterruptedError):
-            _levar(base_a, arquivo, destino, _Progresso(cancelar_em="base"))
+            _levar(base_a, arquivo, destino, _Progresso(cancelar_em="feições"))
         assert os.path.isdir(destino) and os.listdir(destino) == []  # a pasta vazia escolhida fica, vazia
         assert QgsProject.instance().fileName() == arquivo
         assert pa.conta.pacote is None
@@ -322,13 +322,13 @@ def test_pasta_devolvida_ou_de_outro_ambiente_nao_troca_o_workspace(app, tmp_pat
         assert QgsProject.instance().read(copia)
         base_b.projeto_aberto()
         assert pb.conta.pacote is None
-        assert any("já voltou ao banco" in m for m in pb.iface.barra.mensagens)
+        assert any("já foi enviado" in m for m in pb.iface.barra.mensagens)
         portatil.marcar(pasta, estado=portatil.OFFLINE, ambiente="producao")
         QgsProject.instance().clear()
         assert QgsProject.instance().read(copia)
         base_b.projeto_aberto()
         assert pb.conta.pacote is None
-        assert any("ambiente 'producao'" in m for m in pb.iface.barra.mensagens)
+        assert any("outra versão do Feixe (produção)" in m for m in pb.iface.barra.mensagens)
     finally:
         QgsProject.instance().clear()
         base_b.encerrar()
@@ -353,12 +353,12 @@ def test_dialogo_levar_mostra_a_pasta_escolhida_e_onde_vai_ficar(app, tmp_path, 
     d = dialogos.DialogoLevar(None, "ADE", ["2530-1"], [], [], "", destino=str(mesa),
                               final=lambda e: portatil.pasta_final(e, "/x/Projeto de ADE.qgz"))  # fmt: skip
     # A sugestão (não vazia): uma pasta nova dentro dela, dita antes de confirmar.
-    assert d._onde.text().startswith(f"{mesa}{os.sep}Projeto de ADE-offline-")
+    assert d._onde.text().startswith(f"{mesa}{os.sep}Projeto de ADE-levado-")
     d._escolher()
     assert aberta_em == [str(mesa)]  # o "Escolher…" abre na pasta do campo
     assert d._campo.text() == d.destino == str(escolhida)  # o campo mostra exatamente a pasta escolhida
     assert d._onde.text() == str(escolhida)  # vazia: ela mesma
-    assert "está vazia" in d._porque.text()
+    assert d._porque.text().startswith("O trabalho fica nesta pasta.")
     # Digitar no campo vale como escolher; uma pasta que ainda não existe abre o "Escolher…" na mais próxima.
     digitada = str(tmp_path / "nova" / "pasta")
     d._campo.setText(f'  "{digitada}" ')

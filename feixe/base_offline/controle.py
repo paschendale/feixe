@@ -34,7 +34,7 @@ from typing import Dict, List, Optional, Tuple
 
 from qgis.core import Qgis, QgsCoordinateTransform, QgsGeometry, QgsProject, QgsRectangle
 from qgis.PyQt.QtCore import QObject, Qt, pyqtSignal
-from qgis.PyQt.QtWidgets import QApplication, QFileDialog, QMessageBox, QProgressDialog
+from qgis.PyQt.QtWidgets import QApplication, QFileDialog, QMessageBox, QProgressDialog, QPushButton
 
 from ..core import camadas as feixe_camadas
 from ..core import log
@@ -43,10 +43,43 @@ from ..core.dados.local import grupos as lgrupos
 from ..core.versao import versao_plugin
 from ..sync import esquema
 from ..sync import workspace as wsmod
-from . import banco, devolucao, dialogos, marca, pastas, portatil, registro, resumo, textos
+from . import banco, devolucao, dialogos, erros, marca, pastas, portatil, registro, resumo, textos
 from . import diferencas as dif
 from . import pacote as pac
 from . import projeto as prj
+
+ENVIAR = textos.ENVIAR  # o botão da barra que abre o envio (o mesmo nome nas mensagens)
+TITULO_SENHA_LEVAR = "Feixe: senha para levar o trabalho"
+
+
+def perguntar(janela, texto: str, sim: str, nao: str, titulo: str = "Feixe") -> bool:
+    """Uma pergunta com dois botões com verbo, em português (nunca o Yes/No do sistema). True se clicou em `sim`."""
+    caixa = QMessageBox(QMessageBox.Question, titulo, texto, QMessageBox.NoButton, janela)
+    b_sim = caixa.addButton(sim, QMessageBox.AcceptRole)
+    b_nao = caixa.addButton(nao, QMessageBox.RejectRole)
+    caixa.setDefaultButton(b_sim)
+    caixa.setEscapeButton(b_nao)
+    caixa.exec_()
+    return caixa.clickedButton() is b_sim
+
+
+def informar(janela, texto: str, botao: str = "Fechar", detalhe: str = "", titulo: str = "Feixe",
+             icone=QMessageBox.Information) -> None:  # fmt: skip
+    """Uma caixa com uma frase e um botão nomeado; o texto técnico, se houver, só no "Detalhes"."""
+    caixa = QMessageBox(icone, titulo, texto, QMessageBox.NoButton, janela)
+    caixa.addButton(botao, QMessageBox.AcceptRole)
+    if detalhe:
+        caixa.setDetailedText(detalhe)
+    caixa.exec_()
+
+
+def copia_velha(quando: str, maquina: str) -> str:
+    """A pasta aberta é uma cópia velha: o trabalho já foi enviado de outra cópia. `quando`: " em 14/12/2026 às
+    16:05" (`portatil.quando`)."""
+    nome = (maquina or "").strip()
+    do = f" do computador {nome}" if nome and nome.lower() not in ("computador", "desconhecido") else ""
+    return (f"Esta é uma cópia velha da pasta: o trabalho já foi enviado{quando}{do}, e nada desta cópia vai. Abra a "
+            "pasta mais nova; se não tiver, avise o supervisor.")  # fmt: skip
 
 
 class _Sinais(QObject):
@@ -58,7 +91,7 @@ class _ProgressoQt:
     passam do inteiro de 32 bits do Qt)."""
 
     def __init__(self, janela):
-        self.d = QProgressDialog("Montando a pasta do trabalho offline…", "Cancelar", 0, 1000, janela)
+        self.d = QProgressDialog("Criando a pasta do trabalho…", "Cancelar", 0, 1000, janela)
         self.d.setWindowModality(Qt.WindowModal)
         self.d.setMinimumDuration(300)
         self.total = 1
@@ -103,6 +136,7 @@ class BaseOffline:
         self._fundo: Dict[str, Dict] = {}  # chave da conexão -> params sem perguntar (para o teste em segundo plano)
         self._estado = {"gpkg": None, "alteracoes": 0, "folhas": 0, "recusas": 0, "pronto": False}
         self._devolvendo = False
+        self._faixa = None  # a faixa "Enviar edições" da barra de mensagens, depois de Corrigir ou Ver no mapa
         QgsProject.instance().cleared.connect(self.projeto_fechado)
 
     # --- utilidades -------------------------------------------------------------------------------------------------
@@ -110,8 +144,82 @@ class BaseOffline:
     def janela(self):
         return self.iface.mainWindow()
 
-    def _avisar(self, texto: str, nivel=Qgis.Info, segundos: int = 8) -> None:
-        self.iface.messageBar().pushMessage("Feixe", texto, nivel, segundos)
+    def _avisar(self, texto: str, nivel=Qgis.Info, segundos: int = 8, detalhe: str = "", botao=None):
+        """Uma frase na barra de mensagens do QGIS. Sucesso e informação somem sozinhos; só o que pede uma ação da
+        pessoa fica (`segundos=0`). `detalhe`: o texto técnico, atrás de um botão "Detalhes". `botao`: (texto,
+        função), um botão dentro da mensagem. Volta o item da barra quando há botão (para tirar depois)."""
+        barra = self.iface.messageBar()
+        if (detalhe or botao) and hasattr(barra, "createMessage"):
+            w = barra.createMessage("Feixe", texto)
+            if botao is not None:
+                b = QPushButton(botao[0])
+                b.clicked.connect(lambda _=False, f=botao[1]: f())
+                w.layout().addWidget(b)
+            if detalhe:
+                d = QPushButton("Detalhes")
+                d.clicked.connect(lambda _=False: informar(self.janela, texto, "Fechar", detalhe,
+                                                           icone=QMessageBox.Warning))  # fmt: skip
+                w.layout().addWidget(d)
+            barra.pushWidget(w, nivel, segundos)
+            return w
+        barra.pushMessage("Feixe", texto, nivel, segundos)
+        return None
+
+    def _avisar_erro(self, texto: str, erro: erros.Erro, onde: str, nivel=Qgis.Warning) -> None:
+        """Um erro técnico: a frase na tela, o original no log e no "Detalhes"."""
+        log.erro(f"base offline: {onde}: {erro.detalhe}")
+        self._avisar(texto, nivel, 0, detalhe=erro.detalhe)
+
+    def _perguntar(self, texto: str, sim: str, nao: str) -> bool:
+        return perguntar(self.janela, texto, sim, nao)
+
+    def _salvar_antes(self, camadas) -> bool:
+        """Camadas com edição não salva: oferece "Salvar e continuar" (salva pelo QGIS e segue) ou "Cancelar"."""
+        pendentes = prj.com_edicao(camadas)
+        if not pendentes:
+            return True
+        nomes = ", ".join(c.name() for c in pendentes)
+        if not self._perguntar(f"Há edições não salvas em {nomes}.", "Salvar e continuar", "Cancelar"):
+            return False
+        falhas = prj.salvar_edicoes(pendentes)
+        if falhas:
+            detalhe = "\n".join(f"{n}: {e}" for n, e in falhas)
+            log.erro(f"base offline: salvar as edições: {detalhe}")
+            self._avisar(f"As edições de {', '.join(n for n, _ in falhas)} não foram salvas. Salve pelo QGIS e tente "
+                         "de novo.", Qgis.Warning, 0, detalhe=detalhe)  # fmt: skip
+            return False
+        return True
+
+    def _pedir_senha_de_novo(self) -> Optional[bool]:
+        """A base recusou a senha: numa pasta levada, o diálogo de senha abre de novo com "Senha incorreta.". True se
+        veio outra senha (vale tentar de novo), None se a pessoa cancelou, False se não há o que pedir (sem pasta
+        levada, ou a senha à mão é a mesma)."""
+        pedir = getattr(self.p, "pedir_senha_do_pacote", None)
+        if self.p.pacote_ativo() is None or pedir is None:
+            return False
+        antes = self.p.credenciais_efetivas()
+        esquecer = getattr(getattr(self.p, "conta", None), "esquecer_senhas", None)
+        if esquecer is not None:
+            esquecer()  # a senha guardada nesta sessão está errada: sem ela, o diálogo abre
+        try:
+            ok = pedir(aviso=erros.FRASES[erros.SENHA])
+        except TypeError:  # plugin sem o aviso no diálogo de senha
+            ok = pedir()
+        if not ok:
+            return None
+        depois = self.p.credenciais_efetivas()
+        return depois is not None and depois != antes
+
+    def _faixa_envio(self, texto: str) -> None:
+        """Depois de Corrigir ou Ver no mapa: a faixa fixa com o botão que reabre o envio."""
+        self._tirar_faixa()
+        self._faixa = self._avisar(texto, Qgis.Info, 0, botao=(ENVIAR, self.devolver))
+
+    def _tirar_faixa(self) -> None:
+        w, self._faixa = self._faixa, None
+        if w is not None:
+            with contextlib.suppress(Exception):  # a pessoa pode ter fechado a faixa
+                self.iface.messageBar().popWidget(w)
 
     def _usuario(self) -> str:
         return self.p.conta_efetiva() or "sem_conta"
@@ -134,7 +242,8 @@ class BaseOffline:
     def _camada(self, c: pac.CamadaPacote):
         return QgsProject.instance().mapLayer(c.layer_id)
 
-    def _params(self, conexoes: List[Dict], perguntar: bool = True) -> Optional[Dict[str, Dict]]:
+    def _params(self, conexoes: List[Dict], perguntar: bool = True,
+                titulo: str = prj.TITULO_SENHA) -> Optional[Dict[str, Dict]]:  # fmt: skip
         # Conta efetiva (a do pacote portátil aberto, senão a da máquina). Perguntando (Devolver, na thread principal),
         # a senha da conta do pacote que falta é pedida pelo diálogo do Feixe; em segundo plano, nunca.
         # Numa pasta portátil a base vai sempre com a conta do pacote (`conta_fixa`), nunca com a da máquina.
@@ -146,7 +255,7 @@ class BaseOffline:
             if chave in saida:
                 continue
             p = prj.params_conexao(c, self.amb, cred, perguntar=perguntar, senha_fonte=c.get("_senha", ""),
-                                   conta_fixa=fixa)  # fmt: skip
+                                   conta_fixa=fixa, titulo=titulo)  # fmt: skip
             if p is None:
                 return None
             saida[chave] = p
@@ -155,7 +264,7 @@ class BaseOffline:
     def _salvar_projeto(self) -> bool:
         proj = QgsProject.instance()
         if not proj.fileName():
-            caminho, _ = QFileDialog.getSaveFileName(self.janela, "Salvar o projeto antes de trabalhar offline", "",
+            caminho, _ = QFileDialog.getSaveFileName(self.janela, "Salve o projeto antes de levar o trabalho", "",
                                                      "Projetos QGIS (*.qgz)")  # fmt: skip
             if not caminho:
                 return False
@@ -163,7 +272,7 @@ class BaseOffline:
                 caminho += ".qgz"
             proj.setFileName(caminho)
         if not proj.write():
-            self._avisar(f"Não consegui salvar o projeto: {proj.error()}", Qgis.Warning, 0)
+            self._avisar_erro("O projeto não foi salvo.", erros.traduzir(proj.error()), "salvar o projeto")
             return False
         return True
 
@@ -290,7 +399,7 @@ class BaseOffline:
         """((atividade, folhas, cq), "") ou (None, o que a pessoa precisa fazer)."""
         ws = self.p.workspace()
         if ws is None:
-            return None, "Conecte ao Feixe primeiro: a área do Trabalhar offline são as folhas da sua fila."
+            return None, 'Clique em "Conectar ao Feixe" e depois em "Levar trabalho".'
         modo = feixe_camadas.modo_atual()
         if modo == "cq":
             e = feixe_camadas.ativa_cq()
@@ -319,16 +428,14 @@ class BaseOffline:
             self.atualizar()
             return
         if self.p.pacote_ativo() is not None:
-            self._avisar("Este projeto já é a cópia de um trabalho offline. Para levar de novo, abra o projeto "
-                         "original.", Qgis.Info, 10)  # fmt: skip
+            self._avisar("Este projeto já é um trabalho levado. Para levar outro, abra o projeto original.", Qgis.Info,
+                         10)  # fmt: skip
             return
         cbs = prj.camadas_de_banco()
         if not cbs:
-            self._avisar("Este projeto não tem camadas de banco para levar.", Qgis.Info)
+            self._avisar("Este projeto não tem camadas da base para levar.", Qgis.Info)
             return
-        abertas = prj.em_edicao([cb.camada for cb in cbs])
-        if abertas:
-            self._avisar(f"Salve as edições antes de trabalhar offline: {', '.join(abertas)}.", Qgis.Warning, 12)
+        if not self._salvar_antes([cb.camada for cb in cbs]):
             return
         proj = QgsProject.instance()
         if not proj.fileName() and not self._salvar_projeto():  # os insumos são relativos à pasta do projeto
@@ -341,20 +448,20 @@ class BaseOffline:
         atividade, folhas, _cq = fila
         area_ = prj.area(folhas)
         if area_ is None:
-            self._avisar(
-                "As folhas da sua fila estão sem geometria no Feixe. Sincronize e tente de novo.", Qgis.Warning
-            )
+            self._avisar('As folhas da sua fila ainda não chegaram. Clique em "Sincronizar agora" e tente de novo.',
+                         Qgis.Warning, 0)  # fmt: skip
             return
         conexoes = []
         for cb in cbs:
             if cb.editavel:
                 conexoes.append(dict(cb.conexao, _senha=prj.senha_da_fonte(cb.camada)))
-        params = self._params(conexoes)
+        params = self._params(conexoes, titulo=TITULO_SENHA_LEVAR)
         if params is None:
             return
         for chave, p in params.items():
             if not banco.alcancavel(p, timeout=5):
-                self._avisar(f"O banco {chave} não responde: sem ele não dá para levar a base.", Qgis.Warning, 12)
+                log.erro(f"base offline: levar: {chave} não responde")
+                self._avisar("Sem rede do IBGE: não dá para levar agora. Conecte-se e tente de novo.", Qgis.Warning, 0)
                 return
 
         QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -364,19 +471,20 @@ class BaseOffline:
             inv = pastas.inventariar(proj, proj.absolutePath())
         finally:
             QApplication.restoreOverrideCursor()
+        # Por banco só quando há mais de um, e pelo nome dele (sem servidor nem porta); "" = um grupo só, sem título.
+        bancos = {cb.conexao.get("dbname") or "" for cb in cbs}
         grupos: Dict[str, List[Tuple[str, str, int]]] = {}
         for cb in cbs:
-            obs = "editar" if cb.editavel else cb.motivo
-            grupos.setdefault(f"{cb.conexao.get('dbname')} · {cb.chave_conexao}", []).append(
-                (cb.camada.name(), obs, cb.feicoes or 0)
-            )
+            obs = "" if cb.editavel else cb.motivo
+            grupo = (cb.conexao.get("dbname") or "") if len(bancos) > 1 else ""
+            grupos.setdefault(grupo, []).append((cb.camada.name(), obs, cb.feicoes or 0))
         total = sum(cb.feicoes or 0 for cb in cbs)
         extra = self._espaco_extra(total)
         fora = textos.ficam_de_fora([f.nome for f in inv.servicos], [f.nome for f in inv.faltando],
                                     [f.nome for f in inv.memoria])  # fmt: skip
-        # A sugestão é a pasta do projeto (ela tem o projeto: o trabalho offline fica numa pasta nova dentro dela).
+        # A sugestão é o pendrive, se há um; senão a pasta do projeto (o trabalho fica numa pasta nova dentro dela).
         original = proj.fileName()
-        sugestao = proj.absolutePath() or os.path.dirname(original)
+        sugestao = pastas.pendrive() or proj.absolutePath() or os.path.dirname(original)
 
         def final(escolhida: str) -> str:
             return portatil.pasta_final(escolhida, original)
@@ -412,10 +520,16 @@ class BaseOffline:
         try:
             self.levar_para(destino, inv, cbs, area_, params, atividade, folhas, prog)
         except InterruptedError:
-            self._avisar("Trabalhar offline cancelado. O projeto ficou como estava.", Qgis.Info, 8)
+            self._avisar("Cancelado. Nada mudou.", Qgis.Info, 8)
         except Exception as e:  # noqa: BLE001
-            log.erro(f"base offline: levar: {e}")
-            self._avisar(f"Não deu para trabalhar offline: {e}. O projeto ficou como estava.", Qgis.Critical, 0)
+            err = erros.traduzir(e)
+            if err.tipo == erros.REDE:
+                texto = "Sem rede do IBGE: não dá para levar agora. Nada mudou."
+            elif err.tipo == erros.OUTRO:
+                texto = "Não deu para levar o trabalho. Nada mudou."
+            else:
+                texto = f"Não deu para levar o trabalho: {err.frase[:1].lower()}{err.frase[1:]} Nada mudou."
+            self._avisar_erro(texto, err, "levar", Qgis.Critical)
         finally:
             prog.fechar()
 
@@ -435,7 +549,7 @@ class BaseOffline:
         mexeu = False
         try:
             os.makedirs(c.feixe)
-            if not prog.fase("Copiando os insumos do projeto…", inv.tamanho):
+            if not prog.fase("Copiando os arquivos do projeto…", inv.tamanho):
                 raise InterruptedError("cancelado")
             novas = pastas.copiar(inv, pasta, lambda feito, _t, _d: prog.valor(feito))
             if not prog.fase("Copiando as suas cargas…", 1):
@@ -450,7 +564,7 @@ class BaseOffline:
             for lc in levadas:
                 camada = self._camada(lc)
                 if camada is None or not prj.para_o_pacote(camada, c.base, lc):
-                    raise RuntimeError(f"a camada {lc.nome} não abriu do pacote")
+                    raise RuntimeError(f"a camada {lc.nome} não abriu na cópia")
             falhas = pastas.repontar(proj, novas)
             ws_maquina = ws.caminho
             self.p.usar_pacote(c.workspace, conta)
@@ -458,7 +572,7 @@ class BaseOffline:
             prj.gravar_propriedade(portatil.relativo(c.base, pasta), levadas, {"folhas": len(folhas), "pacote": uid})
             copia = os.path.join(pasta, os.path.splitext(os.path.basename(original))[0] + ".qgz")
             if not pastas.gravar_copia(proj, copia):
-                raise RuntimeError(f"não consegui gravar a cópia do projeto: {proj.error()}")
+                raise RuntimeError(f"a cópia do projeto não foi gravada: {proj.error()}")
             dados = portatil.novo(
                 conta, self.amb.nome, versao_plugin(), esquema.VERSAO, original, os.path.basename(copia), maquina,
                 extra={"atividade": atividade, "folhas": [f["folha"] for f in folhas]}, uuid=uid,
@@ -477,8 +591,8 @@ class BaseOffline:
         if pendentes:
             texto += " " + textos.pendentes_no_levar(pendentes)
         if falhas:
-            texto += f" Não abriram da cópia e continuam lendo o original: {', '.join(n for _l, n in falhas)}."
-        self._avisar(texto, Qgis.Warning if falhas else Qgis.Success, 0 if (falhas or pendentes) else 15)
+            texto += f" Estas camadas ficaram de fora da cópia: {', '.join(n for _l, n in falhas)}."
+        self._avisar(texto, Qgis.Warning if falhas else Qgis.Success, 0 if falhas else 10)
         return pasta
 
     def _desfazer_levar(self, original: str, pasta: str, mexeu: bool, antes: Optional[set] = None) -> None:
@@ -513,7 +627,7 @@ class BaseOffline:
         """O pacote da base em `gpkg`: as camadas de banco recortadas pela área, o manifesto e o retrato. Não troca a
         fonte das camadas."""
         total = sum(cb.feicoes or 0 for cb in cbs) or 1
-        if not prog.fase("Levando a base para o pacote…", total):
+        if not prog.fase("Copiando as feições…", total):
             raise InterruptedError("cancelado")
         feitas = [0]
 
@@ -556,7 +670,7 @@ class BaseOffline:
 
     def _marcar(self, levadas: List[pac.CamadaPacote]) -> None:
         self.indicadores.marcar([c.layer_id for c in levadas],
-                                "No pacote offline do Feixe: as edições ficam no computador até devolver.")  # fmt: skip
+                                f'Trabalho levado: suas edições ficam aqui até você clicar em "{ENVIAR}".')  # fmt: skip
 
     # --- Devolver ---------------------------------------------------------------------------------------------------
     def _ver_no_mapa(self, c: pac.CamadaPacote, fid: Optional[int], wkb_banco: Optional[bytes] = None) -> None:
@@ -592,6 +706,7 @@ class BaseOffline:
         return portatil.pasta_do_projeto(QgsProject.instance().fileName())
 
     def devolver(self) -> None:
+        self._tirar_faixa()
         pasta = self._pasta_ativa()
         if pasta is not None:
             self._devolver_pasta(pasta)
@@ -613,7 +728,7 @@ class BaseOffline:
             m = None
         if m is not None:  # a base deste pacote já voltou (a queda foi depois do commit): só fecha
             self._fechar(gpkg)
-            self._avisar(textos.ja_tinha_voltado(), Qgis.Info, 12)
+            self._avisar(textos.ja_tinha_voltado(), Qgis.Info, 10)
             return
         resultados = self._ciclo_base(gpkg, levadas, params, uid, str(uuidmod.uuid4()), lambda: None)
         if not resultados:
@@ -622,14 +737,10 @@ class BaseOffline:
         total = sum(r.total for r in res)
         n_camadas = sum(1 for _c, _r, d, _e, _l in _analise if d.alteracoes)
         self._fechar(gpkg)
-        self._avisar(textos.devolvido(total, n_camadas), Qgis.Success, 12)
+        self._avisar(textos.devolvido(total, n_camadas), Qgis.Success, 10)
 
     def _sem_edicao_aberta(self, levadas: List[pac.CamadaPacote]) -> bool:
-        abertas = prj.em_edicao([x for x in (self._camada(c) for c in levadas) if x is not None])
-        if abertas:
-            self._avisar(f"Salve as edições antes de devolver: {', '.join(abertas)}.", Qgis.Warning, 12)
-            return False
-        return True
+        return self._salvar_antes([x for x in (self._camada(c) for c in levadas) if x is not None])
 
     def _ciclo_base(self, gpkg, levadas, params, uid, id_devolucao, antes_de_gravar):
         """Ensaio, diálogo, escolhas, recusas e gravação da base, até gravar ou a pessoa sair. Volta (análise,
@@ -640,7 +751,19 @@ class BaseOffline:
                 analise, recusas = self._ensaiar(gpkg, params)
             except Exception as e:  # noqa: BLE001
                 QApplication.restoreOverrideCursor()
-                self._avisar(f"O banco não respondeu: {e}", Qgis.Warning, 12)
+                err = erros.traduzir(e)
+                if err.tipo == erros.SENHA:
+                    log.erro(f"base offline: ensaio: {err.detalhe}")
+                    nova = self._pedir_senha_de_novo()
+                    if nova is None:
+                        return None
+                    if nova:
+                        params = self._params([c.conexao for c in levadas if c.editavel])
+                        if params is None:
+                            return None
+                        continue
+                self._avisar_erro(err.frase if err.tipo == erros.REDE else f"{err.frase} Nada foi enviado.", err,
+                                  "ensaio")  # fmt: skip
                 return None
             QApplication.restoreOverrideCursor()
             acao = self._dialogo_devolver(gpkg, levadas, analise, recusas)
@@ -653,6 +776,7 @@ class BaseOffline:
                 continue
             if acao == dialogos.DialogoDevolver.MAPA:
                 self._selecionar_alteracoes(analise)
+                self._faixa_envio(f'Suas edições estão selecionadas no mapa. Clique em "{ENVIAR}" para voltar.')
                 return None
             if acao != dialogos.DialogoDevolver.DEVOLVER:
                 return None
@@ -671,7 +795,7 @@ class BaseOffline:
         por = {c.tabela: (d, esc) for c, _r, d, esc, _l in analise}
         for c in levadas:
             if not c.editavel:
-                linhas.append((c.nome, "–", "–", "–", "só leitura"))
+                linhas.append((c.nome, "–", "–", "–", textos.SO_PARA_VER))
                 continue
             d, esc = por[c.tabela]
             linha = (c.nome, str(len(d.novas)), str(len(d.alteradas)), str(len(d.apagadas)),
@@ -686,10 +810,10 @@ class BaseOffline:
         abertas = [r for r in recusas if esc_por.get(r.tabela, {}).get(r.fid) != dif.DESCARTAR]
         total = sum(d.alteracoes for _c, _r, d, _e, _l in analise)
         info = pac.info(gpkg)
-        levado = (info.get("levado_em") or "")[:16].replace("T", " ")
         conta = self._usuario() if self.p.pacote_ativo() is not None else None
+        quando = portatil.quando(info.get("levado_em"))  # " em 15/12/2026 às 14:04", na hora deste computador
         dlg = dialogos.DialogoDevolver(
-            self.janela, "Devolver a base ao banco", f"Levada em {levado} (UTC) · {textos.grava_com(conta)}", linhas,
+            self.janela, textos.TITULO_ENVIO, textos.subtitulo_envio(quando, conta), linhas,
             (tot[0], tot[1], tot[2], total), conflitos, pendentes, len(recusas), len(abertas),
             textos.botao_devolver(total),
         )  # fmt: skip
@@ -743,6 +867,7 @@ class BaseOffline:
                 self.iface.setActiveLayer(camada)
                 camada.selectByIds([r.fid])
                 self._ver_no_mapa(c, r.fid)
+            self._faixa_envio(f'Corrija a feição selecionada, salve e clique em "{ENVIAR}".')
             return True
         return False
 
@@ -751,7 +876,6 @@ class BaseOffline:
             camada = self._camada(c)
             if camada is not None:
                 camada.selectByIds(d.novas + [f for f, _ in d.alteradas] + [cf.fid for cf in d.conflitos])
-        self._avisar("As feições novas, alteradas e em conflito estão selecionadas nas camadas do pacote.")
 
     # --- gravar, com a marca de devolvido --------------------------------------------------------------------------
     def _conectar_feixe(self, cred: Optional[Tuple[str, str]]):
@@ -759,7 +883,7 @@ class BaseOffline:
         from ..core import db
 
         if cred is None:
-            raise RuntimeError("falta a senha da conta")
+            raise RuntimeError("falta a senha")
         return db.conectar(self.amb, cred[0], cred[1])
 
     def _consultar_marca(self, uid: str, cred) -> Optional[marca.Marca]:
@@ -833,10 +957,16 @@ class BaseOffline:
         except marca.JaDevolvido:
             raise
         except Exception as e:  # noqa: BLE001
-            gravou = [r for r in resultados if r.gravado]
-            texto = "Nada foi gravado; o pacote continua como está." if not gravou else (
-                "Parte já foi gravada; devolva de novo para terminar.")  # fmt: skip
-            self._avisar(f"Não deu para devolver: {e}. {texto}", Qgis.Critical, 0)
+            err = erros.traduzir(e)
+            if any(r.gravado for r in resultados):
+                texto = f'Parte foi enviada. Clique em "{ENVIAR}" de novo para terminar.'
+            elif err.tipo == erros.REDE:
+                texto = err.frase
+            elif err.tipo == erros.OUTRO:
+                texto = "Não deu para enviar. Nada foi enviado; a pasta continua como está."
+            else:
+                texto = f"{err.frase} Nada foi enviado."
+            self._avisar_erro(texto, err, "enviar", Qgis.Critical)
             return True
         finally:
             QApplication.restoreOverrideCursor()
@@ -851,7 +981,7 @@ class BaseOffline:
         falhou = next((r for r in resultados if not r.gravado), None)
         if falhou is not None:
             if falhou.mudaram:
-                QMessageBox.information(self.janela, "Feixe", textos.MUDARAM_AGORA)
+                informar(self.janela, textos.MUDARAM_AGORA, "Continuar")
             return False  # volta ao diálogo, com os conflitos ou as recusas novas
         if fconn is not None:  # banco da base não é o do Feixe: a marca logo depois do commit da base
             try:
@@ -981,15 +1111,24 @@ class BaseOffline:
         gpkg = self.gpkg_ativo()
         if gpkg and not self._sem_edicao_aberta(pac.camadas(gpkg)):
             return
-        cred = self.p.credenciais_efetivas(pedir=True)  # a conta do pacote, nunca a da máquina
-        if cred is None:
-            return
-        passos = _PassosDevolver(self, pasta, gpkg, cred)
-        self._devolvendo = True  # a sincronização do meio do Devolver não fecha a pasta por conta própria
-        try:
-            d = devolucao.devolver_pasta(pasta, passos)
-        finally:
-            self._devolvendo = False
+        while True:
+            cred = self.p.credenciais_efetivas(pedir=True)  # a conta do pacote, nunca a da máquina
+            if cred is None:
+                return
+            passos = _PassosDevolver(self, pasta, gpkg, cred)
+            self._devolvendo = True  # a sincronização do meio do Devolver não fecha a pasta por conta própria
+            try:
+                d = devolucao.devolver_pasta(pasta, passos)
+            finally:
+                self._devolvendo = False
+            if d.tipo == devolucao.SEM_BANCO and erros.traduzir(d.erro).tipo == erros.SENHA:
+                log.erro(f"base offline: consultar a marca de devolvido: {d.erro}")
+                nova = self._pedir_senha_de_novo()
+                if nova is None:
+                    return
+                if nova:
+                    continue
+            break
         self._mostrar_desfecho(pasta, d)
 
     def _mostrar_desfecho(self, pasta: str, d: devolucao.Desfecho) -> None:
@@ -997,8 +1136,14 @@ class BaseOffline:
             self._avisar(textos.JA_VOLTOU, Qgis.Info, 8)
             return
         if d.tipo == devolucao.SEM_BANCO:
-            log.erro(f"base offline: consultar a marca de devolvido: {d.erro}")
-            self._avisar(textos.sem_banco_feixe(), Qgis.Warning, 0)
+            err = erros.traduzir(d.erro)
+            if err.tipo == erros.REDE:
+                texto = textos.sem_banco_feixe()
+            elif err.tipo == erros.OUTRO:
+                texto = "Não deu certo. Nada foi enviado."
+            else:
+                texto = f"{err.frase} Nada foi enviado."
+            self._avisar_erro(texto, err, "consultar a marca de devolvido")
             return
         if d.tipo == devolucao.BASE_PENDENTE:
             return
@@ -1006,7 +1151,7 @@ class BaseOffline:
         if d.tipo == devolucao.COPIA_ANTIGA:
             log.erro(f"base offline: pacote {dados.get('uuid')} já devolvido por outra cópia: {d.marca}")
             registro.esquecer_pasta(self.amb.nome, self._usuario(), dados["uuid"])
-            self._avisar(textos.copia_antiga(portatil.quando(d.marca.em), d.marca.maquina), Qgis.Warning, 0)
+            self._avisar(copia_velha(portatil.quando(d.marca.em), d.marca.maquina), Qgis.Warning, 0)
             return
         self._copiar_registros(pasta)
         if d.tipo == devolucao.DEVOLVIDO:
@@ -1064,12 +1209,12 @@ class BaseOffline:
         d = devolucao.terminar(pasta, passos, sincronizar=False)
         if d.tipo == devolucao.FALTA_CARGAS:
             if ao_abrir:
-                self._avisar(textos.falta_cargas_ao_abrir(d.pendentes), Qgis.Info, 12)
+                self._avisar(textos.falta_cargas_ao_abrir(d.pendentes), Qgis.Info, 10)
             return
         self._copiar_registros(pasta)
         registro.esquecer_pasta(self.amb.nome, self._usuario(), dados["uuid"])
         r = self._resumo(pasta, 0)
-        self._avisar(textos.pasta_devolvida() + " " + " ".join(r.folhas), Qgis.Success, 0)
+        self._avisar(textos.pasta_devolvida() + " " + " ".join(r.folhas), Qgis.Success, 10)
 
     # --- abrir e fechar o projeto -----------------------------------------------------------------------------------
     def projeto_aberto(self, *_) -> None:
@@ -1096,16 +1241,12 @@ class BaseOffline:
         item = registro.do_projeto(self.amb.nome, self._usuario(), arquivo)
         if not item:
             return
-        r = QMessageBox.question(
-            self.janela, "Feixe",
-            "Este projeto tem alterações offline que ainda não voltaram ao banco. Voltar ao trabalho offline, com "
-            "elas?", QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes,
-        )  # fmt: skip
-        if r == QMessageBox.Yes:
+        if self._perguntar("Este projeto tem edições levadas, ainda não enviadas.", "Continuar editando", "Agora não"):
             self._retomar(item["gpkg"])
 
     def projeto_fechado(self, *_) -> None:
         """Projeto fechado (ou outro abrindo): volta a conta e o workspace da máquina."""
+        self._tirar_faixa()
         self.indicadores.limpar()
         self._fundo = {}
         self._largar()
@@ -1126,7 +1267,8 @@ class BaseOffline:
             dados = portatil.ler(pasta)
         except portatil.PacoteInvalido as e:
             self._largar()
-            self._avisar(f"Este projeto é de um trabalho offline, mas {e}.", Qgis.Critical, 0)
+            self._avisar_erro(f"Esta pasta do trabalho está com problema: {e}.", erros.traduzir(e.detalhe or str(e)),
+                              f"abrir a pasta {pasta}", Qgis.Critical)  # fmt: skip
             return
         c = portatil.caminhos(pasta)
         resultado, msg = portatil.validar(dados, self.amb.nome, portatil.meta_workspace(c.workspace), esquema.VERSAO,
@@ -1138,7 +1280,10 @@ class BaseOffline:
                 if remontar is not None:
                     with contextlib.suppress(Exception):
                         remontar()
-            self._avisar(msg, Qgis.Warning if resultado == portatil.JA_DEVOLVIDO else Qgis.Critical, 0)
+            if resultado == portatil.JA_DEVOLVIDO:
+                self._avisar(msg, Qgis.Warning, 10)
+            else:
+                self._avisar(msg, Qgis.Critical, 0)
             return
         conta = dados["conta"]
         ativo = self.p.pacote_ativo()
@@ -1146,8 +1291,8 @@ class BaseOffline:
             try:
                 self.p.usar_pacote(c.workspace, conta)
             except Exception as e:  # noqa: BLE001
-                log.erro(f"base offline: abrir a pasta {pasta}: {e}")
-                self._avisar(f"Não consegui abrir as cargas deste trabalho offline: {e}", Qgis.Critical, 0)
+                self._avisar_erro("As cargas desta pasta não abriram. Copie a pasta inteira de novo.",
+                                  erros.traduzir(e), f"abrir a pasta {pasta}", Qgis.Critical)  # fmt: skip
                 return
             maquina = self.p.conta.maquina(self.amb)
             if not maquina or maquina[0] != conta:
@@ -1186,7 +1331,7 @@ class BaseOffline:
         copia = next((i.get("copia") for i, ok in restantes if ok and os.path.isfile(i.get("copia") or "")), None)
         barra = self.iface.messageBar()
         if copia is None or not hasattr(barra, "createMessage"):
-            barra.pushMessage("Feixe", texto, Qgis.Warning, 0)
+            barra.pushMessage("Feixe", texto, Qgis.Warning, 10)
             return
         from qgis.PyQt.QtWidgets import QPushButton
 
@@ -1220,15 +1365,13 @@ class BaseOffline:
                 prj.para_o_banco(camada, c)
         prj.apagar_propriedade()
         if portatil_:
-            self._avisar("Este projeto é a cópia de um trabalho offline, e a pasta feixe, com as alterações, não está "
-                         "ao lado dele. As camadas voltaram a ler o banco. Abra o projeto de dentro da pasta inteira.",
-                         Qgis.Warning, 0)  # fmt: skip
+            self._avisar("Falta parte da pasta do trabalho: as edições não estão aqui. Copie a pasta inteira e abra o "
+                         "projeto de dentro dela.", Qgis.Warning, 0)  # fmt: skip
             return
-        self._avisar("Este projeto foi salvo offline em outro computador, e o pacote com as alterações não está aqui. "
-                     "As camadas voltaram a ler o banco; as alterações continuam no outro computador.",
-                     Qgis.Warning, 0)  # fmt: skip
+        self._avisar("As edições deste projeto estão em outro computador. Envie de lá.", Qgis.Warning, 0)
 
     def encerrar(self) -> None:
+        self._tirar_faixa()
         with contextlib.suppress(TypeError, RuntimeError):
             QgsProject.instance().cleared.disconnect(self.projeto_fechado)
         self.indicadores.limpar()

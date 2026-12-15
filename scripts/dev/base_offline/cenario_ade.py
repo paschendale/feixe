@@ -8,7 +8,7 @@ aquisição da revisão 3 aberta, ainda a iniciar. O cenário parte daí:
    supervisor pula a aquisição a iniciar e abre uma nova passagem de CQ; `cargas.preparar` sorteia as amostras das
    quatro atividades. O mesmo avaliador (Pessoa 3) recebe as amostras das quatro, menos uma de cada atividade, que vai
    para outro avaliador (Pessoa 4, perfil S). A Pessoa 3 avalia uma amostra e registra duas ocorrências; no modo
-   Avaliar, com cada uma das quatro atividades ativa, a área do Trabalhar offline são as amostras dela. A Pessoa 4
+   Avaliar, com cada uma das quatro atividades ativa, a área do Levar trabalho são as amostras dela. A Pessoa 4
    (supervisora, S inclui V) também trabalha offline no Avaliar.
 2. Correção de inspeção (atividade 21, etapa 120): a carga da folha inteira, gerada porque há ocorrências não
    tratadas, vai à Pessoa 1, que leva, edita (alterar, mover, criar, copiar e colar, apagar) e devolve. Enquanto ela
@@ -18,7 +18,7 @@ aquisição da revisão 3 aberta, ainda a iniciar. O cenário parte daí:
    faz hoje, com a Pessoa 2. Área = a folha inteira.
 4. Nova passagem de aquisição pela grade (atividade 9, etapa 118): a Pessoa 1 recebe três células (uma concluída) e a
    Pessoa 2 outras duas; a área da Pessoa 1 são as duas células pendentes dela. Altera e devolve.
-5. Envio à GCQ (atividade 23, nenhuma): quem não tem cargas clica em Trabalhar offline; nada é levado e a mensagem
+5. Envio à GCQ (atividade 23, nenhuma): quem não tem cargas clica em Levar trabalho; nada é levado e a mensagem
    diz que não há folhas na fila e fala do supervisor.
 
 Uso: /Applications/QGIS-LTR.app/Contents/MacOS/bin/python3 scripts/dev/base_offline/cenario_ade.py
@@ -123,10 +123,10 @@ def _abrir(p, atividade, modo="execucao"):
 
 
 def _voltar(bat, p, A, M, prefixo):
-    """Devolver sem alterações (Voltar ao banco)."""
+    """Encerrar sem edições."""
     if p.base is None or not p.base.gpkg_ativo():
         return
-    with bat.res.passo(A, M, f"{p.rotulo}: Devolver sem alterações (Voltar ao banco)") as r:
+    with bat.res.passo(A, M, f"{p.rotulo}: Encerrar sem edições") as r:
         s = p.devolver(prefixo, [c.DEVOLVER])
         assert not s.gpkg and p.camada(TABELA).providerType() == "postgres", s
         r["detalhe"] = f"mensagem: {s.mensagens[-1] if s.mensagens else '-'}"
@@ -254,7 +254,7 @@ def _cq(bat, sup, p3, p4):
             assert [x.nome for x in s.camadas] == [TABELA], s.camadas
             rotulo = next((t for v in s.vistos for t in v["textos"] if "CQ ·" in t), "-")
             mapa = _mapa(bat, f"{10 + i:02d}-pessoa3-avaliar-{atv}-area.png",
-                         f"ADE · CQ com {atv} ativa · modo Avaliar · Trabalhar offline",
+                         f"ADE · CQ com {atv} ativa · modo Avaliar · Levar trabalho",
                          [f"Pessoa 3: área = as amostras dela nas atividades 5, 2, 3 e 1 + 4 km ({txt}); "
                           f"folhas {s.folhas}", "Cinza: as amostras do outro avaliador (fora da área dela)."],
                          s.area, [("Amostras da Pessoa 3 (as 4 atividades)", minhas, AZUL),
@@ -302,7 +302,7 @@ def _correcao(bat, sup, p1, p2):
     st = {"le": le}
 
     estilo_antes = None
-    with res.passo(A, M, "Pessoa 1: Trabalhar offline na correção: área = a folha inteira") as r:
+    with res.passo(A, M, "Pessoa 1: Levar trabalho na correção: área = a folha inteira") as r:
         _abrir(p1, ATV_CI)
         estilo_antes = c.assinatura_estilo(p1.camada(TABELA))
         s = p1.trabalhar_offline("20-pessoa1-correcao-levar")
@@ -314,7 +314,7 @@ def _correcao(bat, sup, p1, p2):
         chaves = c.chaves_na_camada(p1.camada(TABELA))
         no_banco = [x["id"] for x in c.linhas_base(ESQUEMA, TABELA)]
         assert chaves == sorted(no_banco), (chaves, no_banco)
-        mapa = _mapa(bat, "21-pessoa1-correcao-area.png", "ADE · correção de inspeção (21) · Trabalhar offline",
+        mapa = _mapa(bat, "21-pessoa1-correcao-area.png", "ADE · correção de inspeção (21) · Levar trabalho",
                      [f"Pessoa 1: área = a folha 2530 inteira + 4 km; {len(chaves)} ADE no pacote; folhas {s.folhas}"],
                      s.area, [("Carga da folha (Pessoa 1)", [x["wkb"] for x in sup.cargas(le)], AZUL)],
                      base=p1.camada(TABELA))  # fmt: skip
@@ -349,7 +349,7 @@ def _correcao(bat, sup, p1, p2):
         assert quem == p2.cod_usuario, quem
         r["detalhe"] = "a Pessoa 2 alterou a feição no banco com o login dela (id_usuario = o da Pessoa 2)"
 
-    with res.passo(A, M, "Devolver: o conflito pede escolha; com a versão dela, apaga e grava o resto") as r:
+    with res.passo(A, M, "Enviar edições: o conflito pede escolha; com a versão dela, apaga e grava o resto") as r:
         p1.verificar_fundo()
         s = p1.devolver("22-pessoa1-correcao-devolver", [c.ESCOLHER, c.DEVOLVER], escolher=[{0: "minha"}])
         vistos = [v["dialogo"] for v in s.vistos]
@@ -372,7 +372,7 @@ def _correcao(bat, sup, p1, p2):
         assert set(quem.values()) == {p1.cod_usuario}, quem
         logs = c.sync_log_local(p1)
         assert logs and logs[-1]["tabela"] == f"base:{ESQUEMA}.{TABELA}", logs
-        mapa = _mapa(bat, "23-pessoa1-correcao-devolvido.png", "ADE · correção de inspeção (21) · depois do Devolver",
+        mapa = _mapa(bat, "23-pessoa1-correcao-devolvido.png", "ADE · correção de inspeção (21) · depois do envio",
                      ["As camadas voltaram a ler o banco, com o estilo de antes; id_usuario = o da Pessoa 1.",
                       f"No banco: {CI_ALTERAR} alterada, {CI_MOVER} movida, {CI_APAGAR} apagada (conflito, versão "
                       f"dela), {len(novas)} novas (uma criada, uma colada)."],
@@ -396,7 +396,7 @@ def _revisao(bat, sup, p2):
         d = sup.atribuir(p2.conta, lote_etapas=[le])
         assert d["atribuidas"] == 1, d
         r["detalhe"] = f"o Feixe não gera ({[a['aviso'] for a in prep.get('avisos') or []]}); carga inserida à mão"
-    with res.passo(A, M, "Pessoa 2: Trabalhar offline: área = a folha inteira") as r:
+    with res.passo(A, M, "Pessoa 2: Levar trabalho: área = a folha inteira") as r:
         _abrir(p2, ATV_REV)
         s = p2.trabalhar_offline("30-pessoa2-revisao-levar")
         assert s.gpkg, (s.mensagens, s.erro)
@@ -407,7 +407,7 @@ def _revisao(bat, sup, p2):
         no_banco = [x["id"] for x in c.linhas_base(ESQUEMA, TABELA)]
         assert chaves == sorted(no_banco), (chaves, no_banco)
         outras = [x for x in s.folhas or [] if not str(x).startswith("2530")]
-        mapa = _mapa(bat, "31-pessoa2-revisao-area.png", "ADE · correção topológica (22) · Trabalhar offline",
+        mapa = _mapa(bat, "31-pessoa2-revisao-area.png", "ADE · correção topológica (22) · Levar trabalho",
                      [f"Pessoa 2: área = a folha 2530 inteira + 4 km; {len(chaves)} ADE no pacote; folhas {s.folhas}"],
                      s.area, [("Carga manual da folha (Pessoa 2)", [x["wkb"] for x in sup.cargas(le)], AZUL)],
                      base=p2.camada(TABELA))  # fmt: skip
@@ -442,7 +442,7 @@ def _aquisicao(bat, sup, lim, p1, p2):
                         "Pessoa 2: 2")  # fmt: skip
     st = {"le": le}
 
-    with res.passo(A, M, "Pessoa 1: Trabalhar offline: área = as células pendentes dela, sem a concluída nem as da "
+    with res.passo(A, M, "Pessoa 1: Levar trabalho: área = as células pendentes dela, sem a concluída nem as da "
                          "Pessoa 2") as r:  # fmt: skip
         _abrir(p1, ATV_AQ)
         estilo_antes = c.assinatura_estilo(p1.camada(TABELA))
@@ -456,7 +456,7 @@ def _aquisicao(bat, sup, lim, p1, p2):
         ok_area, txt = c.mesma_area(s.area, c.area_esperada(minhas))
         ok_regra, txt_regra = c.mesma_area(s.area, c.area_esperada(regra))
         chaves = c.chaves_na_camada(p1.camada(TABELA))
-        mapa = _mapa(bat, "41-pessoa1-aquisicao-area.png", "ADE · aquisição pela grade (9) · Trabalhar offline",
+        mapa = _mapa(bat, "41-pessoa1-aquisicao-area.png", "ADE · aquisição pela grade (9) · Levar trabalho",
                      [f"Pessoa 1: área = as {len(minhas)} células pendentes dela + 4 km ({txt}); folhas {s.folhas}",
                       "Fora: a célula concluída (verde) e as da Pessoa 2 (cinza)."],
                      s.area, [("Cargas da Pessoa 1", minhas, AZUL), ("Concluída (Pessoa 1)", concl, VERDE),
@@ -499,7 +499,7 @@ def _envio_gcq(bat, sup, p4):
         assert not sup.pendentes(p4.conta), sup.pendentes(p4.conta)
         r["detalhe"] = f"preparar: iniciadas {prep.get('iniciadas')}, avisos {prep.get('avisos')}"
     s = None
-    with res.passo(A, M, "Trabalhar offline: nada é levado") as r:
+    with res.passo(A, M, "Levar trabalho: nada é levado") as r:
         _abrir(p4, None)
         s = p4.trabalhar_offline("50-pessoa4-envio-gcq")
         assert not s.gpkg and not s.vistos, (s.gpkg, s.vistos)
@@ -512,7 +512,7 @@ def _envio_gcq(bat, sup, p4):
     # A atividade "nenhuma" não tem cargas e nunca aparece no botão da atividade: a mensagem certa é dizer que não há
     # folhas na fila e o que esperar do supervisor.
     msg = (s.mensagens[-1] if s and s.mensagens else "").lower()
-    clara = "não há folhas na sua fila" in msg and "supervisor" in msg
+    clara = "sua fila está vazia" in msg and "supervisor" in msg
     res.add(A, M, "a mensagem diz que não há folhas na fila e o que esperar", c.OK if clara else c.FALHA,
             f"mensagem: {s.mensagens[-1] if s and s.mensagens else '(nenhuma)'}")  # fmt: skip
 

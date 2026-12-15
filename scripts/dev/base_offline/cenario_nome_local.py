@@ -5,14 +5,14 @@
    três nomes locais (e uma quarta, já concluída, que não pode entrar na área); a Pessoa 2 recebe outras duas (que não
    podem entrar na área da Pessoa 1); a Pessoa 3, ocupada com uma célula de um lote livre, tem a folha esperando na
    fila (área = as cargas sem responsável da folha, mais a célula dela no lote livre); a Pessoa 4 (perfil V, que
-   inclui o O) fica com o lote livre (área = o polígono). A Pessoa 1 trabalha offline (a pasta portátil no
+   inclui o O) fica com o lote livre (área = o polígono). A Pessoa 1 trabalha offline (a pasta do trabalho no
    "pendrive" dela), edita (alterar, mover, criar, copiar e colar, apagar), fecha sem salvar e reabre, abre o projeto
    original (aviso da pasta offline, sem trava) e volta à pasta, responde "Agora não", tenta devolver com o banco fora
    do ar e com a senha errada, e devolve.
 2. Controle de qualidade (etapa 128): sem atividade no fluxo, não se aplica (registrado com o motivo do Feixe).
 3. Correção de inspeção (atividade 26, manual): a carga da folha inteira com a Pessoa 1; edições com duas recusas do
    gatilho do SGBC (observacaong fora do formato): uma corrigida ("Corrigir"), outra desfeita ("Desfazer a minha").
-4. Envio à GCQ (atividade 27, nenhuma): o Trabalhar offline não leva nada e diz por quê.
+4. Envio à GCQ (atividade 27, nenhuma): o Levar trabalho não leva nada e diz por quê.
 
 Uso: /Applications/QGIS-LTR.app/Contents/MacOS/bin/python3 scripts/dev/base_offline/cenario_nome_local.py
 """
@@ -173,7 +173,7 @@ def _pessoa1_grade(bat, sup, p1, st):
     if r["ok"] is not True:
         return
 
-    with res.passo(A, M, "Trabalhar offline: área = as células dela, sem a concluída nem as da Pessoa 2") as r:
+    with res.passo(A, M, "Levar trabalho: área = as células dela, sem a concluída nem as da Pessoa 2") as r:
         s = p1.trabalhar_offline("01-pessoa1-levar")
         assert s.gpkg, (s.mensagens, s.erro)
         cargas = sup.cargas(st["le"])
@@ -184,7 +184,7 @@ def _pessoa1_grade(bat, sup, p1, st):
         assert chaves == sorted(DA_PESSOA1), chaves
         assert [x.nome for x in s.camadas] == [TABELA] and s.camadas[0].editavel, s.camadas
         assert p1.camada(TABELA).providerType() == "ogr"
-        mapa = _mapa(bat, "02-pessoa1-area.png", "Nome Local · aquisição pela grade (16) · Trabalhar offline",
+        mapa = _mapa(bat, "02-pessoa1-area.png", "Nome Local · aquisição pela grade (16) · Levar trabalho",
                      [f"Pessoa 1: área = as 3 células pendentes dela + 4 km ({txt}); folhas {s.folhas}",
                       "Fora: a célula concluída (verde) e as da Pessoa 2 (cinza)."],
                      s.area, [("Cargas da Pessoa 1", minhas, AZUL),
@@ -229,7 +229,7 @@ def _pessoa1_grade(bat, sup, p1, st):
         r["detalhe"] = f"o projeto reabriu lendo o pacote; {p1.alteracoes()} alterações; barra: {p1.estado_barra()}"
 
     with res.passo(A, M, "abrir o projeto original: lê o banco, avisa da pasta offline e Abrir a leva de volta") as r:
-        copia = c.QgsProject.instance().fileName()  # a cópia na pasta portátil, onde a sessão segue
+        copia = c.QgsProject.instance().fileName()  # a cópia na pasta do trabalho, onde a sessão segue
         shutil.copy(copia_antiga_de(p1), p1.projeto_arquivo)
         p1.reabrir_projeto(p1.projeto_arquivo)
         lyr = p1.camada(TABELA)
@@ -237,7 +237,7 @@ def _pessoa1_grade(bat, sup, p1, st):
         s = p1.projeto_aberto("04-pessoa1-original")
         assert not s.vistos, s.vistos  # nada pergunta nem trava: só o aviso
         assert p1.p.pacote_ativo() is None and lyr.providerType() == "postgres"
-        aviso = next((m for m in s.mensagens if "offline" in m), None)
+        aviso = next((m for m in s.mensagens if "trabalho levado" in m), None)
         assert aviso, s.mensagens
         r["captura"] = c.capturar_mensagem(aviso, bat.captura("04-pessoa1-original-aviso.png"), 1, bat.anon)
         p1.p.iface.addProject(copia)  # o botão Abrir o trabalho offline
@@ -255,7 +255,7 @@ def _pessoa1_grade(bat, sup, p1, st):
         agora = {x["id"]: x for x in c.linhas_base(ESQUEMA, TABELA)}
         assert agora == antes_base, f"o banco mudou {txt}"
 
-    with res.passo(A, M, '"Agora não" no Devolver: nada é gravado, o pacote continua') as r:
+    with res.passo(A, M, '"Agora não" no Enviar edições: nada é gravado, o pacote continua') as r:
         fundo = p1.verificar_fundo()
         barra = c.capturar_barra(p1, bat.captura("05-pessoa1-barra-pronto.png"))
         s = p1.devolver("06-pessoa1-agora-nao", [c.AGORA_NAO])
@@ -266,32 +266,37 @@ def _pessoa1_grade(bat, sup, p1, st):
                         f"{fundo.get('recusas')}, {os.path.basename(barra)}); diálogo: "
                         f"{' / '.join(s.vistos[0]['textos'][:14])}")  # fmt: skip
 
-    with res.passo(A, M, "banco fora do ar no Devolver: avisa e não grava nada") as r:
+    with res.passo(A, M, "banco fora do ar no Enviar edições: avisa e não grava nada") as r:
         with p1.conexao_trocada(porta=c.PORTA_FECHADA):
             fundo = p1.verificar_fundo()
             barra = c.capturar_barra(p1, bat.captura("07-pessoa1-barra-sem-banco.png"))
             s = p1.devolver("08-pessoa1-sem-banco", [c.DEVOLVER])
         assert not fundo.get("pronto"), fundo
-        assert s.mensagens and "não respondeu" in s.mensagens[-1] and s.gpkg and not s.vistos, s
+        assert s.mensagens and "Sem rede do IBGE" in s.mensagens[-1] and s.gpkg and not s.vistos, s
         base_igual("com o banco fora do ar")
         r["captura"] = c.capturar_mensagem(s.mensagens[-1], bat.captura("08-pessoa1-sem-banco-mensagem.png"),
                                            1, bat.anon)  # fmt: skip
         r["detalhe"] = f"barra: {p1.estado_barra()} ({os.path.basename(barra)}); mensagem: {s.mensagens[-1]}"
         p1.verificar_fundo()
 
-    with res.passo(A, M, "senha errada no Devolver: avisa e não grava nada") as r:
+    with res.passo(A, M, "senha errada no Enviar edições: pede a senha de novo e não grava nada") as r:
         with p1.conexao_trocada(senha="senha-errada"):
             s = p1.devolver("09-pessoa1-senha-errada", [c.DEVOLVER])
-        assert s.mensagens and s.gpkg and not s.vistos, s
+        # Numa pasta levada o diálogo de senha reabre com "Senha incorreta." (aqui a pessoa cancela: nada mais
+        # aparece); sem diálogo para reabrir, a mensagem diz que é a senha. Nenhum outro diálogo abre.
+        assert s.gpkg and all(v["dialogo"] == "senha" for v in s.vistos), s
         base_igual("com a senha errada")
-        r["captura"] = c.capturar_mensagem(s.mensagens[-1], bat.captura("09-pessoa1-senha-errada-mensagem.png"),
-                                           1, bat.anon)  # fmt: skip
-        r["detalhe"] = f"mensagem: {s.mensagens[-1]}"
-        assert "senha" in s.mensagens[-1].lower() or "password" in s.mensagens[-1].lower(), (
-            f"a mensagem não diz que é a senha: {s.mensagens[-1]}"
-        )
+        reaberto = next((v for v in s.vistos if "Senha incorreta." in (v.get("textos") or [])), None)
+        if reaberto is not None:
+            r["captura"] = reaberto["captura"]
+            r["detalhe"] = f"diálogo de senha reaberto: {' / '.join(reaberto['textos'][:4])}"
+        else:
+            assert s.mensagens and "senha" in s.mensagens[-1].lower(), f"a mensagem não diz que é a senha: {s}"
+            r["captura"] = c.capturar_mensagem(s.mensagens[-1], bat.captura("09-pessoa1-senha-errada-mensagem.png"),
+                                               1, bat.anon)  # fmt: skip
+            r["detalhe"] = f"mensagem: {s.mensagens[-1]}"
 
-    with res.passo(A, M, "Devolver: grava com o login dela, registra no sync_log, camadas voltam com o estilo") as r:
+    with res.passo(A, M, "Enviar edições: grava com o login dela, registra no sync_log, camadas voltam ao estilo") as r:
         p1.verificar_fundo()
         s = p1.devolver("10-pessoa1-devolver", [c.DEVOLVER])
         r["captura"] = s.vistos[0]["captura"] if s.vistos else None
@@ -312,7 +317,7 @@ def _pessoa1_grade(bat, sup, p1, st):
         logs = c.sync_log_local(p1)
         assert logs and logs[-1]["tabela"] == f"base:{ESQUEMA}.{TABELA}", logs
         assert logs[-1]["resultado"] == "base_devolvida", logs[-1]
-        mapa = _mapa(bat, "11-pessoa1-devolvido.png", "Nome Local · aquisição (16) · depois do Devolver",
+        mapa = _mapa(bat, "11-pessoa1-devolvido.png", "Nome Local · aquisição (16) · depois do Enviar edições",
                      ["As camadas voltaram a ler o banco, com o estilo de antes; id_usuario = o da Pessoa 1.",
                       f"No banco: 3218 renomeada, 3219 movida, 3220 apagada, {len(novas)} novas."],
                      None, [("Cargas da Pessoa 1", [x["wkb"] for x in sup.cargas(st["le"])
@@ -334,7 +339,7 @@ def copia_antiga_de(p):
 def _fila(bat, sup, p3, st):
     res = bat.res
     A, M = ATV_AQ, "fila (folha esperando)"
-    with res.passo(A, M, "Pessoa 3: Trabalhar offline com a folha na fila: área = sem responsável + a dela") as r:
+    with res.passo(A, M, "Pessoa 3: Levar trabalho com a folha na fila: área = sem responsável + a dela") as r:
         _abrir(p3, ATV_AQ)
         s = p3.trabalhar_offline("12-pessoa3-levar")
         assert s.gpkg, (s.mensagens, s.erro)
@@ -345,7 +350,7 @@ def _fila(bat, sup, p3, st):
         assert len(s.folhas or []) == 2, s.folhas
         assert ok_area, txt
         chaves = c.chaves_na_camada(p3.camada(TABELA))
-        mapa = _mapa(bat, "13-pessoa3-area.png", "Nome Local · folha esperando na fila · Trabalhar offline",
+        mapa = _mapa(bat, "13-pessoa3-area.png", "Nome Local · folha esperando na fila · Levar trabalho",
                      [f"Pessoa 3: área = as {len(livres)} cargas sem responsável da folha na fila + a célula dela no "
                       f"lote livre ({txt})", f"folhas {s.folhas}"],
                      s.area, [("Sem responsável (fila)", livres, LARANJA), ("Célula da Pessoa 3 (lote livre)", dela,
@@ -355,7 +360,7 @@ def _fila(bat, sup, p3, st):
         r["captura"] = s.vistos[0]["captura"] if s.vistos else mapa
         r["detalhe"] = f"folhas {s.folhas}; área {txt}; feições no pacote {chaves}; mapa {os.path.basename(mapa)}"
     if p3.base is not None and p3.base.gpkg_ativo():
-        with res.passo(A, M, "Pessoa 3: Devolver sem alterações (Voltar ao banco)") as r:
+        with res.passo(A, M, "Pessoa 3: Encerrar sem edições") as r:
             s = p3.devolver("14-pessoa3-voltar", [c.DEVOLVER])
             assert not s.gpkg and p3.camada(TABELA).providerType() == "postgres", s
             r["detalhe"] = f"mensagem: {s.mensagens[-1] if s.mensagens else '-'}"
@@ -364,7 +369,7 @@ def _fila(bat, sup, p3, st):
 def _livre(bat, sup, p4, st):
     res = bat.res
     A, M = ATV_AQ, "lote livre"
-    with res.passo(A, M, "Pessoa 4 (perfil V): Trabalhar offline no lote livre: área = o polígono") as r:
+    with res.passo(A, M, "Pessoa 4 (perfil V): Levar trabalho no lote livre: área = o polígono") as r:
         _abrir(p4, ATV_AQ)
         papeis = p4.eu().get("papeis")
         s = p4.trabalhar_offline("15-pessoa4-levar")
@@ -378,7 +383,7 @@ def _livre(bat, sup, p4, st):
         assert NO_LIVRE in chaves, chaves
         assert len(s.folhas or []) == 1, s.folhas
         cl = sup.cargas(st["le_livre"])
-        mapa = _mapa(bat, "16-pessoa4-area.png", "Nome Local · lote livre · Trabalhar offline",
+        mapa = _mapa(bat, "16-pessoa4-area.png", "Nome Local · lote livre · Levar trabalho",
                      [f"Pessoa 4 (perfil V, papéis {papeis}): área = o polígono do lote livre + 4 km ({txt})",
                       f"folhas {s.folhas}"],
                      s.area, [("Cargas da Pessoa 4", [x["wkb"] for x in cl if x["responsavel"] == p4.conta], AZUL),
@@ -387,7 +392,7 @@ def _livre(bat, sup, p4, st):
         r["captura"] = s.vistos[0]["captura"] if s.vistos else mapa
         r["detalhe"] = f"papéis {papeis}; folhas {s.folhas}; área {txt}; feições {chaves}; {os.path.basename(mapa)}"
     if p4.base is not None and p4.base.gpkg_ativo():
-        with res.passo(A, M, "Pessoa 4: Devolver sem alterações (Voltar ao banco)") as r:
+        with res.passo(A, M, "Pessoa 4: Encerrar sem edições") as r:
             s = p4.devolver("17-pessoa4-voltar", [c.DEVOLVER])
             assert not s.gpkg and p4.camada(TABELA).providerType() == "postgres", s
             r["detalhe"] = f"mensagem: {s.mensagens[-1] if s.mensagens else '-'}"
@@ -402,7 +407,7 @@ def _cq_sem_atividade(bat, sup):
     etapas = c.consultar_admin(
         f"SELECT id, nome FROM {c.S}.fluxo_etapa WHERE id_fluxo = %s AND fase = 'cq' ORDER BY ordem", (FLUXO,)
     )
-    with res.passo(etapas[0]["id"] if etapas else "cq", "cq (sem atividade)", "Trabalhar offline") as r:
+    with res.passo(etapas[0]["id"] if etapas else "cq", "cq (sem atividade)", "Levar trabalho") as r:
         r["ok"] = c.NA
         if not etapas:
             r["detalhe"] = f"não aplicável: o fluxo {FLUXO} não tem etapa de CQ neste banco; nada a levar."
@@ -442,7 +447,7 @@ def _correcao(bat, sup, p1):
         r["detalhe"] = f"carga da folha {como}; atribuída: {d}"
     st = {"le": le}
 
-    with res.passo(A, M, "Pessoa 1: Trabalhar offline na correção: área = a folha inteira") as r:
+    with res.passo(A, M, "Pessoa 1: Levar trabalho na correção: área = a folha inteira") as r:
         _abrir(p1, ATV_CI)
         s = p1.trabalhar_offline("18-pessoa1-correcao-levar")
         assert s.gpkg, (s.mensagens, s.erro)
@@ -453,7 +458,7 @@ def _correcao(bat, sup, p1):
         chaves = c.chaves_na_camada(p1.camada(TABELA))
         no_banco = [x["id"] for x in c.linhas_base(ESQUEMA, TABELA)]
         assert chaves == sorted(no_banco), (chaves, no_banco)
-        mapa = _mapa(bat, "19-pessoa1-correcao-area.png", "Nome Local · correção de inspeção (26) · Trabalhar offline",
+        mapa = _mapa(bat, "19-pessoa1-correcao-area.png", "Nome Local · correção de inspeção (26) · Levar trabalho",
                      [f"Pessoa 1: área = a folha 2530 inteira + 4 km; {len(chaves)} nomes locais no pacote",
                       f"folhas {s.folhas}"],
                      s.area, [("Carga da folha (Pessoa 1)", [x["wkb"] for x in sup.cargas(le)], AZUL)],
@@ -551,7 +556,7 @@ def _envio_gcq(bat, sup, p3, st):
             f"Pessoa 5 sem carga pendente; preparar: iniciadas {prep.get('iniciadas')}, avisos {prep.get('avisos')}"
         )
     s = None
-    with res.passo(A, M, "Trabalhar offline: nada é levado") as r:
+    with res.passo(A, M, "Levar trabalho: nada é levado") as r:
         assert p5 is not None, "sem a Pessoa 5"
         _abrir(p5, None)
         s = p5.trabalhar_offline("22-pessoa5-envio-gcq")
@@ -565,7 +570,7 @@ def _envio_gcq(bat, sup, p3, st):
     # Atividade "nenhuma" não tem cargas, então nunca aparece no botão da atividade: quem está na folha que foi para
     # a GCQ vê a fila vazia, e a mensagem certa é dizer que não há folhas na fila e o que fazer.
     msg = (s.mensagens[-1] if s and s.mensagens else "").lower()
-    clara = "não há folhas na sua fila" in msg and "supervisor" in msg
+    clara = "sua fila está vazia" in msg and "supervisor" in msg
     res.add(A, M, "a mensagem diz que não há folhas na fila e o que esperar", c.OK if clara else c.FALHA,
             f"mensagem: {s.mensagens[-1] if s and s.mensagens else '(nenhuma)'}")  # fmt: skip
 

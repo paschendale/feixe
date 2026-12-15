@@ -24,7 +24,7 @@ def _dados(**kw):
 
 # --- pacote.json ----------------------------------------------------------------------------------------------------
 def test_pacote_json_grava_le_e_marca(tmp_path):
-    pasta = str(tmp_path / "P-offline-20261215")
+    pasta = str(tmp_path / "P-levado-2026-12-15")
     d = _dados(folhas=["2534-3"])
     portatil.gravar(pasta, d)
     assert portatil.pasta_do_projeto(os.path.join(pasta, "Projeto.qgz")) == os.path.abspath(pasta)
@@ -53,16 +53,17 @@ def test_pacote_json_invalido(tmp_path):
         portatil.ler(pasta)
         raise AssertionError("deveria recusar")
     except portatil.PacoteInvalido as e:
-        assert "corrompido" in str(e)
+        assert "danificado" in str(e) and "Copie a pasta inteira" in str(e)
+        assert "pacote.json" not in str(e) and "pacote.json" in e.detalhe  # o caminho só no detalhe
 
 
 def test_nome_da_pasta_nao_repete(tmp_path):
     hoje = dt.date(2026, 12, 15)
     a = portatil.nome_pasta(str(tmp_path), "/x/Posic geo: local.qgz", hoje)
-    assert os.path.basename(a) == "Posic geo_ local-offline-20261215"
+    assert os.path.basename(a) == "Posic geo_ local-levado-2026-12-15"
     os.makedirs(a)
     b = portatil.nome_pasta(str(tmp_path), "/x/Posic geo: local.qgz", hoje)
-    assert os.path.basename(b) == "Posic geo_ local-offline-20261215-2"
+    assert os.path.basename(b) == "Posic geo_ local-levado-2026-12-15-2"
 
 
 def test_pasta_final_vazia_e_ela_mesma(tmp_path):
@@ -86,10 +87,10 @@ def test_pasta_final_nao_vazia_cria_subpasta(tmp_path):
     os.makedirs(escolhida)
     open(escolhida / "Projeto de ADE.qgz", "w").close()
     a = portatil.pasta_final(str(escolhida), "/x/Projeto de ADE.qgz", hoje)
-    assert a == os.path.join(str(escolhida), "Projeto de ADE-offline-20261215")
+    assert a == os.path.join(str(escolhida), "Projeto de ADE-levado-2026-12-15")
     os.makedirs(a)
     b = portatil.pasta_final(str(escolhida), "/x/Projeto de ADE.qgz", hoje)
-    assert b == os.path.join(str(escolhida), "Projeto de ADE-offline-20261215-2")
+    assert b == os.path.join(str(escolhida), "Projeto de ADE-levado-2026-12-15-2")
     # Só pasta dentro (sem arquivo) também é não vazia.
     so_pasta = tmp_path / "so pasta"
     os.makedirs(so_pasta / "sub")
@@ -105,27 +106,32 @@ def test_validar_ok_e_recusas():
     v, mig = esquema.VERSAO, set(esquema.MIGRACOES)
     assert portatil.validar(_dados(), "dev", _meta(), v, mig) == (portatil.OK, "")
     r, msg = portatil.validar(_dados(), "producao", _meta(), v, mig)
-    assert r == portatil.RECUSADO and "ambiente" in msg
+    assert r == portatil.RECUSADO and "outra versão do Feixe (desenvolvimento)" in msg and "'" not in msg
     r, msg = portatil.validar(_dados(versao_feixe="9.9.9"), "dev", _meta(versao=v + 1), v, mig)
-    assert (r, msg) == (portatil.RECUSADO, "Atualize o Feixe para a versão 9.9.9 para abrir este trabalho offline.")
+    assert (r, msg) == (
+        portatil.RECUSADO,
+        'Atualize o Feixe para a versão 9.9.9 (botão "Atualizar o Feixe" na barra) para abrir esta pasta.',
+    )
     r, msg = portatil.validar(_dados(formato=portatil.FORMATO + 1), "dev", _meta(), v, mig)
     assert r == portatil.RECUSADO and "Atualize o Feixe" in msg
     r, msg = portatil.validar(_dados(), "dev", {}, v, mig)
-    assert r == portatil.RECUSADO and "workspace.gpkg" in msg
-    r, _ = portatil.validar(_dados(), "dev", _meta(conta="outra"), v, mig)
-    assert r == portatil.RECUSADO
+    assert r == portatil.RECUSADO and msg.startswith("Faltam as cargas") and "workspace.gpkg" not in msg
+    r, msg = portatil.validar(_dados(), "dev", _meta(conta="outra"), v, mig)
+    assert r == portatil.RECUSADO and "outro trabalho" in msg
+    r, msg = portatil.validar(_dados(conta=""), "dev", _meta(), v, mig)
+    assert r == portatil.RECUSADO and msg.startswith("Esta pasta está danificada")
 
 
 def test_validar_esquema_velho_sem_migracao_recusa_em_vez_de_recriar():
     r, msg = portatil.validar(_dados(versao_feixe="0.1.0"), "dev", _meta(versao=3), 5, {3})  # falta a 4 -> 5
-    assert r == portatil.RECUSADO and "Feixe 0.1.0" in msg and "apagaria" in msg
+    assert r == portatil.RECUSADO and "Feixe 0.1.0" in msg and "envie de lá" in msg
     assert portatil.validar(_dados(), "dev", _meta(versao=3), 5, {3, 4}) == (portatil.OK, "")
 
 
 def test_validar_devolvido_e_estado_desconhecido():
     r, msg = portatil.validar(_dados(estado="devolvido", devolvido_em="2026-12-14T19:00:00+00:00"), "dev", _meta(),
                               esquema.VERSAO, esquema.MIGRACOES)  # fmt: skip
-    assert r == portatil.JA_DEVOLVIDO and "já voltou ao banco em 14/12/2026" in msg
+    assert r == portatil.JA_DEVOLVIDO and "já foi enviado em 14/12/2026 às" in msg and "direto para a base" in msg
     r, _ = portatil.validar(_dados(estado="devolvendo"), "dev", _meta(), esquema.VERSAO, esquema.MIGRACOES)
     assert r == portatil.OK
     r, _ = portatil.validar(_dados(estado="futuro"), "dev", _meta(), esquema.VERSAO, esquema.MIGRACOES)
@@ -195,10 +201,30 @@ def test_registro_pasta_e_pacote_antigo_convivem(tmp_path):
 # --- textos ---------------------------------------------------------------------------------------------------------
 def test_textos_da_pasta():
     assert textos.tamanho(1536 * 1024**2) == "1,5 GB"
-    assert textos.pendentes_no_levar(1).startswith("1 alteração ainda não chegou ao banco; vai junto")
-    assert textos.pendentes_no_levar(3).startswith("3 alterações ainda não chegaram ao banco; vão junto")
+    assert textos.pendentes_no_levar(1).startswith("1 ação sua ainda não enviada foi junto.")
+    assert textos.pendentes_no_levar(3).startswith("3 ações suas ainda não enviadas foram junto.")
     assert textos.ficam_de_fora(["OSM"], [], ["Rascunho"]) == [
-        "Precisam de internet (serviços online, ficam como estão): OSM.",
-        "Camadas temporárias, que o QGIS não grava: Rascunho.",
+        "Só funcionam com internet: OSM.",
+        "Não vão (camadas temporárias): Rascunho.",
     ]
-    assert "2 trabalhos offline" in textos.pastas_fora(["A", "B"], "")
+    assert textos.insumos(0, 0) == ""
+    assert textos.insumos(2, 3 * 1024**2) == "Vão também 2 arquivos do projeto (3 MB)."
+    assert "2 trabalhos levados" in textos.pastas_fora(["A", "B"], "")
+    um = textos.pastas_fora(["A"], " em 14/12/2026 às 16:05")
+    assert um.startswith("Este projeto tem um trabalho levado em 14/12/2026 às 16:05, ainda não enviado.")
+    assert um.endswith('clique em "Enviar edições".')
+    assert textos.falta_cargas_ao_abrir(1) == (
+        "As feições já foram enviadas. Falta 1 ação nas cargas; o Feixe envia sozinho quando houver rede."
+    )
+    # A cópia velha diz o computador só quando há um nome de verdade.
+    velha = textos.copia_antiga(" em 14/12/2026 às 16:05", "ESTACAO-1")
+    assert velha.startswith(
+        "Esta é uma cópia velha: o trabalho já foi enviado em 14/12/2026 às 16:05 do computador ESTACAO-1."
+    )
+    assert "computador" not in textos.copia_antiga("", "computador") and "computador" not in textos.copia_antiga("", "")
+
+
+def test_nome_do_ambiente_na_tela():
+    assert portatil.nome_ambiente("hml") == "homologação"
+    assert portatil.nome_ambiente("producao") == "produção"
+    assert portatil.nome_ambiente("outro") == "outro"

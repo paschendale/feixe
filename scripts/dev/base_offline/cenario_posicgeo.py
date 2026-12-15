@@ -19,8 +19,8 @@ com amostras de outras pessoas. O cenário confere esse estado de partida e segu
    inteira; a Pessoa 1 leva (área = a folha) e devolve com duas recusas reais do gatilho do SGBC
    (`f_prd_processaedicao_callback`: "Se o nome foi adquirido em insumo, é preciso informar o insumo", situacaonome = 2
    sem insumonome): uma alteração que apagou o insumo, corrigida ("Corrigir"), e uma localidade nova sem insumo,
-   desfeita ("Desfazer a minha alteração"). Depois de corrigir, o Devolver grava.
-4. Envio à GCQ (atividade 25, nenhuma): quem não tem cargas clica em Trabalhar offline; nada é levado e a mensagem
+   desfeita ("Desfazer a minha alteração"). Depois de corrigir, o Enviar edições grava.
+4. Envio à GCQ (atividade 25, nenhuma): quem não tem cargas clica em Levar trabalho; nada é levado e a mensagem
    diz que não há folhas na fila e fala do supervisor.
 
 Uso: /Applications/QGIS-LTR.app/Contents/MacOS/bin/python3 scripts/dev/base_offline/cenario_posicgeo.py
@@ -154,10 +154,10 @@ def _abrir(p, atividade, modo="execucao"):
 
 
 def _voltar(bat, p, A, M, prefixo):
-    """Devolver sem alterações (Voltar ao banco)."""
+    """Encerrar sem edições."""
     if p.base is None or not p.base.gpkg_ativo():
         return
-    with bat.res.passo(A, M, f"{p.rotulo}: Devolver sem alterações (Voltar ao banco)") as r:
+    with bat.res.passo(A, M, f"{p.rotulo}: Encerrar sem edições") as r:
         s = p.devolver(prefixo, [c.DEVOLVER])
         assert not s.gpkg and p.camada(TABELA).providerType() == "postgres", s
         r["detalhe"] = f"mensagem: {s.mensagens[-1] if s.mensagens else '-'}"
@@ -292,7 +292,7 @@ def _aquisicao(bat, sup, p1, p2, p3):
         return st
 
     with res.passo(
-        A, M, "Pessoa 1: Trabalhar offline: área = as células pendentes dela, sem a concluída nem a da Pessoa 2"
+        A, M, "Pessoa 1: Levar trabalho: área = as células pendentes dela, sem a concluída nem a da Pessoa 2"
     ) as r:
         _abrir(p1, ATV_AQ)
         st["estilo"] = c.assinatura_estilo(p1.camada(TABELA))
@@ -310,7 +310,7 @@ def _aquisicao(bat, sup, p1, p2, p3):
         mapa = _mapa(
             bat,
             "11-pessoa1-aquisicao-area.png",
-            "PosicGeo · aquisição pela grade (8) · Trabalhar offline",
+            "PosicGeo · aquisição pela grade (8) · Levar trabalho",
             [
                 f"Pessoa 1: área = as {len(minhas)} células pendentes dela + 4 km ({txt}); folhas {s.folhas}",
                 "Fora: a célula concluída (verde) e as de outras pessoas (cinza).",
@@ -369,7 +369,7 @@ def _aquisicao(bat, sup, p1, p2, p3):
 
     st["max_sync"] = c.max_sync_log()
     with res.passo(
-        A, M, "Pessoa 1: Devolver: grava com o id_usuario dela, sync_log do workspace, estilo de volta"
+        A, M, "Pessoa 1: Enviar edições: grava com o id_usuario dela, sync_log do workspace, estilo de volta"
     ) as r:
         p1.verificar_fundo()
         s = p1.devolver("12-pessoa1-aquisicao-devolver", [c.DEVOLVER])
@@ -392,7 +392,7 @@ def _aquisicao(bat, sup, p1, p2, p3):
         mapa = _mapa(
             bat,
             "13-pessoa1-aquisicao-devolvido.png",
-            "PosicGeo · aquisição (8) · depois do Devolver",
+            "PosicGeo · aquisição (8) · depois do Enviar edições",
             [
                 "A camada voltou a ler o banco, com o estilo de antes; id_usuario = o da Pessoa 1.",
                 f"No banco: {AQ_ALTERAR} alterada, {AQ_MOVER} movida, {AQ_APAGAR} apagada, {len(novas)} novas "
@@ -500,7 +500,7 @@ def _cq(bat, sup, p3, st):
                 if str(f["tx_comentario_producao"] or "") != str(banco[k]["tx_comentario_producao"] or ""):
                     diferentes.append(k)
             assert not diferentes, f"no pacote com valor diferente do banco: {diferentes}"
-            # o registro tem uma entrada por pasta portátil (o pacote fica em <pasta>/feixe/)
+            # o registro tem uma entrada por pasta do trabalho (o pacote fica em <pasta>/feixe/)
             itens = registro.ler(bat.amb.nome, p3.conta)
             pastas = sorted(os.path.realpath(v.get("pasta") or "") for v in itens.values())
             assert pastas == [os.path.realpath(os.path.dirname(os.path.dirname(gpkg2)))], pastas
@@ -568,7 +568,7 @@ def _cq(bat, sup, p3, st):
             mapa = _mapa(
                 bat,
                 f"{30 + i:02d}-pessoa3-avaliar-{atv}-area.png",
-                f"PosicGeo · CQ ({atv} ativa) · modo Avaliar · Trabalhar offline",
+                f"PosicGeo · CQ ({atv} ativa) · modo Avaliar · Levar trabalho",
                 [
                     f"Pessoa 3: área = as amostras dela nas quatro atividades + 4 km ({txt}); {_km2(s.area):.0f} km²",
                     f"Só a atividade {atv} daria {_km2(so_esta):.0f} km²; as quatro juntas, {km_todas:.0f} km².",
@@ -614,7 +614,7 @@ def _correcao(bat, sup, p1):
     if r["ok"] is not True:
         return
 
-    with res.passo(A, M, "Pessoa 1: Trabalhar offline na correção: área = a folha inteira") as r:
+    with res.passo(A, M, "Pessoa 1: Levar trabalho na correção: área = a folha inteira") as r:
         _abrir(p1, ATV_CI)
         estilo = c.assinatura_estilo(p1.camada(TABELA))
         s = p1.trabalhar_offline("40-pessoa1-correcao-levar")
@@ -628,7 +628,7 @@ def _correcao(bat, sup, p1):
         mapa = _mapa(
             bat,
             "41-pessoa1-correcao-area.png",
-            "PosicGeo · correção de inspeção (24) · Trabalhar offline",
+            "PosicGeo · correção de inspeção (24) · Levar trabalho",
             [f"Pessoa 1: área = a folha 2530 inteira + 4 km ({txt}); {len(chaves)} localidades no pacote"],
             s.area,
             [("Carga da folha (Pessoa 1)", [x["wkb"] for x in sup.cargas(le)], AZUL)],
@@ -682,7 +682,7 @@ def _correcao(bat, sup, p1):
     with res.passo(
         A,
         M,
-        'corrigida no pacote (insumo de volta); a nova sem insumo com "Desfazer a minha alteração"; o Devolver grava',
+        'corrigida no pacote (insumo de volta); a nova sem insumo com "Desfazer a minha alteração"; o envio grava',
     ) as r:
         lyr = p1.camada(TABELA)
         c.editar(lyr, alterar={CI_RECUSA: {"insumonome": insumo_antes}})
@@ -724,13 +724,13 @@ def _envio_gcq(bat, sup, candidatas):
         res.add(
             A,
             M,
-            "Trabalhar offline: nada é levado",
+            "Levar trabalho: nada é levado",
             c.NA,
             "todas as pessoas do cenário têm cargas reais pendentes em outras folhas (cópia da homologação)",
         )
         return
     s = None
-    with res.passo(A, M, f"{livre.rotulo} (sem cargas): Trabalhar offline: nada é levado") as r:
+    with res.passo(A, M, f"{livre.rotulo} (sem cargas): Levar trabalho: nada é levado") as r:
         _abrir(livre, None)
         s = livre.trabalhar_offline(f"50-{livre.slug}-envio-gcq")
         assert not s.gpkg and not s.vistos, (s.gpkg, s.vistos)
@@ -742,7 +742,7 @@ def _envio_gcq(bat, sup, candidatas):
     if r["ok"] is not True:
         return
     msg = (s.mensagens[-1] if s and s.mensagens else "").lower()
-    clara = "não há folhas na sua fila" in msg and "supervisor" in msg
+    clara = "sua fila está vazia" in msg and "supervisor" in msg
     res.add(
         A,
         M,

@@ -372,6 +372,83 @@ def _tipo_da_unidade(caminho: str) -> int:
         return 0
 
 
+def pendrive() -> Optional[str]:
+    """A raiz de um pendrive ou disco removível montado agora (o primeiro, em ordem de nome), ou None. Windows: unidade
+    com GetDriveTypeW == DRIVE_REMOVABLE; macOS: volume em /Volumes que não é o disco de inicialização; Linux: o que
+    estiver montado em /media ou /run/media. Só volumes em que dá para gravar."""
+    try:
+        candidatos = _removiveis_windows() if os.name == "nt" else _removiveis_unix()
+    except Exception:  # noqa: BLE001
+        return None
+    for c in candidatos:
+        if os.access(c, os.W_OK):
+            return c
+    return None
+
+
+def _removiveis_windows() -> List[str]:
+    import ctypes
+
+    mascara = int(ctypes.windll.kernel32.GetLogicalDrives())
+    saida = []
+    for i in range(26):
+        if not mascara & (1 << i):
+            continue
+        raiz = f"{chr(ord('A') + i)}:\\"
+        if int(ctypes.windll.kernel32.GetDriveTypeW(raiz)) == 2:  # DRIVE_REMOVABLE
+            saida.append(raiz)
+    return saida
+
+
+def _removiveis_unix(bases: Optional[List[str]] = None) -> List[str]:
+    import sys
+
+    if bases is None and sys.platform == "darwin":
+        bases = ["/Volumes"]
+    elif bases is None:
+        usuario = os.environ.get("USER") or ""
+        bases = [os.path.join("/media", usuario), "/media", os.path.join("/run/media", usuario)]
+    raiz_dev = os.stat("/").st_dev
+    de_rede = _montagens_de_rede()
+    saida = []
+    for base in bases:
+        try:
+            nomes = sorted(os.listdir(base))
+        except OSError:
+            continue
+        for nome in nomes:
+            c = os.path.join(base, nome)
+            if nome.startswith(".") or c in saida or c in de_rede or not os.path.ismount(c):
+                continue
+            with contextlib.suppress(OSError):
+                if os.stat(c).st_dev != raiz_dev:  # o disco de inicialização aparece em /Volumes como um link para /
+                    saida.append(c)
+    return saida
+
+
+_FS_DE_REDE = ("smbfs", "afpfs", "nfs", "webdav", "cifs", "smb3", "sshfs", "fuse.sshfs")
+
+
+def _montagens_de_rede() -> set:
+    """Os pontos de montagem de compartilhamentos de rede (saída do `mount`), que não contam como pendrive."""
+    import subprocess
+
+    try:
+        saida = subprocess.run(["mount"], capture_output=True, text=True, timeout=5).stdout
+    except Exception:  # noqa: BLE001
+        return set()
+    pontos = set()
+    for linha in saida.splitlines():
+        # macOS: "//u@srv/x on /Volumes/x (smbfs, ...)"; Linux: "srv:/x on /media/x type nfs (...)"
+        _, sep, resto = linha.partition(" on ")
+        if not sep:
+            continue
+        ponto, _, tipo = resto.rpartition(" (") if " type " not in resto else resto.partition(" type ")
+        if any(t in tipo.lower() for t in _FS_DE_REDE):
+            pontos.add(ponto.strip())
+    return pontos
+
+
 def _existente(caminho: str) -> str:
     """O primeiro ancestral de `caminho` que existe (a pasta escolhida pode ainda não existir)."""
     c = os.path.abspath(caminho)
@@ -410,30 +487,25 @@ def verificar_destino(destino: str, inv: Optional[Inventario] = None, extra: int
     """Por que a pasta não serve, em texto para a pessoa, ou None se serve. `extra`: bytes além dos insumos
     (workspace, pacote da base, o projeto)."""
     if caminho_de_rede(destino):
-        return (
-            "A pasta escolhida está na rede. Escolha uma pasta deste computador ou um pendrive: o trabalho offline "
-            "não pode depender da rede."
-        )
+        return "Escolha uma pasta deste computador ou um pendrive (não uma pasta de rede)."
     precisa = (inv.tamanho if inv is not None else 0) + extra + MARGEM_ESPACO
     try:
         livre = espaco_livre(destino)
-    except OSError as e:
-        return f"Não consegui ler o espaço livre da pasta escolhida: {e}"
+    except OSError:
+        return "Não deu para ver o espaço livre nesta pasta. Escolha outra."
     if livre < precisa:
-        return f"Falta espaço na pasta escolhida: precisa de {_mb(precisa)}, há {_mb(livre)} livres."
+        return f"Falta espaço: precisa de {_mb(precisa)}, tem {_mb(livre)}. Escolha outro lugar ou libere espaço."
     if inv is not None and inv.maior_arquivo > LIMITE_FAT32 and sistema_de_arquivos(destino).upper() == "FAT32":
+        # FAT32 não guarda arquivos de mais de 4 GB; NTFS e exFAT guardam.
         return (
-            "A unidade escolhida é FAT32, que não guarda arquivos de mais de 4 GB, e há insumos maiores que isso. "
-            "Use outra unidade (NTFS ou exFAT)."
+            "Este pendrive não aceita arquivos tão grandes (mais de 4 GB). Use outro pendrive ou uma pasta do "
+            "computador."
         )
     if inv is not None and os.name == "nt":
         base = len(os.path.abspath(destino)) + 1
         longos = [a.destino for a in inv.arquivos.values() if base + len(a.destino) > MAX_PATH_WINDOWS]
         if longos:
-            return (
-                f"Alguns caminhos ficariam longos demais para o Windows (mais de {MAX_PATH_WINDOWS} caracteres), por "
-                f"exemplo {longos[0]}. Escolha uma pasta mais curta, como a raiz do pendrive."
-            )
+            return "Escolha uma pasta mais curta, como a raiz do pendrive (os nomes ficariam longos demais)."
     return None
 
 
@@ -465,10 +537,10 @@ def copiar(inv: Inventario, destino: str, progresso: Optional[Progresso] = None,
     if not sobrescrever:
         existentes = [alvos[k] for k in alvos if os.path.lexists(alvos[k])]
         if existentes:
-            raise FileExistsError(f"já existe na pasta: {existentes[0]}")
+            raise FileExistsError(f"já existe um arquivo com esse nome: {existentes[0]}")
     for k, a in inv.arquivos.items():
         if os.path.exists(alvos[k]) and _mesmo_arquivo(a.origem, alvos[k]):
-            raise ValueError(f"a pasta de destino contém o próprio insumo: {a.origem}")
+            raise ValueError(f"escolha outra pasta: a escolhida já tem os arquivos do projeto ({a.origem})")
     cont = _Contador(inv.tamanho, progresso)
     for k, a in inv.arquivos.items():
         alvo = alvos[k]

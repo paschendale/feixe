@@ -1,7 +1,7 @@
 """A pasta portátil do Trabalhar offline: o `feixe/pacote.json`, os caminhos dentro da pasta, a cópia do workspace e a
 validação ao abrir a pasta em qualquer computador.
 
-Layout da pasta (a escolhida, se vazia, ou `<Projeto>-offline-<AAAAMMDD>[-N]/` dentro dela)::
+Layout da pasta (a escolhida, se vazia, ou `<Projeto>-levado-<AAAA-MM-DD>[-N]/` dentro dela)::
 
     <Projeto>.qgz              cópia do projeto, com caminhos relativos
     feixe/pacote.json          o que é a pasta (este módulo)
@@ -51,7 +51,12 @@ META_COPIADO = "pacote.copiado_em"
 
 
 class PacoteInvalido(Exception):
-    """O `pacote.json` não existe, não é JSON ou não é de uma pasta do Feixe."""
+    """O `pacote.json` não existe, não é JSON ou não é de uma pasta do Feixe. A mensagem é o motivo para a tela;
+    `detalhe`, o caminho e o erro original (log e "Detalhes")."""
+
+    def __init__(self, motivo: str, detalhe: str = ""):
+        super().__init__(motivo)
+        self.detalhe = detalhe
 
 
 class Caminhos(NamedTuple):
@@ -83,10 +88,10 @@ def pasta_do_projeto(arquivo_projeto: str) -> Optional[str]:
 
 
 def nome_pasta(destino: str, projeto: str, data: Optional[dt.date] = None) -> str:
-    """O caminho de uma pasta nova `<Projeto>-offline-<AAAAMMDD>` em `destino`, com `-2`, `-3`... se já existir.
+    """O caminho de uma pasta nova `<Projeto>-levado-<AAAA-MM-DD>` em `destino`, com `-2`, `-3`... se já existir.
     `projeto`: o arquivo (ou o nome) do projeto."""
     stem = os.path.splitext(os.path.basename(projeto or ""))[0] or "projeto"
-    base = f"{nome_seguro(stem)}-offline-{(data or dt.date.today()).strftime('%Y%m%d')}"
+    base = f"{nome_seguro(stem)}-levado-{(data or dt.date.today()).strftime('%Y-%m-%d')}"
     nome, i = base, 2
     while os.path.lexists(os.path.join(destino, nome)):
         nome, i = f"{base}-{i}", i + 1
@@ -106,8 +111,8 @@ def pasta_vazia(caminho: str) -> bool:
 
 
 def pasta_final(escolhida: str, projeto: str, data: Optional[dt.date] = None) -> str:
-    """Onde o trabalho offline fica, para a pasta que a pessoa escolheu: a própria pasta, se está vazia ou ainda não
-    existe; senão uma pasta nova `<Projeto>-offline-<AAAAMMDD>[-N]` dentro dela (`nome_pasta`)."""
+    """Onde o trabalho levado fica, para a pasta que a pessoa escolheu: a própria pasta, se está vazia ou ainda não
+    existe; senão uma pasta nova `<Projeto>-levado-<AAAA-MM-DD>[-N]` dentro dela (`nome_pasta`)."""
     escolhida = os.path.abspath(escolhida)
     if not os.path.lexists(escolhida) or (os.path.isdir(escolhida) and pasta_vazia(escolhida)):
         return escolhida
@@ -149,11 +154,12 @@ def ler(pasta: str) -> Dict[str, Any]:
         with open(c.json, encoding="utf-8") as f:
             dados = json.load(f)
     except OSError as e:
-        raise PacoteInvalido(f"não consegui ler {c.json}: {e}") from e
+        raise PacoteInvalido("o arquivo de controle não abriu", f"{c.json}: {e}") from e
     except ValueError as e:
-        raise PacoteInvalido(f"{c.json} está corrompido") from e
+        raise PacoteInvalido("o arquivo de controle está danificado. Copie a pasta inteira de novo",
+                             f"{c.json}: {e}") from e  # fmt: skip
     if not isinstance(dados, dict) or not dados.get("uuid"):
-        raise PacoteInvalido(f"{c.json} não é de um trabalho offline do Feixe")
+        raise PacoteInvalido('ela não foi criada pelo "Levar trabalho"', f"{c.json} sem uuid")
     return dados
 
 
@@ -241,35 +247,30 @@ def validar(dados: Dict[str, Any], ambiente: str, meta_ws: Dict[str, str], versa
     versões de esquema que este Feixe sabe migrar (`esquema.MIGRACOES`). Recusa em vez de recriar: o workspace da pasta
     nunca é refeito sem o banco."""
     versao_feixe = str(dados.get("versao_feixe") or "?")
-    atualize = f"Atualize o Feixe para a versão {versao_feixe} para abrir este trabalho offline."
+    atualize = (f'Atualize o Feixe para a versão {versao_feixe} (botão "Atualizar o Feixe" na barra) para abrir esta '
+                "pasta.")  # fmt: skip
     if int(dados.get("formato") or 0) > FORMATO:
         return RECUSADO, atualize
     if dados.get("ambiente") != ambiente:
         return RECUSADO, (
-            f"Este trabalho offline é do ambiente {dados.get('ambiente')!r}, e este Feixe é do ambiente {ambiente!r}. "
-            "Abra a pasta num QGIS com o Feixe do mesmo ambiente."
+            f"Esta pasta é de outra versão do Feixe ({nome_ambiente(dados.get('ambiente'))}). Abra num computador com "
+            f"o Feixe de {nome_ambiente(dados.get('ambiente'))}."
         )
     estado = dados.get("estado") or OFFLINE
     if estado == DEVOLVIDO:
         return JA_DEVOLVIDO, (
-            f"Este trabalho offline já voltou ao banco{quando(dados.get('devolvido_em'))}. O projeto abre ligado ao "
-            "banco, com as suas cargas deste computador; o que for editado nesta pasta daqui em diante não volta "
-            "sozinho."
+            f"Este trabalho já foi enviado{quando(dados.get('devolvido_em'))}. O que você editar aqui agora vai direto "
+            "para a base."
         )
     if estado not in (OFFLINE, DEVOLVENDO):
         return RECUSADO, atualize
     conta = dados.get("conta")
     if not conta:
-        return RECUSADO, "O arquivo feixe/pacote.json desta pasta não diz de que conta ela é: a pasta está danificada."
+        return RECUSADO, "Esta pasta está danificada. Copie-a de novo do computador onde foi criada."
     if not meta_ws:
-        return RECUSADO, (
-            "As cargas deste trabalho offline (o arquivo feixe/workspace.gpkg) não estão na pasta, ou o arquivo está "
-            "danificado. Copie a pasta inteira de novo, do computador onde ela foi feita."
-        )
+        return RECUSADO, "Faltam as cargas nesta pasta. Copie a pasta inteira de novo, do computador onde foi criada."
     if meta_ws.get("ambiente") != dados.get("ambiente") or meta_ws.get("usuario") != conta:
-        return RECUSADO, (
-            "O arquivo feixe/workspace.gpkg desta pasta não é deste trabalho offline: a pasta está misturada."
-        )
+        return RECUSADO, "Esta pasta tem arquivos de outro trabalho. Copie a pasta de novo, sem misturar com outra."
     try:
         versao = int(meta_ws.get("versao_esquema") or 0)
     except ValueError:
@@ -279,9 +280,17 @@ def validar(dados: Dict[str, Any], ambiente: str, meta_ws: Dict[str, str], versa
     if versao < versao_suportada:
         faltam = [v for v in range(versao, versao_suportada) if v not in set(migracoes)]
         if faltam:
+            # Este Feixe só abriria a pasta refazendo as cargas pela base, o que apagaria o trabalho levado.
             return RECUSADO, (
-                f"Este trabalho offline foi feito com o Feixe {versao_feixe}, e a versão deste computador só consegue "
-                "abri-lo refazendo as cargas pelo banco, o que apagaria o trabalho offline. Abra a pasta num "
-                f"computador com o Feixe {versao_feixe}."
+                f"Esta pasta foi criada com o Feixe {versao_feixe}. Abra num computador com essa versão e envie de lá."
             )
     return OK, ""
+
+
+_AMBIENTES = {"dev": "desenvolvimento", "hml": "homologação", "homologacao": "homologação", "prod": "produção",
+              "producao": "produção"}  # fmt: skip
+
+
+def nome_ambiente(ambiente: Optional[str]) -> str:
+    """O nome do ambiente para a tela ("homologação"), sem o identificador técnico."""
+    return _AMBIENTES.get((ambiente or "").strip().lower(), ambiente or "outro ambiente")

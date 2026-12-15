@@ -104,8 +104,44 @@ def test_verificar_destino_espaco(tmp_path, monkeypatch):
     inv.arquivos["a"] = p.Arquivo("/x", "x", 10)
     assert p.verificar_destino(str(tmp_path / "nova" / "pasta"), inv) is None  # pasta que ainda não existe
     monkeypatch.setattr(p, "espaco_livre", lambda d: 1000)
-    assert "Falta espaço" in p.verificar_destino(str(tmp_path), inv)
-    assert "rede" in p.verificar_destino(r"\\srv\x", inv)
+    assert p.verificar_destino(str(tmp_path), inv).endswith("Escolha outro lugar ou libere espaço.")
+    assert p.verificar_destino(r"\\srv\x", inv) == (
+        "Escolha uma pasta deste computador ou um pendrive (não uma pasta de rede)."
+    )
+
+    def sem_ler(d):
+        raise OSError("negado")
+
+    monkeypatch.setattr(p, "espaco_livre", sem_ler)
+    assert p.verificar_destino(str(tmp_path), inv) == "Não deu para ver o espaço livre nesta pasta. Escolha outra."
+
+
+def test_pendrive_unix(tmp_path, monkeypatch):
+    vol = tmp_path / "Volumes"
+    for n in ("Macintosh HD", "PENDRIVE", "Rede", ".oculto", "pasta comum"):
+        os.makedirs(vol / n)
+    montados = {str(vol / n) for n in ("Macintosh HD", "PENDRIVE", "Rede", ".oculto")}
+    monkeypatch.setattr(p.os.path, "ismount", lambda c: c in montados)
+    monkeypatch.setattr(p, "_montagens_de_rede", lambda: {str(vol / "Rede")})
+    stat = os.stat
+    raiz = stat("/").st_dev
+
+    class _St:
+        def __init__(self, dev):
+            self.st_dev = dev
+
+    def falso(c, *a, **k):
+        if str(c).startswith(str(vol)):  # o disco de inicialização é o mesmo dispositivo da raiz
+            return _St(raiz if c.endswith("Macintosh HD") else raiz + 1)
+        return stat(c, *a, **k)
+
+    monkeypatch.setattr(p.os, "stat", falso)
+    assert p._removiveis_unix([str(vol)]) == [str(vol / "PENDRIVE")]
+    monkeypatch.setattr(p, "_removiveis_unix", lambda: [str(vol / "PENDRIVE")])
+    monkeypatch.setattr(p.os, "name", "posix")
+    assert p.pendrive() == str(vol / "PENDRIVE")
+    monkeypatch.setattr(p, "_removiveis_unix", lambda: [])
+    assert p.pendrive() is None
 
 
 # --- cópia ----------------------------------------------------------------------------------------------------------

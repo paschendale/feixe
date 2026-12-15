@@ -5,11 +5,11 @@
    células com trechos de drenagem e uma queda d'água (e uma quarta, já concluída, longe, que não pode entrar na área);
    a Pessoa 2 recebe duas células longe das da Pessoa 1 (não podem entrar na área dela). A Pessoa 1 trabalha offline,
    edita (alterar, mover, criar, copiar e colar, apagar); enquanto ela está offline, a Pessoa 2 altera no banco um
-   trecho que ela também alterou e apaga outro que ela alterou: dois conflitos, resolvidos no Devolver (um com a versão
+   trecho que ela também alterou e apaga outro que ela alterou: dois conflitos, resolvidos no envio (um com a versão
    da outra pessoa, outro com a dela, que volta com a mesma chave). Confere id_usuario, sync_log e estilo.
 2. Controle de qualidade (etapa 112, atividades 7, 6 e 4 juntas): as amostras saem do padrão da etapa
    (`cq.gerar_padrao` por `cargas.preparar`); a Pessoa 3 (perfil V) recebe amostras das três atividades, e a Pessoa 4
-   (perfil S, que inclui o V) uma de cada. No modo Avaliar, com cada atividade ativa, a área do Trabalhar offline tem de
+   (perfil S, que inclui o V) uma de cada. No modo Avaliar, com cada atividade ativa, a área do Levar trabalho tem de
    ser a união das amostras da pessoa nas três. A Pessoa 3 registra ocorrências, como no QGIS, e sincroniza.
 3. Correção de inspeção (atividade 14, etapa 113): com as ocorrências não tratadas, o Feixe gera a carga da folha
    inteira; a Pessoa 1 trabalha offline (área = a folha) e devolve com duas recusas do SGBC: uma transição de situação
@@ -134,10 +134,10 @@ def _trechos_dentro(ids_cargas):
 
 
 def _voltar(bat, p, A, M, prefixo):
-    """Devolver sem alterações: as camadas voltam ao banco (Voltar ao banco)."""
+    """Encerrar sem edições: as camadas voltam à base."""
     if p.base is None or not p.base.gpkg_ativo():
         return
-    with bat.res.passo(A, M, f"{p.rotulo}: Devolver sem alterações (Voltar ao banco)") as r:
+    with bat.res.passo(A, M, f"{p.rotulo}: Encerrar sem edições") as r:
         s = p.devolver(prefixo, [c.DEVOLVER])
         assert not s.gpkg and all(p.camada(t).providerType() == "postgres" for t in TABELAS), s
         r["detalhe"] = f"mensagem: {s.mensagens[-1] if s.mensagens else '-'}"
@@ -240,7 +240,7 @@ def _pessoa1_grade(bat, sup, p1, p2, st):
     if r["ok"] is not True:
         return
 
-    with res.passo(A, M, "Trabalhar offline: área = as 3 células dela, sem a concluída nem as da Pessoa 2") as r:
+    with res.passo(A, M, "Levar trabalho: área = as 3 células dela, sem a concluída nem as da Pessoa 2") as r:
         s = p1.trabalhar_offline("01-pessoa1-levar")
         assert s.gpkg, (s.mensagens, s.erro)
         cargas = sup.cargas(st["le"])
@@ -257,7 +257,7 @@ def _pessoa1_grade(bat, sup, p1, p2, st):
         assert QUEDA_P1 in c.chaves_na_camada(p1.camada(QUEDA))
         assert sorted(x.nome for x in s.camadas) == sorted(TABELAS) and all(x.editavel for x in s.camadas), s.camadas
         assert all(p1.camada(t).providerType() == "ogr" for t in TABELAS)
-        mapa = _mapa(bat, "02-pessoa1-area-grade.png", "Hidrografia · aquisição pela grade (15) · Trabalhar offline",
+        mapa = _mapa(bat, "02-pessoa1-area-grade.png", "Hidrografia · aquisição pela grade (15) · Levar trabalho",
                      [f"Pessoa 1: área = as 3 células pendentes dela + 4 km ({txt}); folhas {s.folhas}",
                       f"{len(chaves)} trechos no pacote; fora: a célula concluída (verde) e as da Pessoa 2 (cinza)."],
                      s.area, [("Cargas da Pessoa 1", minhas, AZUL),
@@ -298,7 +298,7 @@ def _pessoa1_grade(bat, sup, p1, p2, st):
                         "os dois alterados também no pacote da Pessoa 1")  # fmt: skip
 
     max_sync = c.max_sync_log()
-    with res.passo(A, M, "Devolver com conflitos: escolhe a versão da outra (alterou) e a minha (apagou)") as r:
+    with res.passo(A, M, "Enviar edições com conflitos: escolhe a versão da outra (alterou) e a minha (apagou)") as r:
         p1.verificar_fundo()
         barra = c.capturar_barra(p1, bat.captura("03-pessoa1-barra-conflitos.png"))
         estado_barra = p1.estado_barra()
@@ -340,7 +340,7 @@ def _pessoa1_grade(bat, sup, p1, p2, st):
         log_trecho = next(x for x in logs if x["tabela"] == f"base:{ESQUEMA}.{TRECHO}")
         p1.sincronizar()
         st["sync"] = (depois_t, antes_trecho, t_mov, novos_t, max_sync)
-        mapa = _mapa(bat, "05-pessoa1-devolvido.png", "Hidrografia · aquisição (15) · depois do Devolver",
+        mapa = _mapa(bat, "05-pessoa1-devolvido.png", "Hidrografia · aquisição (15) · depois do Enviar edições",
                      ["As camadas voltaram a ler o banco, com o estilo de antes.",
                       f"Trecho {t_alt}: ficou a versão da outra pessoa; {t_apag}: voltou a dela, com a mesma chave; "
                       f"{t_del} apagado; 1 cópia nova; queda {QUEDA_P1} movida e 1 nova."],
@@ -523,9 +523,9 @@ def _correcao(bat, sup, p1):
 
 
 def _folha_inteira(bat, sup, p, le, A, M, n, rotulo):
-    """Trabalhar offline numa carga da folha inteira: a área cobre a folha e é a folha + 4 km."""
+    """Levar trabalho numa carga da folha inteira: a área cobre a folha e é a folha + 4 km."""
     res = bat.res
-    with res.passo(A, M, f"{p.rotulo}: Trabalhar offline: área = a folha inteira") as r:
+    with res.passo(A, M, f"{p.rotulo}: Levar trabalho: área = a folha inteira") as r:
         _abrir(p, A)
         s = p.trabalhar_offline(f"{n}-{p.slug}-levar-{A}")
         assert s.gpkg, (s.mensagens, s.erro)
@@ -537,7 +537,7 @@ def _folha_inteira(bat, sup, p, le, A, M, n, rotulo):
         chaves = c.chaves_na_camada(p.camada(TRECHO))
         no_banco = [x["id"] for x in c.linhas_base(ESQUEMA, TRECHO)]
         assert chaves == sorted(no_banco), (len(chaves), len(no_banco))
-        mapa = _mapa(bat, f"{n}-{p.slug}-area-folha-{A}.png", f"Hidrografia · {rotulo} · Trabalhar offline",
+        mapa = _mapa(bat, f"{n}-{p.slug}-area-folha-{A}.png", f"Hidrografia · {rotulo} · Levar trabalho",
                      [f"{p.rotulo}: área = a folha 2530 inteira + 4 km ({txt}); {len(chaves)} trechos no pacote",
                       f"folhas {s.folhas}"],
                      s.area, [(f"Carga da folha ({p.rotulo})", [x["wkb"] for x in cargas], AZUL)],
@@ -610,7 +610,7 @@ def _grade_nomes(bat, sup, p1):
         r["detalhe"] = f"{len(cargas)} cargas ({prep['geradas'][0]['gravadas'] if prep['geradas'] else prep}); {d}"
     if r["ok"] is not True:
         return
-    with res.passo(A, M, "Pessoa 1: Trabalhar offline: área = as 2 células dela") as r:
+    with res.passo(A, M, "Pessoa 1: Levar trabalho: área = as 2 células dela") as r:
         _abrir(p1, A)
         s = p1.trabalhar_offline("35-pessoa1-levar-11")
         assert s.gpkg, (s.mensagens, s.erro)
@@ -641,7 +641,7 @@ def _envio_gcq(bat, sup, p1):
         assert not sup.pendentes(p1.conta), sup.pendentes(p1.conta)
         r["detalhe"] = f"preparar: iniciadas {prep.get('iniciadas')}, avisos {prep.get('avisos')}"
     s = None
-    with res.passo(A, M, "Pessoa 1 (sem cargas): Trabalhar offline: nada é levado") as r:
+    with res.passo(A, M, "Pessoa 1 (sem cargas): Levar trabalho: nada é levado") as r:
         _abrir(p1, None)
         s = p1.trabalhar_offline("50-pessoa1-envio-gcq")
         assert not s.gpkg and not s.vistos, (s.gpkg, s.vistos)
@@ -653,7 +653,7 @@ def _envio_gcq(bat, sup, p1):
         return
     # A atividade "nenhuma" não tem cargas e nunca aparece no botão da atividade: a mensagem certa é a da fila vazia.
     msg = (s.mensagens[-1] if s and s.mensagens else "").lower()
-    clara = "não há folhas na sua fila" in msg and "supervisor" in msg
+    clara = "sua fila está vazia" in msg and "supervisor" in msg
     res.add(A, M, "a mensagem diz que não há folhas na fila e o que esperar", c.OK if clara else c.FALHA,
             f"mensagem: {s.mensagens[-1] if s and s.mensagens else '(nenhuma)'}")  # fmt: skip
 
