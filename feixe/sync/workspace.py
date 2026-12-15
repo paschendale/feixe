@@ -504,6 +504,18 @@ class Workspace:
                 raise
             finally:
                 self._ex = None
+            if self.portatil:
+                self._checkpoint(conn)
+
+    @staticmethod
+    def _checkpoint(conn: sqlite3.Connection) -> None:
+        """Pasta portátil: depois de cada escrita, o que estiver no `-wal` vai para o `.gpkg` (o OGR do QGIS liga o WAL
+        no arquivo ao abrir as camadas do grupo Feixe, e aí o `journal_mode=DELETE` da nossa conexão não pega). Assim o
+        `.gpkg` sozinho está sempre completo no pendrive. PASSIVE não espera ninguém: o que um leitor do OGR segurar
+        agora vai no próximo. Em modo DELETE não faz nada. Custa uns 2 ms por escrita num SSD (medido em 2026-12-15:
+        0,2 → 2,3 ms, com o fsync do `synchronous=FULL`); num pendrive, o tempo de um fsync a mais."""
+        with contextlib.suppress(sqlite3.Error):
+            conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
 
     @contextlib.contextmanager
     def leitura(self) -> Iterator[ExecutorLocal]:
