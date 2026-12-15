@@ -138,6 +138,12 @@ def iniciar_qgis() -> QgsApplication:
     _APP.setFont(QFont("Helvetica Neue", _APP.font().pointSize()))
     if not QgsApplication.authManager().setMasterPassword("feixe-bateria", True):
         raise SystemExit("não foi possível iniciar o Authentication Manager temporário")
+    # A chave local da base offline, como na máquina de quem testa: liga o recurso e dispensa a permissão de levar
+    # trabalho (as contas de teste não têm a liberação do supervisor na tela Equipe).
+    from feixe.core import recursos
+    from qgis.core import QgsSettings
+
+    QgsSettings().setValue(recursos.CHAVE_LOCAL_BASE_OFFLINE, True)
     # O workspace, o registro e tudo o que seria de ~/.feixe ficam no temporário, na raiz da "máquina" ativa
     # (`Maquina`), nunca no ~/.feixe de verdade.
     from feixe.base_offline import registro
