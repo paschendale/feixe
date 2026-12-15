@@ -424,6 +424,10 @@ def _aquisicao(bat, sup, p1, p2, p3):
         r["captura"] = s2.vistos[0]["captura"] if s2.vistos else None
         if s2.gpkg:
             raise AssertionError(f"não devolveu ({s2.perguntas}); recusas: {p3.recusas('15c-pessoa3-recusas')}")
+        # o fim do envio levou a pasta para a Lixeira: o primeiro pacote é lido de lá
+        assert s2.enviada and s2.lixeira, (s2.enviada, s2.perguntas)
+        st["gpkg1"] = os.path.join(s2.enviada, "feixe", "base_offline.gpkg")
+        st["pasta1"] = s2.enviada
         linha = c.linhas_base(ESQUEMA, TABELA, "id = %s", (AQ_DA_PESSOA3,))[0]
         assert linha["tx_comentario_producao"] == "bateria: Pessoa 3" and linha["id_usuario"] == p3.cod_usuario
         r["detalhe"] = (
@@ -479,10 +483,15 @@ def _cq(bat, sup, p3, st):
         with res.passo(
             T, M, "o segundo pacote não herda nada do primeiro (arquivo, alterações, retrato, valores, registro, área)"
         ) as r:
+            from feixe.base_offline import portatil
+
             g1 = st.get("gpkg1")
             i1, i2 = pac.info(g1) if g1 and os.path.isfile(g1) else {}, pac.info(gpkg2)
-            assert g1 and gpkg2 != g1, (g1, gpkg2)
-            assert i1.get("devolvido_em"), "o primeiro pacote não ficou marcado como devolvido"
+            # a pasta do primeiro foi para a Lixeira no fim do envio; o segundo pode nascer no mesmo lugar
+            assert g1 and os.path.isfile(g1) and i1.get("pacote") != i2.get("pacote"), (g1, gpkg2, i1, i2)
+            assert portatil.ler(st["pasta1"])["estado"] == "devolvido", "o primeiro pacote não ficou devolvido"
+            pasta2 = os.path.dirname(os.path.dirname(gpkg2))
+            assert portatil.ler(pasta2)["estado"] == "offline", "o segundo pacote nasceu enviado"
             assert not i2.get("devolvido_em"), "o segundo pacote nasceu marcado como devolvido"
             assert i2.get("atividade") != i1.get("atividade"), (i1.get("atividade"), i2.get("atividade"))
             assert p3.alteracoes() == 0, p3.alteracoes()

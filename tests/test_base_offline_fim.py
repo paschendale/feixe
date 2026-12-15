@@ -1,5 +1,5 @@
 """O fim do envio da pasta do trabalho sem QGIS: o nome `-sincronizado-`, os arquivos alterados na pasta (com e sem o
-retrato do levar) e a decisão entre a Lixeira e só renomear."""
+retrato do levar), a decisão entre a Lixeira e só renomear e os textos do desfecho."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import datetime as dt
 import os
 import time
 
-from feixe.base_offline import portatil
+from feixe.base_offline import portatil, textos
 
 DIA = dt.date(2026, 12, 15)
 
@@ -135,3 +135,27 @@ def test_pasta_antiga_sem_retrato_usa_a_hora_do_levar(tmp_path):
     assert portatil.arquivos_alterados(pasta, dados) == ["insumos/novo.csv", "insumos/rios.dbf"]
     # sem hora do levar que se leia: na dúvida, tudo conta (a pasta não vai para a Lixeira)
     assert "insumos/rios.shp" in portatil.arquivos_alterados(pasta, dict(dados, criado_em=None))
+
+
+# --- textos ---------------------------------------------------------------------------------------------------------
+def test_textos_do_fim():
+    onde = "/m/P-sincronizado-2026-12-15"
+    assert textos.fim_do_envio("/o/P.qgz", True, onde, True, []) == (
+        "Edições enviadas. O projeto original foi aberto e a pasta do trabalho foi para a Lixeira."
+    )
+    assert textos.fim_do_envio("/o/P.qgz", True, onde, False, []) == (
+        f"Edições enviadas. O projeto original foi aberto. A pasta do trabalho ficou em {onde}. Pode apagá-la."
+    )
+    assert textos.fim_do_envio("/o/P.qgz", textos.NAO_ESTA, onde, True, []) == (
+        "Edições enviadas. O projeto original não está neste computador (estava em /o/P.qgz). A pasta do trabalho foi "
+        "para a Lixeira."
+    )
+    assert textos.fim_do_envio("/o/P.qgz", True, onde, False, ["insumos/rios.dbf"]) == (
+        "Edições enviadas. O projeto original foi aberto. Estes arquivos foram alterados só na pasta do trabalho: "
+        f"insumos/rios.dbf. A pasta ficou em {onde}."
+    )
+    muitos = [f"a{i}.shp" for i in range(7)]
+    assert "a4.shp e mais 2." in textos.fim_do_envio("/o/P.qgz", False, onde, False, muitos)
+    assert textos.fim_do_envio("/o/P.qgz", False, onde, False, []).startswith(
+        "Edições enviadas. O projeto original não abriu (está em /o/P.qgz)."
+    )

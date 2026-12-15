@@ -46,6 +46,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 TEMP = tempfile.mkdtemp(prefix="feixe-bateria-")
+LIXEIRA = os.path.join(TEMP, "lixeira")  # a Lixeira de mentira do fim do envio (`Roteiro`)
 os.environ["QGIS_CUSTOM_CONFIG_PATH"] = os.path.join(TEMP, "perfil")
 os.environ["QGIS_AUTH_DB_DIR_PATH"] = os.path.join(TEMP, "auth")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -78,7 +79,7 @@ from qgis.core import (  # noqa: E402
     QgsVectorLayer,
     QgsVectorLayerSimpleLabeling,
 )
-from qgis.PyQt.QtCore import QSize  # noqa: E402
+from qgis.PyQt.QtCore import QFile, QSize  # noqa: E402
 from qgis.PyQt.QtGui import QColor, QFont, QIcon, QImage, QPainter  # noqa: E402
 from qgis.PyQt.QtWidgets import (  # noqa: E402
     QAbstractButton,
@@ -815,20 +816,20 @@ class Roteiro:
       pasta que não serve deixa o diálogo aberto com o motivo, e o roteiro responde Cancelar.
     - `senha`: a senha digitada no diálogo "senha da conta do pacote" (testada no banco pelo próprio diálogo). None:
       Cancelar.
-    - `abrir_original`: no resumo do Devolver, clica em Abrir o projeto original quando o botão aparece (a sessão
-      volta ao projeto de origem, lendo o banco); False: só Fechar (a sessão fica na cópia da pasta).
+    No fim do envio (pasta devolvida), o resumo fecha pelo botão dele e o Feixe abre o projeto original (ou um em
+    branco, se ele não está nesta máquina), renomeia a pasta para `-sincronizado-` e a manda para a Lixeira, que aqui
+    é de mentira (`LIXEIRA`: nada vai para a Lixeira do computador). A caixa do desfecho entra em `mensagens`.
 
     `vistos`: [{dialogo, captura, textos}] na ordem; `mensagens`: os QMessageBox.information."""
 
     def __init__(self, anon: Anonimizador, pasta: str, prefixo: str, levar: bool = True,
                  devolver: Sequence[str] = (), recusas: Sequence[tuple] = (), escolher: Sequence[Dict] = (),
                  pergunta: Sequence[int] = (), destino: Optional[str] = None,
-                 senha: Optional[str] = None, abrir_original: bool = True):  # fmt: skip
+                 senha: Optional[str] = None):  # fmt: skip
         self.anon, self.pasta, self.prefixo = anon, pasta, prefixo
         self.levar = levar
         self.destino = destino
         self.senha = senha
-        self.abrir_original = abrir_original
         self.devolver = list(devolver)
         self.recusas = list(recusas)
         self.escolher = list(escolher)
@@ -856,6 +857,7 @@ class Roteiro:
             "question": QMessageBox.question, "information": QMessageBox.information,
             "perguntar": controle.perguntar, "informar": controle.informar,
             "salvar": QFileDialog.getSaveFileName, "pasta": QFileDialog.getExistingDirectory,
+            "lixeira": QFile.moveToTrash,
         }  # fmt: skip
 
         def levar(dlg):
@@ -876,14 +878,9 @@ class Roteiro:
             return rot.destino or ""
 
         def resumo(dlg):
-            from feixe.base_offline import textos
-            from qgis.PyQt.QtWidgets import QPushButton
-
             rot._ver("resumo", dlg)
-            abrir = [b for b in dlg.findChildren(QPushButton) if b.text() == textos.ABRIR_ORIGINAL]
-            if rot.abrir_original and abrir:
-                abrir[0].click()  # fecha o resumo e abre o projeto de origem
-                rot.mensagens.append("clicou em Abrir o projeto original")
+            rot.mensagens.append(f"fechou o resumo em {dlg.fechar.text()}")
+            dlg.fechar.click()
             return 1
 
         def senha(dlg):
@@ -951,6 +948,14 @@ class Roteiro:
             rot.mensagens.append("pediu onde salvar o projeto (não devia: o projeto já tem arquivo)")
             return "", ""
 
+        def lixeira(caminho):
+            """A Lixeira de mentira: a pasta vai para `LIXEIRA` (com um número, para não misturar duas)."""
+            os.makedirs(LIXEIRA, exist_ok=True)
+            destino = os.path.join(LIXEIRA, f"{len(os.listdir(LIXEIRA)) + 1:03d}-{os.path.basename(caminho)}")
+            shutil.move(caminho, destino)
+            rot.mensagens.append(f"a pasta {os.path.basename(caminho)} foi para a Lixeira")
+            return True, destino
+
         dialogos.DialogoLevar.exec_ = levar
         dialogos.DialogoResumo.exec_ = resumo
         ui_barra.DialogoCredenciais.exec_ = senha
@@ -963,6 +968,7 @@ class Roteiro:
         controle.perguntar = perguntar
         controle.informar = informar
         QFileDialog.getSaveFileName = staticmethod(salvar)
+        QFile.moveToTrash = staticmethod(lixeira)
         assert controle.dialogos is dialogos
 
         def desfazer():
@@ -978,6 +984,7 @@ class Roteiro:
             controle.perguntar = orig["perguntar"]
             controle.informar = orig["informar"]
             QFileDialog.getSaveFileName = orig["salvar"]
+            QFile.moveToTrash = orig["lixeira"]
 
         return desfazer
 
@@ -1061,6 +1068,11 @@ class _Iface:
             self.plugin.base.projeto_aberto()
         return ok
 
+    def newProject(self, perguntar=False):  # noqa: N802
+        """Um projeto em branco (o fim do envio sem o projeto original nesta máquina)."""
+        self.abertos.append("")
+        QgsProject.instance().clear()
+
     def messageBar(self):  # noqa: N802
         return self.barra
 
@@ -1090,7 +1102,8 @@ class _Rotulo:
 class Saida(dict):
     """O que um Trabalhar offline ou Devolver produziu: `mensagens` (da barra do QGIS, novas), `vistos` (diálogos),
     `perguntas`, `gpkg` (o pacote ativo depois), `area` (QgsGeometry usada, no Trabalhar offline), `folhas`, `camadas`
-    (do pacote) e `erro` (exceção inesperada)."""
+    (do pacote), `erro` (exceção inesperada) e, depois do fim do envio, `enviada` (onde a pasta foi parar) e
+    `lixeira`."""
 
     def __getattr__(self, k):
         return self.get(k)
@@ -1299,8 +1312,10 @@ class Pessoa:
         prj.area = area
         desfazer = rot.instalar()
         erro = None
+        fim_antes = self.base.ultimo_fim
         try:
             fn()
+            self.esperar_fim()  # com o roteiro ainda valendo: o resumo e a caixa do fim do envio
         except Exception as e:  # noqa: BLE001
             erro = f"{type(e).__name__}: {e}"
             traceback.print_exc()
@@ -1316,9 +1331,31 @@ class Pessoa:
             vistos=rot.vistos, perguntas=rot.mensagens, gpkg=gpkg, area=areas[-1] if areas else None,
             erro=erro, folhas=(pac.info(gpkg).get("folhas") if gpkg else None),
             camadas=(pac.camadas(gpkg) if gpkg else []), pasta=self.base._pasta_ativa(),
-            projeto=QgsProject.instance().fileName(),
+            projeto=QgsProject.instance().fileName(), enviada=None, lixeira=False,
         )  # fmt: skip
+        f = self.base.ultimo_fim
+        if f is not None and f is not fim_antes:  # houve o fim do envio: onde a pasta foi parar
+            s["enviada"] = f.onde if not f.lixeira else self._na_lixeira(f.onde)
+            s["lixeira"] = f.lixeira
         return s
+
+    @staticmethod
+    def _na_lixeira(caminho: str) -> Optional[str]:
+        nome = os.path.basename(caminho)
+        itens = sorted(n for n in os.listdir(LIXEIRA) if n.split("-", 1)[-1] == nome) if os.path.isdir(LIXEIRA) else []
+        return os.path.join(LIXEIRA, itens[-1]) if itens else None
+
+    def esperar_fim(self, segundos: float = 30.0) -> None:
+        """Roda o laço de eventos até o fim do envio (agendado por QTimer, com as tentativas de renomear) acabar."""
+        import time
+
+        limite = time.monotonic() + segundos
+        QApplication.processEvents()
+        while self.base._fim is not None and time.monotonic() < limite:
+            QApplication.processEvents()
+            time.sleep(0.02)
+        if self.base._fim is not None:
+            raise AssertionError("o fim do envio não terminou")
 
     def pendrive(self) -> str:
         """A pasta "pendrive" da pessoa (no temporário), onde o Trabalhar offline salva a pasta portátil."""
@@ -1331,13 +1368,13 @@ class Pessoa:
         return self._rodar(prefixo, self.base.trabalhar_offline, levar=levar, destino=destino or self.pendrive())
 
     def devolver(self, prefixo: str, respostas: Sequence[str] = (DEVOLVER,), recusas: Sequence[tuple] = (),
-                 escolher: Sequence[Dict] = (), senha: Optional[str] = None,
-                 abrir_original: bool = True) -> Saida:  # fmt: skip
+                 escolher: Sequence[Dict] = (), senha: Optional[str] = None) -> Saida:  # fmt: skip
         """Clica em Devolver com as respostas do roteiro (ver `Roteiro`). `senha`: a digitada se o Feixe pedir a
-        senha da conta do pacote (máquina com outra conta, ou nenhuma). `abrir_original`: no resumo, Abrir o projeto
-        original (padrão, como a pessoa faria para seguir trabalhando online) ou só Fechar."""
+        senha da conta do pacote (máquina com outra conta, ou nenhuma). Com tudo enviado, vem o fim do envio: o
+        projeto original abre (ou um em branco) e a pasta vai para a Lixeira de mentira; `Saida.enviada` diz onde ela
+        ficou (`lixeira`: se foi para a Lixeira)."""
         return self._rodar(prefixo, self.base.devolver, devolver=respostas, recusas=recusas, escolher=escolher,
-                           senha=senha, abrir_original=abrir_original)  # fmt: skip
+                           senha=senha)  # fmt: skip
 
     def recusas(self, prefixo: str) -> List[str]:
         """Abre o Devolver, clica em Ver nas recusas e lê as frases (na ordem do diálogo, que é a dos índices de

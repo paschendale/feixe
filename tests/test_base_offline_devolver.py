@@ -73,7 +73,10 @@ class _Passos(dv.Passos):
             raise KeyboardInterrupt("o QGIS fechou depois do commit")
         return ["gravou"]
 
-    def voltar_camadas(self):
+    def travar_camadas(self):
+        self.chamadas.append("travar")
+
+    def voltar_camadas(self):  # só a cópia velha
         self.chamadas.append("camadas")
 
     def sincronizar(self):
@@ -95,7 +98,7 @@ def test_base_primeiro_depois_as_cargas_e_estados(tmp_path):
     p = _Passos(_Banco())
     d = dv.devolver_pasta(pasta, p)
     assert d.tipo == dv.DEVOLVIDO and d.base == ["gravou"]
-    assert p.chamadas == ["marca", "base", "camadas", "sinc"]
+    assert p.chamadas == ["marca", "base", "travar", "sinc"]
     dados = portatil.ler(pasta)
     assert dados["estado"] == portatil.DEVOLVIDO and dados["devolvido_em"] and dados["base_gravada_em"]
     assert dados["devolucao"] == p.banco.marcas[UID].devolucao
@@ -137,7 +140,7 @@ def test_queda_depois_do_commit_da_base_nao_grava_de_novo(tmp_path):
     d = dv.devolver_pasta(pasta, p)
     # a marca é desta cópia (mesma devolução): a base não vai de novo, só as cargas
     assert d.tipo == dv.DEVOLVIDO and d.base is None and d.marca is not None
-    assert p.chamadas == ["marca", "camadas", "sinc"]
+    assert p.chamadas == ["marca", "travar", "sinc"]
     assert portatil.ler(pasta)["base_gravada_em"] == "2026-12-15T13:00:00+00:00"
 
 
@@ -154,7 +157,7 @@ def test_rede_cai_nas_cargas_fica_devolvendo_e_continua(tmp_path):
     p.chamadas.clear()
     p.envia = True
     d = dv.devolver_pasta(pasta, p)
-    assert d.tipo == dv.DEVOLVIDO and p.chamadas == ["camadas", "sinc"]
+    assert d.tipo == dv.DEVOLVIDO and p.chamadas == ["travar", "sinc"]
 
 
 def test_terminar_pela_sincronizacao_de_fundo(tmp_path):

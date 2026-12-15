@@ -262,7 +262,10 @@ def test_nenhum_texto_da_tela_usa_o_vocabulario_antigo():
         t.linha_conflitos(2, 2), t.levado("/x/P-levado-2026-12-15", 3), t.conta_do_pacote("u_1"),
         t.pastas_fora(["a"], " em 14/12/2026 às 16:05"), t.pastas_fora(["a", "b"], ""), t.JA_VOLTOU, t.MUDARAM_AGORA,
         t.copia_antiga(" em 14/12/2026 às 16:05", "ESTACAO-1"), t.sem_banco_feixe(), t.ja_tinha_voltado(),
-        t.falta_cargas_ao_abrir(2), t.pasta_devolvida(), t.insumos(2, 2048), t.pendentes_no_levar(2),
+        t.falta_cargas_ao_abrir(2), t.SALVE_PARA_TERMINAR,
+        t.fim_do_envio("/o/P.qgz", True, "/x/P-sincronizado-2026-12-15", True, []),
+        t.fim_do_envio("/o/P.qgz", None, "/x/P-sincronizado-2026-12-15", False, ["a.shp"]),
+        t.insumos(2, 2048), t.pendentes_no_levar(2),
         t.RODAPE_ENVIO, t.ABRIR_OFFLINE, *t.ficam_de_fora(["a"], ["b"], ["c"]),
         t.sem_folhas("X", [], True), t.sem_folhas("X", [("Y", True)], True), t.sem_amostras(None),
     ]  # fmt: skip

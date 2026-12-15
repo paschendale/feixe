@@ -7,7 +7,8 @@ correção no mapa, não deixam a folha pronta para o supervisor. Até a base vo
 
 Estado, no `pacote.json` e no `meta` do workspace da pasta (`pacote.estado`)::
 
-    offline ──(começa a gravar a base)──> devolvendo ──(base gravada e outbox vazia)──> devolvido
+    offline ──(começa a gravar a base)──> devolvendo ──(base gravada e outbox vazia)──> devolvido ──(fim do envio)──>
+        projeto original aberto; pasta `<Projeto>-sincronizado-AAAA-MM-DD`, na Lixeira (ou onde está, se não der)
 
 Campos do `pacote.json` usados aqui: `devolucao` (o id desta tentativa, gravado antes do commit da base e repetido na
 marca do banco), `base_gravada_em` (a base está no banco; daqui em diante só falta a outbox), `devolvido_em` e
@@ -19,6 +20,12 @@ cópia, que caiu entre o commit e a anotação no `pacote.json`, e a base també
 cópia velha da pasta, recusada e marcada devolvida. Item que não saiu da outbox por falha de rede (ou em `erro`, que o
 push tenta até a quinta vez) segura o estado em `devolvendo`; recusa e conflito registrados saem da outbox e contam
 como resolvidos.
+
+Camadas da cópia: gravada a base, elas ficam só para ver (`travar_camadas`), sem trocar a fonte nem gravar o arquivo
+do projeto (trocar a fonte e gravar o projeto na mesma hora derrubava o QGIS no Windows). Devolvida a pasta, o controle
+faz o fim do envio (`fim`): abre o projeto original, que nunca mudou e lê a base, renomeia a pasta para
+`-sincronizado-` e a manda para a Lixeira. A cópia velha (`copia_antiga`) não tem esse fim: as camadas dela voltam a
+ler o banco (`voltar_camadas`) e ela fica onde está.
 
 Puro Python: quem fala com o banco, com o QGIS e com a sincronização é o `Passos` que o controle passa.
 """
@@ -70,8 +77,13 @@ class Passos:
         cópia apareceu."""
         raise NotImplementedError
 
+    def travar_camadas(self) -> None:
+        """A base está no banco: as camadas dela na cópia ficam só para ver (sem trocar a fonte nem gravar o projeto,
+        para nada editado daqui em diante ficar só na pasta); idempotente."""
+        raise NotImplementedError
+
     def voltar_camadas(self) -> None:
-        """As camadas da cópia voltam a ler o banco (sem gravar nada); idempotente."""
+        """Cópia velha: as camadas dela voltam a ler o banco; idempotente."""
         raise NotImplementedError
 
     def sincronizar(self) -> Optional[Dict]:
@@ -131,7 +143,7 @@ def devolver_pasta(pasta: str, passos: Passos, agora: Callable[[], str] = portat
         if not resultado:
             return Desfecho(BASE_PENDENTE)
         dados = _marcar(pasta, passos, estado=portatil.DEVOLVENDO, base_gravada_em=agora())
-    passos.voltar_camadas()
+    passos.travar_camadas()
     return terminar(pasta, passos, agora, base=resultado, marca=m)
 
 
