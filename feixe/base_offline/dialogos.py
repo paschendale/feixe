@@ -14,9 +14,11 @@ from qgis.PyQt.QtGui import QColor, QFont, QPainter, QPen, QPixmap, QPolygonF
 from qgis.PyQt.QtWidgets import (
     QButtonGroup,
     QDialog,
+    QFileDialog,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -56,13 +58,18 @@ def _botao(texto: str, cor: Optional[str] = None) -> QPushButton:
 
 # --- Trabalhar offline ----------------------------------------------------------------------------------------------
 class DialogoLevar(QDialog):
-    """As folhas da área e as camadas de banco achadas no projeto, por conexão, com as feições na área."""
+    """As folhas da área, as camadas de banco achadas no projeto (por conexão, com as feições na área), a pasta onde o
+    trabalho offline vai ser salvo, os insumos que vão junto e o que fica de fora. `verificar(pasta)` diz por que a
+    pasta não serve (texto) ou None; o Levar só fecha o diálogo com uma pasta que serve."""
 
     def __init__(self, parent, atividade: str, folhas: List[str], grupos: List[Tuple[str, List[Tuple[str, str, int]]]],
-                 fora: str, rodape: str):  # fmt: skip
+                 fora: List[str], rodape: str, destino: str = "", insumos: str = "",
+                 verificar: Optional[Callable[[str], Optional[str]]] = None):  # fmt: skip
         super().__init__(parent)
         self.setWindowTitle("Feixe — Trabalhar offline")
         self.setMinimumWidth(560)
+        self.destino = destino
+        self._verificar = verificar
         lay = QVBoxLayout(self)
         lay.addWidget(_rotulo("Área", negrito=True))
         lay.addWidget(_rotulo(f"As folhas da sua fila em {atividade}, com 4 km em volta: {', '.join(folhas)}."))
@@ -75,8 +82,26 @@ class DialogoLevar(QDialog):
                 grade.addWidget(_rotulo(obs, cor="#6A737D"), i, 1)
                 grade.addWidget(QLabel(f"{n:,}".replace(",", ".")), i, 2, Qt.AlignRight)
             lay.addLayout(grade)
-        if fora:
-            lay.addWidget(_rotulo(fora, cor="#6A737D"))
+        if insumos:
+            lay.addWidget(_rotulo(insumos, cor="#444C56"))
+        for frase in fora:
+            lay.addWidget(_rotulo(frase, cor="#6A737D"))
+        lay.addWidget(_rotulo("Salvar o trabalho offline em", negrito=True))
+        linha = QHBoxLayout()
+        self._campo = QLineEdit(destino)
+        self._campo.setReadOnly(True)
+        escolher = QPushButton("Escolher…")
+        escolher.clicked.connect(self._escolher)
+        linha.addWidget(self._campo, 1)
+        linha.addWidget(escolher)
+        lay.addLayout(linha)
+        lay.addWidget(_rotulo(
+            "Uma pasta nova é criada ali, com a cópia do projeto: é ela que você abre no outro computador. Pode ser "
+            "um pendrive.", cor="#6A737D",
+        ))  # fmt: skip
+        self._erro = _rotulo("", cor="#B00020")
+        self._erro.setVisible(False)
+        lay.addWidget(self._erro)
         lay.addWidget(_rotulo(
             "A área não é bloqueada: outras pessoas podem continuar editando no banco. Na volta, o Feixe confere "
             "feição por feição e, se alguém mexeu, pergunta antes de gravar.", cor="#444C56",
@@ -87,10 +112,29 @@ class DialogoLevar(QDialog):
         cancelar = QPushButton("Cancelar")
         levar = _botao("Levar para offline", AZUL)
         cancelar.clicked.connect(self.reject)
-        levar.clicked.connect(self.accept)
+        levar.clicked.connect(self._levar)
         botoes.addWidget(cancelar)
         botoes.addWidget(levar)
         lay.addLayout(botoes)
+
+    def _escolher(self) -> None:
+        pasta = QFileDialog.getExistingDirectory(self, "Salvar o trabalho offline em", self.destino or "")
+        if pasta:
+            self.destino = pasta
+            self._campo.setText(pasta)
+            self._erro.setVisible(False)
+
+    def _levar(self) -> None:
+        motivo = None
+        if not self.destino:
+            motivo = "Escolha a pasta onde salvar o trabalho offline."
+        elif self._verificar is not None:
+            motivo = self._verificar(self.destino)
+        if motivo:
+            self._erro.setText(motivo)
+            self._erro.setVisible(True)
+            return
+        self.accept()
 
 
 # --- Devolver -------------------------------------------------------------------------------------------------------

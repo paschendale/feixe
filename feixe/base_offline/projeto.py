@@ -405,3 +405,22 @@ def nome_do_pacote(projeto: str, pasta: str) -> str:
     stem = re.sub(r"[^A-Za-z0-9_.-]", "_", os.path.splitext(os.path.basename(projeto or "projeto"))[0]) or "projeto"
     agora = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     return os.path.join(pasta, f"{stem}-{agora}.gpkg")
+
+
+def repontar_workspace(velho: str, novo: str, projeto: Optional[QgsProject] = None) -> int:
+    """As camadas que leem o arquivo `velho` (o workspace da máquina) passam a ler `novo` (o da pasta portátil), com o
+    mesmo `layername` e o resto da fonte. É a garantia de que a cópia do projeto não guarda o caminho de `~/.feixe`
+    quando a remontagem do grupo Feixe não roda. Volta quantas trocaram."""
+    projeto = projeto or QgsProject.instance()
+    velho_n = os.path.normcase(os.path.realpath(velho))
+    n = 0
+    for camada in list(projeto.mapLayers().values()):
+        if not isinstance(camada, QgsVectorLayer) or camada.providerType() != "ogr":
+            continue
+        caminho, _, resto = camada.source().partition("|")
+        if not caminho or os.path.normcase(os.path.realpath(caminho)) != velho_n:
+            continue
+        fonte = novo + ("|" + resto if resto else "")
+        camada.setDataSource(fonte, camada.name(), "ogr", _opcoes())
+        n += 1
+    return n

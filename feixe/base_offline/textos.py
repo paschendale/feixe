@@ -6,6 +6,7 @@ Frases curtas de propósito: textos longos não são lidos. Na recusa, o que con
 
 from __future__ import annotations
 
+import os
 import re
 from typing import List, Optional, Tuple
 
@@ -120,3 +121,60 @@ def minha_rotulo(c: Conflito) -> str:
 
 def outra_rotulo(c: Conflito) -> str:
     return "A da outra pessoa (apagada)" if c.outra == APAGADA else "A da outra pessoa"
+
+
+# --- pasta portátil -------------------------------------------------------------------------------------------------
+def tamanho(n: int) -> str:
+    """Bytes em texto curto: "820 KB", "37 MB", "1,4 GB"."""
+    if n >= 1024**3:
+        return f"{n / 1024**3:.1f} GB".replace(".", ",")
+    if n >= 1024**2:
+        return f"{round(n / 1024**2)} MB"
+    return f"{max(1, round(n / 1024))} KB" if n else "0 KB"
+
+
+def insumos(arquivos: int, n_bytes: int) -> str:
+    """No Trabalhar offline: o que vai de insumos de arquivo."""
+    if not arquivos:
+        return "Nenhum insumo de arquivo no projeto: vão o projeto, a base e as suas cargas."
+    return (f"Vão também {_n(arquivos, 'arquivo', 'arquivos')} de insumos do projeto ({tamanho(n_bytes)}), inteiros, "
+            "com o projeto, a base e as suas cargas.")  # fmt: skip
+
+
+def ficam_de_fora(servicos: List[str], faltando: List[str], memoria: List[str]) -> List[str]:
+    """No Trabalhar offline: as camadas que não vão na pasta, uma frase por motivo."""
+    saida = []
+    if servicos:
+        saida.append(f"Precisam de internet (serviços online, ficam como estão): {_lista(servicos)}.")
+    if faltando:
+        saida.append(f"Não estão no disco e não vão: {_lista(faltando)}.")
+    if memoria:
+        saida.append(f"Camadas temporárias, que o QGIS não grava: {_lista(memoria)}.")
+    return saida
+
+
+def pendentes_no_levar(n: int) -> str:
+    return (f"{_n(n, 'alteração ainda não chegou', 'alterações ainda não chegaram')} ao banco; "
+            f"{'vai junto' if n == 1 else 'vão junto'} e o Feixe não as aplica duas vezes.")  # fmt: skip
+
+
+def levado(pasta: str, camadas: int) -> str:
+    return (f"Trabalho offline pronto em {os.path.basename(pasta)}, com {_n(camadas, 'camada', 'camadas')} de banco "
+            "no pacote. O projeto aberto agora é a cópia da pasta. Para trabalhar em outro computador, feche o "
+            "projeto e leve a pasta inteira.")  # fmt: skip
+
+
+def conta_do_pacote(conta: str) -> str:
+    return f"Trabalho offline da conta {conta}: a conta deste computador não muda."
+
+
+def pastas_fora(nomes: List[str], quando: str) -> str:
+    """Ao abrir o projeto de origem com pastas offline que ainda não voltaram (aviso, sem travar nada)."""
+    if len(nomes) == 1:
+        return (f"Este projeto tem um trabalho offline que ainda não voltou ao banco: a pasta {nomes[0]}"
+                f"{quando}.")  # fmt: skip
+    return (f"Este projeto tem {len(nomes)} trabalhos offline que ainda não voltaram ao banco: as pastas "
+            f"{_lista(nomes)}.")  # fmt: skip
+
+
+ABRIR_OFFLINE = "Abrir o trabalho offline"
