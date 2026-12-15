@@ -283,7 +283,8 @@ class BaseOffline:
             return
         e = self._estado
         if not e["gpkg"]:
-            barra.mostrar_base("online", "")
+            # Levar trabalho só para quem o supervisor liberou (Equipe); Enviar edições nunca depende disso.
+            barra.mostrar_base("online" if self.p.pode_levar() else None, "")
             return
         barra.mostrar_base("pronto" if e["pronto"] else "offline",
                            textos.etiqueta_offline(e["folhas"], e["alteracoes"], e["recusas"]))  # fmt: skip
@@ -430,6 +431,14 @@ class BaseOffline:
         if self.p.pacote_ativo() is not None:
             self._avisar("Este projeto já é um trabalho levado. Para levar outro, abra o projeto original.", Qgis.Info,
                          10)  # fmt: skip
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            recusa = self.p.conferir_permissao_levar()  # de novo no banco: o supervisor pode ter tirado há pouco
+        finally:
+            QApplication.restoreOverrideCursor()
+        if recusa:
+            self._avisar(recusa, Qgis.Warning, 10)
             return
         cbs = prj.camadas_de_banco()
         if not cbs:
