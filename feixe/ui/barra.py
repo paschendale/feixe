@@ -653,10 +653,20 @@ class DialogoCredenciais(QDialog):
     """Só o que o usuário precisa informar: matrícula (usuário do banco) e senha. O resto vem do build.
 
     Em dev (`listar_contas` dado), um seletor "Entrar como" com as contas do banco de dev, nome e papel: escolher uma
-    preenche o usuário; a senha salva vem preenchida, porque as contas de teste têm todas a mesma."""
+    preenche o usuário; a senha salva vem preenchida, porque as contas de teste têm todas a mesma.
+
+    Com `conta_fixa` (pacote portátil aberto), a conta vem preenchida e não se troca: só a senha dela, testada e
+    guardada pelo plugin só na memória."""
 
     def __init__(
-        self, amb: Ambiente, usuario_atual: str, testar, parent=None, listar_contas=None, senha_atual: str = ""
+        self,
+        amb: Ambiente,
+        usuario_atual: str,
+        testar,
+        parent=None,
+        listar_contas=None,
+        senha_atual: str = "",
+        conta_fixa: bool = False,
     ):
         super().__init__(parent)
         self.setWindowTitle("Feixe: usuário e senha")
@@ -692,8 +702,16 @@ class DialogoCredenciais(QDialog):
         self.msg = QLabel("Use o mesmo usuário e senha do banco de dados cartográfico.")
         self.msg.setWordWrap(True)
         form.addRow(self.msg)
+        if conta_fixa:
+            self.setWindowTitle("Feixe: senha da conta do pacote")
+            self.ed_usuario.setReadOnly(True)
+            self.ed_senha.setFocus()
+            self.msg.setText(
+                "Este projeto foi levado com a conta acima. Informe a senha dela para falar com o banco: ela fica só "
+                "enquanto o QGIS estiver aberto e não é guardada neste computador."
+            )
         botoes = QDialogButtonBox()
-        self.bt_ok = botoes.addButton("Testar e salvar", QDialogButtonBox.AcceptRole)
+        self.bt_ok = botoes.addButton("Testar" if conta_fixa else "Testar e salvar", QDialogButtonBox.AcceptRole)
         botoes.addButton(QDialogButtonBox.Cancel)
         botoes.accepted.connect(self._ao_aceitar)
         botoes.rejected.connect(self.reject)

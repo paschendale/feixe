@@ -24,7 +24,7 @@ from qgis.PyQt.QtCore import QObject, Qt, pyqtSignal
 from qgis.PyQt.QtWidgets import QApplication, QFileDialog, QMessageBox, QProgressDialog
 
 from ..core import camadas as feixe_camadas
-from ..core import config, log
+from ..core import log
 from ..core.dados.local import base as lbase
 from ..core.dados.local import grupos as lgrupos
 from . import banco, dialogos, registro, textos
@@ -58,8 +58,7 @@ class BaseOffline:
         self.iface.messageBar().pushMessage("Feixe", texto, nivel, segundos)
 
     def _usuario(self) -> str:
-        cred = config.credenciais(self.amb)
-        return cred[0] if cred else "sem_conta"
+        return self.p.conta_efetiva() or "sem_conta"
 
     def gpkg_ativo(self) -> Optional[str]:
         prop = prj.ler_propriedade()
@@ -70,7 +69,9 @@ class BaseOffline:
         return QgsProject.instance().mapLayer(c.layer_id)
 
     def _params(self, conexoes: List[Dict], perguntar: bool = True) -> Optional[Dict[str, Dict]]:
-        cred = config.credenciais(self.amb)
+        # Conta efetiva (a do pacote portátil aberto, senão a da máquina). Perguntando (Devolver, na thread principal),
+        # a senha da conta do pacote que falta é pedida pelo diálogo do Feixe; em segundo plano, nunca.
+        cred = self.p.credenciais_efetivas(pedir=perguntar)
         saida = {}
         for c in conexoes:
             chave = prj.chave_conexao(c)
@@ -201,7 +202,7 @@ class BaseOffline:
     def _sincronizar_antes(self) -> None:
         """Traz da CCAR a fila de agora (uma folha atribuída há pouco ainda não chegou ao workspace) e deixa o Feixe
         montar as camadas de uma atividade nova. Sem rede, segue com o que já está no computador."""
-        if config.credenciais(self.amb) is None or self.p.motivo_bloqueio():
+        if self.p.credenciais_efetivas() is None or self.p.motivo_bloqueio():
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:

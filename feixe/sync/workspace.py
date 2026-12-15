@@ -409,9 +409,17 @@ class Workspace:
             ws._preparar()
         return ws
 
-    def fechar(self) -> None:
+    def fechar(self, checkpoint: bool = False) -> None:
+        """Fecha a conexão do plugin. `checkpoint`: antes, passa o WAL para o arquivo principal e zera o `-wal`
+        (`wal_checkpoint(TRUNCATE)`), para a pasta poder ser copiada ou levada (pacote portátil). Espera leitores de
+        outro programa (o OGR das camadas) só uns segundos; o que sobrar no `-wal` o SQLite passa ao arquivo quando a
+        última conexão fechar."""
         with self._trava:
             if self._conn is not None:
+                if checkpoint:
+                    with contextlib.suppress(sqlite3.Error):
+                        self._conn.execute("PRAGMA busy_timeout=2000")
+                        self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
                 self._conn.close()
                 self._conn = None
 

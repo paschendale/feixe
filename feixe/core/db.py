@@ -21,13 +21,19 @@ import psycopg2
 import psycopg2.extensions
 import psycopg2.extras
 
-from . import config
+from . import conta as contamod
 from .ambiente import Ambiente
 from .dados import ExecutorPg
 
 
 class SemCredencial(Exception):
     pass
+
+
+class SemSenhaDoPacote(SemCredencial, ConnectionError):
+    """Pacote portátil aberto com uma conta que não é a da máquina, e a senha dela ainda não foi informada nesta
+    sessão. Conta como "sem conexão" (`ConnectionError`): a execução segue pelo workspace, como offline, e nada
+    pede senha fora da thread principal."""
 
 
 def ccar_simulada_fora(amb: Ambiente) -> bool:
@@ -52,6 +58,8 @@ def conninfo(amb: Ambiente, usuario: str = None, senha: str = None, timeout_cone
     if usuario is None:
         cred = _credencial(amb)
         if not cred:
+            if contamod.atual.pacote is not None:
+                raise SemSenhaDoPacote(f"falta a senha da conta {contamod.atual.pacote.conta} do pacote portátil")
             raise SemCredencial("usuário e senha ainda não configurados")
         usuario, senha = cred
     partes = {
@@ -76,13 +84,15 @@ _cred_cache: dict = {}
 
 
 def _credencial(amb: Ambiente):
-    """Credencial do Authentication Manager, lida uma vez (cada leitura decifra a configuração)."""
-    if amb.nome not in _cred_cache:
-        cred = config.credenciais(amb)
+    """A credencial da conta efetiva (`core.conta`): a da máquina, do Authentication Manager, ou a do pacote portátil
+    aberto. Lida uma vez por conta efetiva (cada leitura do Authentication Manager decifra a configuração)."""
+    chave = (amb.nome, contamod.atual.pacote)
+    if chave not in _cred_cache:
+        cred = contamod.atual.credenciais(amb)
         if not cred:
             return None
-        _cred_cache[amb.nome] = cred
-    return _cred_cache[amb.nome]
+        _cred_cache[chave] = cred
+    return _cred_cache[chave]
 
 
 class _Pool:
