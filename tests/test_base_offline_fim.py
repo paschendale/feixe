@@ -27,7 +27,17 @@ def _arquivo(caminho, conteudo=b"x", mtime=None):
 
 
 # --- o nome ---------------------------------------------------------------------------------------------------------
-def test_nome_sincronizado_troca_levado_pela_data_do_envio(tmp_path):
+def test_nome_sincronizado_troca_offline_pela_data_do_envio(tmp_path):
+    pasta = _mkdir(tmp_path / "Hidrografia - Offline - 2026-12-10")
+    assert portatil.nome_sincronizado(pasta, DIA) == str(tmp_path / "Hidrografia - Sincronizado - 2026-12-15")
+    pasta2 = _mkdir(tmp_path / "Hidrografia - Offline - 2026-12-10 (3)")
+    _mkdir(tmp_path / "Hidrografia - Sincronizado - 2026-12-15")
+    assert portatil.nome_sincronizado(pasta2, DIA) == str(tmp_path / "Hidrografia - Sincronizado - 2026-12-15 (2)")
+    ja = _mkdir(tmp_path / "Hidrografia - Sincronizado - 2026-12-14 (2)")
+    assert portatil.nome_sincronizado(ja, DIA) == ja
+
+
+def test_nome_sincronizado_do_padrao_antigo_continua(tmp_path):
     pasta = _mkdir(tmp_path / "Meu Projeto-levado-2026-12-10")
     assert portatil.nome_sincronizado(pasta, DIA) == str(tmp_path / "Meu Projeto-sincronizado-2026-12-15")
     pasta2 = _mkdir(tmp_path / "Meu Projeto-levado-2026-12-10-3")
@@ -36,7 +46,9 @@ def test_nome_sincronizado_troca_levado_pela_data_do_envio(tmp_path):
 
 def test_nome_sincronizado_fora_do_padrao_ganha_o_sufixo(tmp_path):
     pasta = _mkdir(tmp_path / "projeto offline do feixe")
-    assert portatil.nome_sincronizado(pasta, DIA) == str(tmp_path / "projeto offline do feixe-sincronizado-2026-12-15")
+    assert portatil.nome_sincronizado(pasta, DIA) == str(
+        tmp_path / "projeto offline do feixe - Sincronizado - 2026-12-15"
+    )
 
 
 def test_nome_sincronizado_que_ja_existe_ganha_numero(tmp_path):

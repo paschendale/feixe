@@ -1,7 +1,7 @@
-"""A pasta portátil do Trabalhar offline: o `feixe/pacote.json`, os caminhos dentro da pasta, a cópia do workspace e a
+"""A pasta portátil do Modo Offline: o `feixe/pacote.json`, os caminhos dentro da pasta, a cópia do workspace e a
 validação ao abrir a pasta em qualquer computador.
 
-Layout da pasta (a escolhida, se vazia, ou `<Projeto>-levado-<AAAA-MM-DD>[-N]/` dentro dela)::
+Layout da pasta (sempre uma pasta nova `<Atividade> - Offline - <AAAA-MM-DD>[ (N)]/` dentro do local escolhido)::
 
     <Projeto>.qgz              cópia do projeto, com caminhos relativos
     feixe/pacote.json          o que é a pasta (este módulo)
@@ -29,8 +29,6 @@ import sqlite3
 import urllib.request
 import uuid as uuidmod
 from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
-
-from .pastas import nome_seguro
 
 PASTA_FEIXE = "feixe"
 ARQUIVO = "pacote.json"
@@ -89,36 +87,57 @@ def pasta_do_projeto(arquivo_projeto: str) -> Optional[str]:
     return pasta if os.path.isfile(caminhos(pasta).json) else None
 
 
-def nome_pasta(destino: str, projeto: str, data: Optional[dt.date] = None) -> str:
-    """O caminho de uma pasta nova `<Projeto>-levado-<AAAA-MM-DD>` em `destino`, com `-2`, `-3`... se já existir.
-    `projeto`: o arquivo (ou o nome) do projeto."""
-    stem = os.path.splitext(os.path.basename(projeto or ""))[0] or "projeto"
-    base = f"{nome_seguro(stem)}-levado-{(data or dt.date.today()).strftime('%Y-%m-%d')}"
+# O nome da pasta: `<Atividade> - Offline - AAAA-MM-DD`; enviada, `<Atividade> - Sincronizado - AAAA-MM-DD`.
+OFFLINE_NO_NOME = "Offline"
+SINCRONIZADO_NO_NOME = "Sincronizado"
+_INVALIDOS = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+
+
+def limpar_nome(nome: str) -> str:
+    """Um nome que vale como pasta no Windows: os caracteres proibidos (`<>:"/\\|?*`) viram espaço, espaços repetidos
+    viram um só, e saem os espaços e pontos das pontas."""
+    return re.sub(r"\s+", " ", _INVALIDOS.sub(" ", nome or "")).strip(" .")
+
+
+def titulo_pasta(atividades: Iterable[str], projeto: str) -> str:
+    """O começo do nome da pasta: a atividade, quando é uma só; com mais de uma (ou nenhuma), o nome do projeto QGIS
+    (`projeto`: o arquivo ou o nome)."""
+    distintas = []
+    for a in atividades or []:
+        a = limpar_nome(a)
+        if a and a not in distintas:
+            distintas.append(a)
+    if len(distintas) == 1:
+        return distintas[0]
+    return limpar_nome(os.path.splitext(os.path.basename(projeto or ""))[0]) or "Projeto"
+
+
+def _livre(pai: str, base: str) -> str:
+    """`base`, ou `base (2)`, `base (3)`... o primeiro nome que ainda não existe em `pai`."""
     nome, i = base, 2
-    while os.path.lexists(os.path.join(destino, nome)):
-        nome, i = f"{base}-{i}", i + 1
-    return os.path.join(os.path.abspath(destino), nome)
+    while os.path.lexists(os.path.join(pai, nome)):
+        nome, i = f"{base} ({i})", i + 1
+    return os.path.join(os.path.abspath(pai), nome)
 
 
-# Arquivos que o sistema põe sozinho numa pasta e que não a fazem "não vazia".
+def nome_pasta(destino: str, projeto: str, data: Optional[dt.date] = None,
+               atividades: Optional[Iterable[str]] = None) -> str:  # fmt: skip
+    """O caminho de uma pasta nova `<Atividade> - Offline - AAAA-MM-DD` em `destino` (data local), com ` (2)`,
+    ` (3)`... se já existir. Mais de uma atividade (ou nenhuma): o nome do projeto no lugar dela (`titulo_pasta`)."""
+    dia = (data or dt.date.today()).strftime("%Y-%m-%d")
+    return _livre(destino, f"{titulo_pasta(atividades or [], projeto)} - {OFFLINE_NO_NOME} - {dia}")
+
+
+# Arquivos que o sistema põe sozinho numa pasta: não contam como arquivo alterado nela.
 ARQUIVOS_DO_SISTEMA = frozenset({".ds_store", "thumbs.db", "desktop.ini"})
 
 
-def pasta_vazia(caminho: str) -> bool:
-    """True se `caminho` é uma pasta sem nada dentro (além dos arquivos que o sistema põe sozinho)."""
-    try:
-        return all(n.casefold() in ARQUIVOS_DO_SISTEMA for n in os.listdir(caminho))
-    except OSError:
-        return False
-
-
-def pasta_final(escolhida: str, projeto: str, data: Optional[dt.date] = None) -> str:
-    """Onde o trabalho levado fica, para a pasta que a pessoa escolheu: a própria pasta, se está vazia ou ainda não
-    existe; senão uma pasta nova `<Projeto>-levado-<AAAA-MM-DD>[-N]` dentro dela (`nome_pasta`)."""
-    escolhida = os.path.abspath(escolhida)
-    if not os.path.lexists(escolhida) or (os.path.isdir(escolhida) and pasta_vazia(escolhida)):
-        return escolhida
-    return nome_pasta(escolhida, projeto, data)
+def pasta_final(escolhida: str, projeto: str, data: Optional[dt.date] = None,
+                atividades: Optional[Iterable[str]] = None) -> str:  # fmt: skip
+    """Onde o trabalho fica, para o local que a pessoa escolheu: sempre uma pasta nova `<Atividade> - Offline -
+    AAAA-MM-DD` dentro dele (`nome_pasta`), mesmo vazio, para o nome dizer o que é a pasta. O local que ainda não
+    existe é criado junto."""
+    return nome_pasta(os.path.abspath(escolhida), projeto, data, atividades)
 
 
 def agora_iso() -> str:
@@ -126,8 +145,12 @@ def agora_iso() -> str:
 
 
 # --- o fim do envio: o nome da pasta enviada e os arquivos alterados nela -------------------------------------------
+_OFFLINE = re.compile(r"^(?P<base>.+) - Offline - \d{4}-\d{2}-\d{2}(?: \(\d+\))?$")
+_SINCRONIZADO = re.compile(r" - Sincronizado - \d{4}-\d{2}-\d{2}(?: \(\d+\))?$")
+# O padrão de antes (`<Projeto>-levado-AAAA-MM-DD[-N]` → `<Projeto>-sincronizado-AAAA-MM-DD[-N]`), para as pastas
+# feitas com ele.
 _LEVADO = re.compile(r"^(?P<base>.+)-levado-\d{4}-\d{2}-\d{2}(?:-\d+)?$")
-_SINCRONIZADO = re.compile(r"-sincronizado-\d{4}-\d{2}-\d{2}(?:-\d+)?$")
+_SINCRONIZADO_ANTIGO = re.compile(r"-sincronizado-\d{4}-\d{2}-\d{2}(?:-\d+)?$")
 
 
 def raiz(pasta: str) -> bool:
@@ -149,22 +172,27 @@ def data_local(iso: Optional[str]) -> dt.date:
 
 
 def nome_sincronizado(pasta: str, data: dt.date) -> str:
-    """O caminho novo da pasta enviada: `<Projeto>-levado-AAAA-MM-DD[-N]` vira `<Projeto>-sincronizado-AAAA-MM-DD`
-    (a data do envio); um nome fora desse padrão (a pasta vazia que a pessoa escolheu) ganha `-sincronizado-AAAA-MM-DD`
-    no fim. Com `-2`, `-3`... se já existir. Pasta que já se chama `-sincronizado-` (ou raiz de unidade) fica como
-    está."""
+    """O caminho novo da pasta enviada, com a data do envio: `<Atividade> - Offline - AAAA-MM-DD[ (N)]` vira
+    `<Atividade> - Sincronizado - AAAA-MM-DD`; o padrão antigo `<Projeto>-levado-AAAA-MM-DD[-N]` vira
+    `<Projeto>-sincronizado-AAAA-MM-DD`; qualquer outro nome ganha ` - Sincronizado - AAAA-MM-DD` no fim. Se o nome já
+    existe, ` (2)`, ` (3)`... (`-2`, `-3`... no padrão antigo). Pasta que já está sincronizada (ou raiz de unidade)
+    fica como está."""
     pasta = os.path.abspath(pasta)
     if raiz(pasta):
         return pasta
     pai, nome = os.path.split(pasta)
-    if _SINCRONIZADO.search(nome):
+    if _SINCRONIZADO.search(nome) or _SINCRONIZADO_ANTIGO.search(nome):
         return pasta
-    m = _LEVADO.match(nome)
-    base = f"{m.group('base') if m else nome}-sincronizado-{data.strftime('%Y-%m-%d')}"
-    novo, i = base, 2
-    while os.path.lexists(os.path.join(pai, novo)):
-        novo, i = f"{base}-{i}", i + 1
-    return os.path.join(pai, novo)
+    dia = data.strftime("%Y-%m-%d")
+    antigo = _LEVADO.match(nome)
+    if antigo:
+        base = f"{antigo.group('base')}-sincronizado-{dia}"
+        novo, i = base, 2
+        while os.path.lexists(os.path.join(pai, novo)):
+            novo, i = f"{base}-{i}", i + 1
+        return os.path.join(pai, novo)
+    m = _OFFLINE.match(nome)
+    return _livre(pai, f"{m.group('base') if m else nome} - {SINCRONIZADO_NO_NOME} - {dia}")
 
 
 # Arquivos que o QGIS, o GDAL ou o sistema criam sozinhos ao lado dos dados: não contam como arquivo novo.
@@ -295,7 +323,7 @@ def ler(pasta: str) -> Dict[str, Any]:
         raise PacoteInvalido("o arquivo de controle está danificado. Copie a pasta inteira de novo",
                              f"{c.json}: {e}") from e  # fmt: skip
     if not isinstance(dados, dict) or not dados.get("uuid"):
-        raise PacoteInvalido('ela não foi criada pelo "Levar trabalho"', f"{c.json} sem uuid")
+        raise PacoteInvalido('ela não foi criada pelo "Modo Offline"', f"{c.json} sem uuid")
     return dados
 
 
