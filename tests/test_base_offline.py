@@ -179,36 +179,63 @@ def test_pacote_manifesto_retrato_e_escolhas(tmp_path):
 def test_textos_da_barra_e_do_envio():
     from feixe.base_offline import textos as t
 
-    assert t.etiqueta_offline(4, 37) == "Trabalho levado · 4 folhas · 37 edições"
-    assert t.etiqueta_offline(1, 1, 2) == "Trabalho levado · 1 folha · 1 edição · 2 não aceitas"
+    assert t.etiqueta_offline(1, 23, 2) == "Modo Offline · 1 folha · 23 edições · 2 cargas concluídas"
+    assert t.etiqueta_offline(4, 1, 1) == "Modo Offline · 4 folhas · 1 edição · 1 carga concluída"
+    assert t.etiqueta_offline(2, 0, 0) == "Modo Offline · 2 folhas · 0 edições · 0 cargas concluídas"
+    assert t.etiqueta_offline(1, 1, 0, 2) == "Modo Offline · 1 folha · 1 edição · 0 cargas concluídas · 2 não aceitas"
     assert t.devolvido(37, 4) == "Enviado: 37 edições em 4 camadas."
-    assert t.botao_devolver(37) == "Enviar 37 edições"
-    assert t.botao_devolver(1) == "Enviar 1 edição"
-    assert t.botao_devolver(0) == "Encerrar"
+    assert t.botao_devolver(23) == "Sim, enviar 23 edições"
+    assert t.botao_devolver(1) == "Sim, enviar 1 edição"
+    assert t.botao_devolver(0) == "Sim, encerrar" == t.ENCERRAR
     assert t.botao_escolher(1) == "Escolher versão" and t.botao_escolher(2) == "Escolher 2 versões"
     assert t.botao_resolver(1) == "Resolver 1 edição" and t.botao_resolver(3) == "Resolver 3 edições"
     assert t.no_banco(0, 0) == ""
     assert t.no_banco(2, 0) == "2 mudaram, sem problema"
     assert t.no_banco(2, 1) == "1 para decidir"
-    assert t.subtitulo_envio(" em 14/12/2026 às 16:05", "u_2") == "Levado em 14/12/2026 às 16:05 · enviando como u_2"
-    assert t.subtitulo_envio(" em 14/12/2026 às 16:05") == "Levado em 14/12/2026 às 16:05"
+    assert t.subtitulo_envio(" em 14/12/2026 às 16:05", "u_2") == (
+        "Modo Offline desde 14/12/2026 às 16:05 · enviando como u_2"
+    )
+    assert t.subtitulo_envio(" em 14/12/2026 às 16:05") == "Modo Offline desde 14/12/2026 às 16:05"
     assert t.grava_com(None) == ""
     # nomes antigos continuam valendo
-    assert t.TRABALHAR == t.LEVAR == "Levar trabalho" and t.DEVOLVER == t.ENVIAR == "Enviar edições"
+    assert t.TRABALHAR == t.LEVAR == "Modo Offline" and t.DEVOLVER == t.ENVIAR == "Enviar edições"
 
 
-def test_frase_no_lugar_da_tabela_do_envio():
+def test_textos_da_entrada_no_modo_offline():
+    pares = [("Hidrografia", "2530-1"), ("Hidrografia", "2530-2")]
+    assert textos.converter(pares) == (
+        "As seguintes atividades serão convertidas para trabalho offline: Hidrografia – 2530-1, Hidrografia – 2530-2"
+    )
+    assert textos.atividades_folhas([("ADE", "Lote livre 3")]) == "ADE – Lote livre 3"
+    assert textos.onde_fica("/m/Hidrografia - Offline - 2026-12-15") == (
+        'Vai ser criada a pasta "Hidrografia - Offline - 2026-12-15" neste local.'
+    )
+    assert textos.ONDE_SALVAR == "Selecione um local para salvar o projeto offline:"
+
+
+def test_textos_do_envio_com_e_sem_o_original():
+    com = textos.inicio_envio("C:\\Projetos\\projeto.qgz")
+    assert com == (
+        "O envio das edições vai sincronizar o trabalho com as bases de dados da CCAR e abrir o projeto original "
+        '"C:\\Projetos\\projeto.qgz". Este projeto offline será excluído.'
+    )
+    sem = textos.inicio_envio("")
+    assert "O projeto original não está neste computador: um projeto em branco vai abrir." in sem
+    assert sem.endswith("Este projeto offline será excluído.")
+    assert textos.inicio_envio(None) == "O envio das edições vai sincronizar o trabalho com as bases de dados da CCAR."
+    assert textos.concluidas_na_sessao(3) == "Foram concluídas 3 cargas de trabalho nesta sessão."
+    assert textos.concluidas_na_sessao(1) == "Foi concluída 1 carga de trabalho nesta sessão."
+    assert textos.concluidas_na_sessao(0) == "Nenhuma carga de trabalho foi concluída nesta sessão."
+    assert textos.CERTEZA == "Tem certeza de que quer concluir a sessão de trabalho offline?"
+
+
+def test_coluna_mudaram_na_base_vazia():
     from feixe.base_offline import textos as t
 
     uma = [("lml_nome_local_p", "2", "1", "0", ""), ("lml_limite_l", "–", "–", "–", "só leitura")]
-    assert t.frase_envio(uma) == "3 edições em lml_nome_local_p. Nada mudou na base depois que você levou o trabalho."
     assert t.coluna_base_vazia(uma)
-    nada = [("a", "0", "0", "0", ""), ("b", "0", "0", "0", "")]
-    assert t.frase_envio(nada).startswith("Nenhuma edição para enviar.")
-    duas = [("a", "1", "0", "0", ""), ("b", "0", "0", "1", "")]
-    assert t.frase_envio(duas) is None and t.coluna_base_vazia(duas)
     mudou = [("a", "1", "0", "0", "2 mudaram, sem problema")]
-    assert t.frase_envio(mudou) is None and not t.coluna_base_vazia(mudou)
+    assert not t.coluna_base_vazia(mudou)
 
 
 def test_pergunta_do_conflito_e_frase_da_recusa():
@@ -216,7 +243,7 @@ def test_pergunta_do_conflito_e_frase_da_recusa():
 
     c = d.Conflito(1, "1", d.ALTERADA, d.ALTERADA)
     assert t.pergunta_conflito(c, "hid_massa_dagua_a") == (
-        "Esta feição de hid_massa_dagua_a mudou na base depois que você levou o trabalho. Qual versão fica?"
+        "Esta feição de hid_massa_dagua_a mudou na base depois que você entrou no Modo Offline. Qual versão fica?"
     )
     assert "foi apagada na base" in t.pergunta_conflito(d.Conflito(1, "1", d.ALTERADA, d.APAGADA), "x")
     assert "Você apagou" in t.pergunta_conflito(d.Conflito(1, "1", d.APAGADA, d.ALTERADA), "x")
@@ -248,7 +275,9 @@ def test_linhas_do_envio_no_singular_e_no_plural():
     assert textos.linha_recusas(1, 1) == '1 edição não aceita. Clique em "Resolver".'
     assert textos.linha_recusas(3, 2) == '2 edições não aceitas. Clique em "Resolver".'
     assert textos.linha_recusas(2, 0) == "Resolvido."
-    assert textos.linha_conflitos(1, 1) == "1 feição para decidir: ela mudou na base depois que você levou o trabalho."
+    assert textos.linha_conflitos(1, 1) == (
+        "1 feição para decidir: ela mudou na base depois que você entrou no Modo Offline."
+    )
     assert textos.linha_conflitos(3, 2).startswith("2 feições para decidir")
     assert textos.linha_conflitos(3, 0) == "3 versões escolhidas."
     assert textos.linha_conflitos(1, 0) == "Versão escolhida."
@@ -259,29 +288,32 @@ def test_nenhum_texto_da_tela_usa_o_vocabulario_antigo():
 
     frases = [
         t.etiqueta_offline(2, 3, 1), t.devolvido(3, 1), t.botao_devolver(0), t.linha_recusas(2, 1),
-        t.linha_conflitos(2, 2), t.levado("/x/P-levado-2026-12-15", 3), t.conta_do_pacote("u_1"),
+        t.linha_conflitos(2, 2), t.levado("/x/Pasta", 3), t.conta_do_pacote("u_1"),
         t.pastas_fora(["a"], " em 14/12/2026 às 16:05"), t.pastas_fora(["a", "b"], ""), t.JA_VOLTOU, t.MUDARAM_AGORA,
         t.copia_antiga(" em 14/12/2026 às 16:05", "ESTACAO-1"), t.sem_banco_feixe(), t.ja_tinha_voltado(),
         t.falta_cargas_ao_abrir(2), t.SALVE_PARA_TERMINAR,
-        t.fim_do_envio("/o/P.qgz", True, "/x/P-sincronizado-2026-12-15", True, []),
-        t.fim_do_envio("/o/P.qgz", None, "/x/P-sincronizado-2026-12-15", False, ["a.shp"]),
+        t.fim_do_envio("/o/P.qgz", True, "/x/H - Sincronizado - 2026-12-15", True, []),
+        t.fim_do_envio("/o/P.qgz", None, "/x/H - Sincronizado - 2026-12-15", False, ["a.shp"]),
         t.insumos(2, 2048), t.pendentes_no_levar(2),
         t.RODAPE_ENVIO, t.ABRIR_OFFLINE, *t.ficam_de_fora(["a"], ["b"], ["c"]),
         t.sem_folhas("X", [], True), t.sem_folhas("X", [("Y", True)], True), t.sem_amostras(None),
+        t.concluidas_na_sessao(2), t.linha_conflitos(1, 1), t.subtitulo_envio(" em 14/12/2026 às 16:05"),
+        t.onde_fica("/m/Pasta"),
     ]  # fmt: skip
     for f in frases:
-        baixo = f.lower()
-        for proibido in ("offline", "devolv", "banco", "pacote", "insumo", "voltar ao", "transação", "gatilho"):
+        baixo = f.lower().replace("modo offline", "")  # o nome do recurso é a única forma de "offline" na tela
+        for proibido in ("offline", "devolv", "banco", "pacote", "insumo", "voltar ao", "transação", "gatilho",
+                         "levad", "levar trabalho", "levou"):  # fmt: skip
             assert proibido not in baixo, (proibido, f)
 
 
-def test_base_offline_desligada_no_build_e_ligada_so_pela_chave_local(monkeypatch):
+def test_base_offline_ligada_no_build_e_a_chave_local_so_dispensa_a_permissao(monkeypatch):
     import sys
     import types
 
     from feixe.core import recursos
 
-    assert recursos.BASE_OFFLINE is False  # a homologação sai desligada para todo mundo
+    assert recursos.BASE_OFFLINE is True  # liberada: aparece para quem o supervisor liberou na Equipe
     valores_locais: dict = {}
 
     class Settings:
@@ -292,11 +324,15 @@ def test_base_offline_desligada_no_build_e_ligada_so_pela_chave_local(monkeypatc
     core.QgsSettings = Settings
     monkeypatch.setitem(sys.modules, "qgis", types.ModuleType("qgis"))
     monkeypatch.setitem(sys.modules, "qgis.core", core)
-    assert recursos.base_offline() is False
-    assert recursos.todos()["base_offline"] is False
+    assert recursos.base_offline() is True and recursos.todos()["base_offline"] is True
+    assert recursos.levar_sem_permissao() is False  # o build não dispensa a permissão
     valores_locais["feixe/recursos/base_offline"] = True
+    assert recursos.base_offline() is True and recursos.levar_sem_permissao() is True
+    # Um build com o recurso desligado: só a chave local o liga.
+    monkeypatch.setattr(recursos, "BASE_OFFLINE", False)
     assert recursos.base_offline() is True
-    assert recursos.todos()["base_offline"] is True
+    valores_locais.clear()
+    assert recursos.base_offline() is False and recursos.todos()["base_offline"] is False
 
 
 def test_sem_folhas_diz_onde_ha_folhas_e_o_que_fazer():
@@ -304,7 +340,7 @@ def test_sem_folhas_diz_onde_ha_folhas_e_o_que_fazer():
     assert nada.startswith("Sua fila está vazia em Nome local. Peça uma folha ao supervisor")
     fora = textos.sem_folhas("Nome local", [("Posição geográfica de localidade", False)], True)
     assert fora.startswith("Suas folhas estão em Posição geográfica de localidade. Faça assim: 1)")
-    assert "Carregar as camadas do Feixe" in fora and '3) "Levar trabalho"' in fora
+    assert "Carregar as camadas do Feixe" in fora and '3) "Modo Offline"' in fora
     trocar = textos.sem_folhas("Nome local", [("Localidades", True), ("Hidrografia", True)], True)
     assert trocar.startswith("Sem folhas em Nome local. Troque para Localidades no botão da atividade")
     assert "Ligue o modo Executar, escolha Localidades" in textos.sem_folhas(None, [("Localidades", True)], False)

@@ -12,7 +12,8 @@ do CQ. A área em si (a união, com 4 km em volta) é feita no QGIS (`base_offli
 
 from __future__ import annotations
 
-from typing import Dict, List
+import datetime as dt
+from typing import Dict, List, Optional
 
 from . import SQL_ABERTAS, rotulo
 
@@ -60,3 +61,28 @@ def folhas_da_fila(ex, atividades: List[int], cq: bool = False) -> List[Dict]:
         if geoms:
             saida.append({"id_lote": f["id_lote"], "folha": f["folha"], "geoms": geoms})
     return saida
+
+
+def _iso_gpkg(iso: str) -> str:
+    """Uma hora ISO qualquer no formato em que o workspace grava `concluido_em` (UTC, milissegundos, "Z"), para
+    comparar como texto."""
+    d = dt.datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    d = (d if d.tzinfo is not None else d.replace(tzinfo=dt.timezone.utc)).astimezone(dt.timezone.utc)
+    return d.strftime("%Y-%m-%dT%H:%M:%S.") + f"{d.microsecond // 1000:03d}Z"
+
+
+def concluidas_desde(ex, desde: Optional[str]) -> int:
+    """Quantas cargas a pessoa concluiu depois de `desde` (a hora ISO em que entrou no Modo Offline): as dela que estão
+    concluídas, com `concluido_em` depois dessa hora. A conclusão desfeita deixa de contar (ela apaga o
+    `concluido_em`). Sem `desde`, 0."""
+    if not desde:
+        return 0
+    try:
+        limite = _iso_gpkg(desde)
+    except ValueError:
+        return 0
+    r = ex.um(
+        "SELECT count(*) AS n FROM carga_trabalho WHERE responsavel = ? AND concluido AND concluido_em > ?",
+        (ex.usuario, limite),
+    )
+    return int(r["n"] or 0) if r else 0

@@ -45,7 +45,7 @@ export type Status = {
   sincronizacao?: EstadoSincronizacao
   atualizacao?: Atualizacao
   // Recursos que o build pode desligar (`feixe/core/recursos.py`). Ciência de erros: desligada desde a rc.14 (D-218).
-  // Base offline: Levar trabalho na barra do QGIS; ligada, a Equipe mostra quem o supervisor libera para levar.
+  // Base offline: o Modo Offline na barra do QGIS; ligada, a Equipe mostra quem o supervisor libera para usá-lo.
   recursos?: { ciencia: boolean; base_offline?: boolean }
 }
 

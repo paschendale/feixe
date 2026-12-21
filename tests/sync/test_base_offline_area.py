@@ -1,7 +1,10 @@
-"""Base offline: as folhas da fila na atividade ativa, que formam a área do Trabalhar offline, para cada modelo de
-carga (grade, folha inteira, amostra do CQ), com e sem a forma do lote no workspace."""
+"""Base offline: as folhas da fila na atividade ativa, que formam a área do Modo Offline, para cada modelo de carga
+(grade, folha inteira, amostra do CQ), com e sem a forma do lote no workspace; e as cargas concluídas desde a entrada
+no Modo Offline."""
 
 from __future__ import annotations
+
+import datetime as dt
 
 from feixe.core.dados.local import base
 from feixe.sync import geometria
@@ -92,3 +95,27 @@ def test_atividade_sem_cargas_ou_sem_atividade(ws):
         assert base.folhas_da_fila(ex, []) == []
         assert base.folhas_da_fila(ex, [103]) == []
         assert base.folhas_da_fila(ex, [999]) == []
+
+
+def test_cargas_concluidas_desde_a_entrada_no_modo_offline(ws):
+    """O contador da etiqueta do Modo Offline: as cargas que a pessoa concluiu depois de entrar nele. As de antes, as de
+    outra pessoa e a conclusão desfeita não contam."""
+    from feixe.core.dados.local import cargas as lc
+
+    with ws.transacao() as ex:
+        ex.executar("UPDATE carga_trabalho SET concluido = 1, concluido_em = '2020-01-01T10:00:00.000Z' "
+                    "WHERE id = 1001")  # fmt: skip
+        entrada = (ex.agora - dt.timedelta(minutes=5)).isoformat()  # o `levado_em` do pacote da base
+    with ws.leitura() as ex:
+        assert base.concluidas_desde(ex, entrada) == 0
+        assert base.concluidas_desde(ex, None) == 0 and base.concluidas_desde(ex, "não é data") == 0
+    with ws.transacao() as ex:
+        lc.concluir(ex, 1002)
+        lc.concluir(ex, 1003)
+    with ws.leitura() as ex:
+        assert base.concluidas_desde(ex, entrada) == 2
+        assert base.concluidas_desde(ex, "2019-12-31T23:00:00-03:00") == 3  # a de antes conta com uma entrada anterior
+    with ws.transacao() as ex:
+        lc.desfazer(ex, 1003)
+    with ws.leitura() as ex:
+        assert base.concluidas_desde(ex, entrada) == 1

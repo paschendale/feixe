@@ -1,7 +1,7 @@
-"""Arnês da bateria de ponta a ponta da base offline (Trabalhar offline e Devolver) contra o banco de dev.
+"""Arnês da bateria de ponta a ponta da base offline (Modo Offline e Devolver) contra o banco de dev.
 
 Cada cenário (`cenario_<tema>.py`) monta a folha como o supervisor faria, pelas funções do próprio Feixe, e vive o
-trabalho de pessoas reais de teste: sincronizar, montar as camadas, escolher o modo e a atividade, Trabalhar offline,
+trabalho de pessoas reais de teste: sincronizar, montar as camadas, escolher o modo e a atividade, Modo Offline,
 editar no pacote e Devolver, com os diálogos respondidos por roteiro. Tudo o que é escrito no banco é desfeito no fim
 (`Limpeza`), conferindo as contagens.
 
@@ -138,6 +138,12 @@ def iniciar_qgis() -> QgsApplication:
     _APP.setFont(QFont("Helvetica Neue", _APP.font().pointSize()))
     if not QgsApplication.authManager().setMasterPassword("feixe-bateria", True):
         raise SystemExit("não foi possível iniciar o Authentication Manager temporário")
+    # As pessoas de teste não têm a permissão do Modo Offline no dev: a chave local (no perfil temporário) a dispensa,
+    # como numa máquina de teste, sem mexer no banco.
+    from feixe.core import recursos
+    from qgis.core import QgsSettings
+
+    QgsSettings().setValue(recursos.CHAVE_LOCAL_BASE_OFFLINE, True)
     # O workspace, o registro e tudo o que seria de ~/.feixe ficam no temporário, na raiz da "máquina" ativa
     # (`Maquina`), nunca no ~/.feixe de verdade.
     from feixe.base_offline import registro
@@ -336,7 +342,7 @@ class Anonimizador:
                     self.trocas.setdefault(parte, rotulo)
 
     def _trocar_host(self) -> None:
-        """O endereço do banco de dev também sai das capturas: o diálogo do Trabalhar offline mostra host:porta."""
+        """O endereço do banco de dev também sai das capturas: o diálogo do Modo Offline mostra host:porta."""
         self._com_host = True
         amb = ambiente_dev()
         self.trocas[f"{amb.host}:{amb.porta}"] = "servidor:5432"
@@ -709,7 +715,7 @@ class Supervisor:
 
     def pendentes(self, conta: str) -> List[Dict]:
         """O que a conta já tem pendente em passagens abertas (as contas de teste são cópias de pessoas reais e podem
-        estar com cargas de outras folhas: isso entra na área do Trabalhar offline delas e segura a fila)."""
+        estar com cargas de outras folhas: isso entra na área do Modo Offline delas e segura a fila)."""
         with self.tx() as ex:
             return ex.todos(
                 f"SELECT c.id_atividade, le.id_lote, count(*) AS n FROM {S}.carga_trabalho c JOIN {S}.lote_etapa le "
@@ -803,22 +809,24 @@ DEVOLVER, ESCOLHER, RECUSAS, MAPA, AGORA_NAO = "devolver", "escolher", "recusas"
 class Roteiro:
     """As respostas da pessoa aos diálogos da base offline, em fila, e o que cada diálogo mostrou (com captura).
 
-    - `levar`: no Levar trabalho, True = Levar, False = Cancelar.
+    - `levar`: no Modo Offline, True = Converter, False = Cancelar.
     - `devolver`: as escolhas no diálogo Devolver, na ordem em que ele abre: DEVOLVER, ESCOLHER, RECUSAS, MAPA ou
-      AGORA_NAO. Acabou a lista: Agora não.
+      AGORA_NAO. Acabou a lista: Ainda não.
     - `recusas`: no diálogo das recusas, uma resposta por abertura: ("corrigir", i) ou ("desfazer", [i, ...]) ou
       ("pronto",).
     - `escolher`: nos conflitos, um {índice: "minha" | "outra"} por abertura (faltando: "minha").
     - `pergunta`: as respostas a QMessageBox.question e às perguntas da base levada (`controle.perguntar`: Yes =
       o botão com o verbo, como "Continuar editando" ou "Salvar e continuar"; padrão: Yes).
-    - `destino`: no Trabalhar offline, a pasta escolhida em "Salvar o trabalho offline em" (o pendrive). Sem ela,
-      fica a sugerida pelo diálogo (a pasta acima da do projeto). O Levar passa pela conferência do próprio diálogo:
-      pasta que não serve deixa o diálogo aberto com o motivo, e o roteiro responde Cancelar.
+    - `destino`: no Modo Offline, o local escolhido em "Selecione um local para salvar o projeto offline" (o
+      pendrive; a pasta `<Atividade> - Offline - <data>` é criada dentro dele). Sem ele, fica o sugerido pelo diálogo
+      (a pasta do projeto). O Converter passa pela conferência do próprio diálogo: local que não serve deixa o
+      diálogo aberto com o motivo, e o roteiro responde Cancelar.
     - `senha`: a senha digitada no diálogo "senha da conta do pacote" (testada no banco pelo próprio diálogo). None:
       Cancelar.
     No fim do envio (pasta devolvida), o resumo fecha pelo botão dele e o Feixe abre o projeto original (ou um em
-    branco, se ele não está nesta máquina), renomeia a pasta para `-sincronizado-` e a manda para a Lixeira, que aqui
-    é de mentira (`LIXEIRA`: nada vai para a Lixeira do computador). A caixa do desfecho entra em `mensagens`.
+    branco, se ele não está nesta máquina), renomeia a pasta para `<Atividade> - Sincronizado - <data>` e a manda para
+    a Lixeira, que aqui é de mentira (`LIXEIRA`: nada vai para a Lixeira do computador). A caixa do desfecho entra
+    em `mensagens`.
 
     `vistos`: [{dialogo, captura, textos}] na ordem; `mensagens`: os QMessageBox.information."""
 
@@ -901,7 +909,7 @@ class Roteiro:
                 return 0
             # O botão verde só envia quando não falta escolha nem recusa aberta (senão ele escolhe ou resolve).
             if acao == DEVOLVER and dlg.acao_principal != dialogos.DialogoDevolver.DEVOLVER:
-                rot.mensagens.append("o botão verde ainda não enviava (escolha ou recusa aberta): respondeu Agora não")
+                rot.mensagens.append("o botão verde ainda não enviava (escolha ou recusa aberta): respondeu Ainda não")
                 return 0
             dlg.acao = acao
             return 1
@@ -1100,8 +1108,8 @@ class _Rotulo:
 
 
 class Saida(dict):
-    """O que um Trabalhar offline ou Devolver produziu: `mensagens` (da barra do QGIS, novas), `vistos` (diálogos),
-    `perguntas`, `gpkg` (o pacote ativo depois), `area` (QgsGeometry usada, no Trabalhar offline), `folhas`, `camadas`
+    """O que um Modo Offline ou Devolver produziu: `mensagens` (da barra do QGIS, novas), `vistos` (diálogos),
+    `perguntas`, `gpkg` (o pacote ativo depois), `area` (QgsGeometry usada, no Modo Offline), `folhas`, `camadas`
     (do pacote), `erro` (exceção inesperada) e, depois do fim do envio, `enviada` (onde a pasta foi parar) e
     `lixeira`."""
 
@@ -1275,7 +1283,7 @@ class Pessoa:
 
     def reabrir_projeto(self, caminho: Optional[str] = None) -> None:
         """Fecha o projeto (sem salvar) e abre o arquivo de novo, como a pessoa faria (sem `caminho`, o arquivo do
-        projeto aberto agora: depois do Trabalhar offline, a cópia na pasta portátil). Não avisa a base offline: chame
+        projeto aberto agora: depois do Modo Offline, a cópia na pasta portátil). Não avisa a base offline: chame
         `projeto_aberto` depois, como o sinal readProject faria no plugin."""
         proj = QgsProject.instance()
         caminho = caminho or proj.fileName() or self.projeto_arquivo
@@ -1293,7 +1301,7 @@ class Pessoa:
             return c
         raise KeyError(nome)
 
-    # --- Trabalhar offline e Devolver -------------------------------------------------------------------------------
+    # --- Modo Offline e Devolver -------------------------------------------------------------------------------
     def _rodar(self, prefixo: str, fn: Callable[[], None], **roteiro) -> Saida:
         from feixe.base_offline import controle
         from feixe.base_offline import pacote as pac
@@ -1358,11 +1366,11 @@ class Pessoa:
             raise AssertionError("o fim do envio não terminou")
 
     def pendrive(self) -> str:
-        """A pasta "pendrive" da pessoa (no temporário), onde o Trabalhar offline salva a pasta portátil."""
+        """A pasta "pendrive" da pessoa (no temporário), onde o Modo Offline salva a pasta portátil."""
         return os.path.join(TEMP, "pendrive", self.bat.cenario, self.slug)
 
     def trabalhar_offline(self, prefixo: str, levar: bool = True, destino: Optional[str] = None) -> Saida:
-        """Clica em Trabalhar offline; `levar` responde o diálogo e `destino` é a pasta escolhida para salvar o
+        """Clica em Modo Offline; `levar` responde o diálogo e `destino` é a pasta escolhida para salvar o
         trabalho offline (padrão: o pendrive da pessoa). Captura o diálogo em `prefixo`. `Saida.pasta`: a pasta
         portátil criada (a sessão segue na cópia do projeto dentro dela)."""
         return self._rodar(prefixo, self.base.trabalhar_offline, levar=levar, destino=destino or self.pendrive())
@@ -1565,7 +1573,7 @@ def max_sync_log() -> int:
 
 
 def area_esperada(geoms: Iterable[Any]) -> Optional[QgsGeometry]:
-    """A área que o Trabalhar offline deve usar para estas geometrias (QgsGeometry ou WKB, em 4674): a união com 4 km
+    """A área que o Modo Offline deve usar para estas geometrias (QgsGeometry ou WKB, em 4674): a união com 4 km
     em volta, calculada como `base_offline.projeto.area` (em Albers)."""
     from feixe.base_offline import projeto as prj
     from qgis.core import QgsCoordinateTransform
@@ -1617,7 +1625,7 @@ def capturar_widget(w: QWidget, caminho: str, anon: Anonimizador) -> List[str]:
                 if it is not None:
                     it.setText(anon(it.text()))
                     textos.append(it.text())
-    for e in w.findChildren(QLineEdit):  # a conta no diálogo da senha, a pasta escolhida no Trabalhar offline
+    for e in w.findChildren(QLineEdit):  # a conta no diálogo da senha, a pasta escolhida no Modo Offline
         e.setText(anon(e.text()))
         e.setCursorPosition(0)
         if e.echoMode() == QLineEdit.Normal:
